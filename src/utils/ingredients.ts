@@ -119,6 +119,11 @@ export function formatEuro(value: number): string {
   return value.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' })
 }
 
+export function isLongLastingIngredient(name: string, fallbackCategory?: CategoryId): boolean {
+  const meta = inferItemMeta(name, fallbackCategory)
+  return Boolean(meta.catalog?.longLasting || meta.category === 'spices')
+}
+
 function convertToPackBase(
   amount: number,
   unit: Unit,
@@ -133,12 +138,12 @@ function convertToPackBase(
 }
 
 /**
- * Smart v2 Shopping List Engine:
- * 1. Combines ALL recipes + manual/basic items into ONE tile per ingredient (no duplicate Butter/Milch tiles!).
- * 2. Applies German supermarket package sizes (e.g. 250 g Butter + 125 g Butter = 375 g -> 2 Pack., ~125 g Rest!).
- * 3. Respects both Trockenschublade (always assumed present) and Kühlschrank (if Butter is already in the fridge,
- *    small recipe amounts don't trigger a purchase; large amounts subtract what's on hand).
- * 4. Skips cooked meals and respects synced dismissedAutoKeys & deletedAt tombstones.
+ * Smart v2.1 Shopping List Engine:
+ * 1. Respects per-meal ownedIngredientKeys (e.g. "Reis hab ich für DIESES Gericht noch da" — without assuming endless Reis forever!).
+ * 2. Combines ALL recipes + manual/basic items into ONE tile per ingredient.
+ * 3. Never duplicates long-lasting spices (e.g. getrocknetes Basilikum / Oregano): if already on the list or needed by 3 recipes -> always 1 Stk!
+ * 4. Applies German supermarket package sizes (e.g. 250 g + 125 g Butter = 375 g -> 2 Pack., ~125 g Rest!).
+ * 5. Respects learned Gewürzregal (dryStapleKeys) and Kühlschrank (fridgeKeys).
  */
 export function buildSyncedShoppingList(
   plannedMeals: PlannedMeal[],
@@ -153,7 +158,6 @@ export function buildSyncedShoppingList(
   const recipeMap = new Map(recipes.map((r) => [r.id, r]))
   const nowIso = new Date().toISOString()
 
-  // Keep deleted tombstones for CRDT sync, and separate live manual items
   const tombstones = existingItems.filter((i) => Boolean(i.deletedAt))
   const liveExisting = existingItems.filter((i) => !i.deletedAt)
   const existingByKey = new Map<string, ShoppingItem>()
@@ -173,6 +177,7 @@ export function buildSyncedShoppingList(
       store: StoreType
       icon: string
       catalog?: CatalogItem
+      longLasting: boolean
       sourceRecipes: Set<string>
       notes: Set<string>
     }
@@ -182,13 +187,18 @@ export function buildSyncedShoppingList(
     if (meal.deletedAt || meal.cooked) continue
     const recipe = recipeMap.get(meal.recipeId)
     if (!recipe) continue
+    const mealOwnedSet = new Set(meal.ownedIngredientKeys ?? [])
     const factor = meal.servings / Math.max(1, recipe.defaultServings)
 
     for (const ing of recipe.ingredients) {
       const key = normalizeKey(ing.name)
-      const meta = inferItemMeta(ing.name, ing.category)
+      // User ticked "Hab ich für dieses Gericht noch da" (e.g. Nudeln, Reis, Zwiebeln)
+      if (mealOwnedSet.has(key)) continue
 
-      // Dry drawer staples (Reis, Nudeln, Mehl, Backpulver, Gewürze, Öle) are assumed in stock!
+      const meta = inferItemMeta(ing.name, ing.category)
+      const longLasting = Boolean(meta.catalog?.longLasting || (ing.category || meta.category) === 'spices')
+
+      // Learned spices / long-lasting basics currently in stock -> skip!
       if (drySet.has(key)) continue
 
       const scaledAmount = ing.amount * factor
@@ -211,11 +221,11 @@ export function buildSyncedShoppingList(
           store: meta.store,
           icon: meta.icon,
           catalog: meta.catalog,
+          longLasting,
           sourceRecipes: new Set([recipe.title]),
           notes,
         })
       } else {
-        // Mixed incompatible units (rare): still track recipe title
         existing.sourceRecipes.add(recipe.title)
       }
     }
@@ -235,8 +245,44 @@ export function buildSyncedShoppingList(
     const manualItem = resultByKey.get(key)
     const prevAuto = existingByKey.get(key)
 
-    // If user already bought & completed this auto-key and didn't re-add manually, keep dismissed
     if (!manualItem && dismissedSet.has(key)) {
+      continue
+    }
+
+    // Long-lasting spices/oils (e.g. getrocknetes Basilikum, Oregano, Backpulver):
+    // NEVER duplicate or stack! One jar/pack covers all planned recipes cleanly.
+    if (need.longLasting) {
+      const recipeList = Array.from(need.sourceRecipes)
+      if (manualItem) {
+        resultByKey.set(key, {
+          ...manualItem,
+          amount: manualItem.amount ?? 1,
+          unit: manualItem.unit ?? 'Stk',
+          displayAmount: formatAmount(manualItem.amount ?? 1, manualItem.unit ?? 'Stk'),
+          packHint: 'Schon auf Liste — reicht für Rezept(e)',
+          sourceRecipes: recipeList,
+        })
+      } else {
+        resultByKey.set(key, {
+          id: prevAuto?.id ?? `auto-${key}`,
+          name: need.name,
+          normalizedKey: key,
+          amount: 1,
+          unit: need.catalog?.defaultUnit ?? 'Stk',
+          displayAmount: formatAmount(1, need.catalog?.defaultUnit ?? 'Stk'),
+          packHint: '1 Glas/Pack. reicht auf Vorrat',
+          specification: prevAuto?.specification,
+          category: prevAuto?.category ?? need.category,
+          store: prevAuto?.store ?? need.store,
+          checked: prevAuto?.checked ?? false,
+          checkedAt: prevAuto?.checkedAt,
+          sourceRecipes: recipeList,
+          sourceType: 'recipe',
+          isManual: false,
+          icon: need.icon,
+          updatedAt: prevAuto?.updatedAt ?? nowIso,
+        })
+      }
       continue
     }
 
@@ -248,19 +294,15 @@ export function buildSyncedShoppingList(
     if (fridgeSet.has(key) && !manualItem) {
       if (pack?.pantryCoversUpTo && need.baseUnit === pack.baseUnit) {
         if (effectiveBaseNeeded <= pack.pantryCoversUpTo) {
-          // Completely covered by what's already open in the fridge (e.g. 40 g Butter)!
           continue
         }
         effectiveBaseNeeded -= pack.pantryCoversUpTo
         fridgeReduced = true
       } else {
-        // Fresh produce / general fridge item already in stock -> skip adding
         continue
       }
     }
 
-    // If there is ALREADY a manual/staple item on the list (e.g. 1 Pack. Butter from Wochen-Basics),
-    // merge recipe amount + staple amount into ONE tile with smart pack rounding!
     let totalBase = effectiveBaseNeeded
     let includesStaple = false
     if (manualItem && !manualItem.checked) {
@@ -268,7 +310,6 @@ export function buildSyncedShoppingList(
       if (pack && need.baseUnit === pack.baseUnit && manualItem.amount && manualItem.unit) {
         const manualConverted = convertToPackBase(manualItem.amount, manualItem.unit, pack)
         if (manualConverted.baseUnit === pack.baseUnit) {
-          // If recipe leaves significant surplus (>= 40% of a pack), it already covers part of weekly staple!
           const recipePacks = Math.ceil(effectiveBaseNeeded / pack.size)
           const recipeSurplus = recipePacks * pack.size - effectiveBaseNeeded
           const extraNeededForStaple = Math.max(0, manualConverted.baseAmount - recipeSurplus)

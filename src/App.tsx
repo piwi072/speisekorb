@@ -10,6 +10,7 @@ import { DishDetailSheet } from './components/DishDetailSheet'
 import { DishOverview } from './components/DishOverview'
 import { HouseholdHub } from './components/HouseholdHub'
 import { KitchenHub } from './components/KitchenHub'
+import { PlanQuickCheckModal } from './components/PlanQuickCheckModal'
 import { RecipeEditorModal } from './components/RecipeEditorModal'
 import { ShoppingList } from './components/ShoppingList'
 import { WeekPlanner } from './components/WeekPlanner'
@@ -37,6 +38,7 @@ export function App() {
   const [detailTarget, setDetailTarget] = useState<{ recipe: Recipe; meal?: PlannedMeal } | null>(
     null
   )
+  const [quickCheckRecipe, setQuickCheckRecipe] = useState<Recipe | null>(null)
   const [editorTarget, setEditorTarget] = useState<{ open: boolean; recipe: Recipe | null }>({
     open: false,
     recipe: null,
@@ -152,7 +154,7 @@ export function App() {
               )
               setDetailTarget({ recipe, meal: existing })
             }}
-            onQuickPlan={store.quickPlanRecipe}
+            onQuickPlan={(recipe) => setQuickCheckRecipe(recipe)}
             onChangePlannedServings={store.changePlannedServings}
             onRemovePlanned={store.removePlannedMeal}
             onToggleVote={store.toggleVote}
@@ -294,6 +296,20 @@ export function App() {
         </button>
       </nav>
 
+      {/* 3-Second "Was habe ich schon?" Quick-Check Modal */}
+      {quickCheckRecipe && (
+        <PlanQuickCheckModal
+          recipe={quickCheckRecipe}
+          defaultServings={store.state.settings.peopleCount}
+          defaultDayIndex={store.livePlannedMeals.filter((m) => !m.cooked).length % store.state.settings.daysCount}
+          mealMode={store.state.settings.mealMode}
+          pantry={store.state.pantry}
+          openShoppingItems={store.liveShoppingItems}
+          onClose={() => setQuickCheckRecipe(null)}
+          onConfirm={(payload) => store.savePlanFromDetail(payload)}
+        />
+      )}
+
       {/* Dish Detail & Cooking Mode Modal */}
       {detailTarget && (
         <DishDetailSheet
@@ -306,10 +322,12 @@ export function App() {
           planLayout={store.state.settings.planLayout}
           mealMode={store.state.settings.mealMode}
           pantry={store.state.pantry}
+          openShoppingItems={store.liveShoppingItems}
           onClose={() => setDetailTarget(null)}
           onSavePlan={store.savePlanFromDetail}
           onRemovePlan={store.removePlannedMeal}
           onToggleFridgeItem={store.toggleFridgeItem}
+          onToggleDryStaple={store.toggleDryStaple}
           onToggleFavorite={store.toggleFavorite}
           onEditRecipe={(r) => {
             setDetailTarget(null)

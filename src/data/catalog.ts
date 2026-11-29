@@ -85,6 +85,7 @@ export interface CatalogItem {
   isProtein?: boolean
   isFresh?: boolean // Shown in Kühlschrank quick-picker
   fridgeGroup?: 'gemuese' | 'obst' | 'kuehlung' | 'protein'
+  longLasting?: boolean // Spices, oils, baking powder, sugar -> learned & assumed stocked until marked empty
 }
 
 export const GROCERY_CATALOG: CatalogItem[] = [
@@ -294,14 +295,14 @@ export const GROCERY_CATALOG: CatalogItem[] = [
   { name: 'Milchreis', category: 'pantry', icon: '🍚', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.' } },
   { name: 'Rote Linsen', category: 'pantry', icon: '🫘', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.' }, isProtein: true },
   { name: 'Mehl', category: 'pantry', icon: '🌾', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 1000, baseUnit: 'g', packUnit: 'Pack.', pantryCoversUpTo: 500 } },
-  { name: 'Zucker', category: 'pantry', icon: '🍬', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 1000, baseUnit: 'g', packUnit: 'Pack.', pantryCoversUpTo: 300 } },
-  { name: 'Backpulver', category: 'pantry', icon: '🧁', defaultUnit: 'Pack.', defaultAmount: 1 },
+  { name: 'Zucker', category: 'pantry', icon: '🍬', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 1000, baseUnit: 'g', packUnit: 'Pack.', pantryCoversUpTo: 300 }, longLasting: true },
+  { name: 'Backpulver', category: 'pantry', icon: '🧁', defaultUnit: 'Pack.', defaultAmount: 1, longLasting: true },
   { name: 'Haferflocken', category: 'pantry', icon: '🥣', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.', pantryCoversUpTo: 300 } },
   { name: 'Paniermehl', category: 'pantry', icon: '🍞', defaultUnit: 'Pack.', defaultAmount: 1, keywords: ['semmelbrösel'] },
   { name: 'Pinienkerne', category: 'pantry', icon: '🌰', defaultUnit: 'Pack.', defaultAmount: 1 },
   { name: 'Nüsse / Kerne', category: 'pantry', icon: '🥜', defaultUnit: 'Pack.', defaultAmount: 1, isProtein: true },
   { name: 'Marmelade', category: 'pantry', icon: '🍓', defaultUnit: 'Stk', defaultAmount: 1 },
-  { name: 'Honig', category: 'pantry', icon: '🍯', defaultUnit: 'Stk', defaultAmount: 1 },
+  { name: 'Honig', category: 'pantry', icon: '🍯', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
   { name: 'Kaffee', category: 'pantry', icon: '☕', defaultUnit: 'Pack.', defaultAmount: 1 },
 
   // Konserven & Gläser
@@ -317,20 +318,25 @@ export const GROCERY_CATALOG: CatalogItem[] = [
   { name: 'Apfelmus', category: 'canned', icon: '🍏', defaultUnit: 'Stk', defaultAmount: 1 },
   { name: 'Gewürzgurken', category: 'canned', icon: '🥒', defaultUnit: 'Stk', defaultAmount: 1 },
 
-  // Gewürze, Öle & Saucen
-  { name: 'Olivenöl', category: 'spices', icon: '🫒', defaultUnit: 'Stk', defaultAmount: 1 },
-  { name: 'Rapsöl / Bratöl', category: 'spices', icon: '🧴', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['sonnenblumenöl', 'öl'] },
-  { name: 'Sojasauce', category: 'spices', icon: '🥢', defaultUnit: 'Stk', defaultAmount: 1 },
-  { name: 'Gemüsebrühe', category: 'spices', icon: '🧂', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['brühe'] },
-  { name: 'Currypaste / Currypulver', category: 'spices', icon: '🌶️', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['curry'] },
-  { name: 'Salz', category: 'spices', icon: '🧂', defaultUnit: 'Pack.', defaultAmount: 1 },
-  { name: 'Pfeffer', category: 'spices', icon: '🧂', defaultUnit: 'Stk', defaultAmount: 1 },
-  { name: 'Paprikapulver', category: 'spices', icon: '🌶️', defaultUnit: 'Stk', defaultAmount: 1 },
-  { name: 'Oregano', category: 'spices', icon: '🌿', defaultUnit: 'Stk', defaultAmount: 1 },
-  { name: 'Kreuzkümmel', category: 'spices', icon: '🧂', defaultUnit: 'Stk', defaultAmount: 1 },
-  { name: 'Zimt', category: 'spices', icon: '🤎', defaultUnit: 'Stk', defaultAmount: 1 },
-  { name: 'Ketchup / Burgersauce', category: 'spices', icon: '🍅', defaultUnit: 'Stk', defaultAmount: 1 },
-  { name: 'Essig', category: 'spices', icon: '🍾', defaultUnit: 'Stk', defaultAmount: 1 },
+  // Gewürze, Öle & Saucen (langlebig -> lernen automatisch mit & werden nie doppelt gekauft!)
+  { name: 'Olivenöl', category: 'spices', icon: '🫒', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
+  { name: 'Rapsöl / Bratöl', category: 'spices', icon: '🧴', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['sonnenblumenöl', 'öl'], longLasting: true },
+  { name: 'Sojasauce', category: 'spices', icon: '🥢', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
+  { name: 'Gemüsebrühe', category: 'spices', icon: '🧂', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['brühe'], longLasting: true },
+  { name: 'Currypaste / Currypulver', category: 'spices', icon: '🌶️', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['curry'], longLasting: true },
+  { name: 'Salz', category: 'spices', icon: '🧂', defaultUnit: 'Pack.', defaultAmount: 1, longLasting: true },
+  { name: 'Pfeffer', category: 'spices', icon: '🧂', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
+  { name: 'Paprikapulver', category: 'spices', icon: '🌶️', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
+  { name: 'Oregano', category: 'spices', icon: '🌿', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
+  { name: 'Basilikum (getrocknet)', category: 'spices', icon: '🌿', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['getrocknetes basilikum', 'basilikum getrocknet'], longLasting: true },
+  { name: 'Thymian', category: 'spices', icon: '🌿', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
+  { name: 'Kreuzkümmel', category: 'spices', icon: '🧂', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
+  { name: 'Chiliflocken', category: 'spices', icon: '🌶️', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['chili'], longLasting: true },
+  { name: 'Knoblauchpulver', category: 'spices', icon: '🧄', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
+  { name: 'Muskat', category: 'spices', icon: '🌰', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
+  { name: 'Zimt', category: 'spices', icon: '🤎', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
+  { name: 'Ketchup / Burgersauce', category: 'spices', icon: '🍅', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
+  { name: 'Essig', category: 'spices', icon: '🍾', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
 
   // Tiefkühl
   { name: 'TK-Erbsen', category: 'frozen', icon: '🫛', defaultUnit: 'Pack.', defaultAmount: 1, keywords: ['erbsen'] },
@@ -359,33 +365,30 @@ export const GROCERY_CATALOG: CatalogItem[] = [
 ]
 
 /**
- * Trockenvorrat-Schublade (wird beim Kochen vorausgesetzt, solange als "da" markiert)
+ * Lernendes Gewürz- & Dauer-Basis-Regal (nur wirklich langlebige Basics — Nudeln & Reis kommen normal auf die Liste!)
  */
-export const DRY_DRAWER_STAPLES: Array<{ name: string; icon: string; group: 'trocken' | 'gewuerze' | 'konserven' }> = [
-  { name: 'Reis', icon: '🍚', group: 'trocken' },
-  { name: 'Spaghetti', icon: '🍝', group: 'trocken' },
-  { name: 'Penne / Nudeln', icon: '🍝', group: 'trocken' },
-  { name: 'Mehl', icon: '🌾', group: 'trocken' },
-  { name: 'Zucker', icon: '🍬', group: 'trocken' },
-  { name: 'Backpulver', icon: '🧁', group: 'trocken' },
-  { name: 'Haferflocken', icon: '🥣', group: 'trocken' },
-  { name: 'Rote Linsen', icon: '🫘', group: 'trocken' },
-  { name: 'Paniermehl', icon: '🍞', group: 'trocken' },
+export const DRY_DRAWER_STAPLES: Array<{ name: string; icon: string; group: 'gewuerze' | 'oele' | 'backen' }> = [
   { name: 'Salz', icon: '🧂', group: 'gewuerze' },
   { name: 'Pfeffer', icon: '🧂', group: 'gewuerze' },
-  { name: 'Olivenöl', icon: '🫒', group: 'gewuerze' },
-  { name: 'Rapsöl / Bratöl', icon: '🧴', group: 'gewuerze' },
-  { name: 'Essig', icon: '🍾', group: 'gewuerze' },
-  { name: 'Sojasauce', icon: '🥢', group: 'gewuerze' },
-  { name: 'Gemüsebrühe', icon: '🧂', group: 'gewuerze' },
   { name: 'Paprikapulver', icon: '🌶️', group: 'gewuerze' },
   { name: 'Oregano', icon: '🌿', group: 'gewuerze' },
+  { name: 'Basilikum (getrocknet)', icon: '🌿', group: 'gewuerze' },
+  { name: 'Thymian', icon: '🌿', group: 'gewuerze' },
   { name: 'Kreuzkümmel', icon: '🧂', group: 'gewuerze' },
+  { name: 'Chiliflocken', icon: '🌶️', group: 'gewuerze' },
+  { name: 'Knoblauchpulver', icon: '🧄', group: 'gewuerze' },
+  { name: 'Muskat', icon: '🌰', group: 'gewuerze' },
   { name: 'Zimt', icon: '🤎', group: 'gewuerze' },
-  { name: 'Gehackte Tomaten', icon: '🥫', group: 'konserven' },
-  { name: 'Tomatenmark', icon: '🍅', group: 'konserven' },
-  { name: 'Kokosmilch', icon: '🥥', group: 'konserven' },
-  { name: 'Thunfisch (Dose)', icon: '🐟', group: 'konserven' },
+  { name: 'Currypaste / Currypulver', icon: '🌶️', group: 'gewuerze' },
+  { name: 'Olivenöl', icon: '🫒', group: 'oele' },
+  { name: 'Rapsöl / Bratöl', icon: '🧴', group: 'oele' },
+  { name: 'Essig', icon: '🍾', group: 'oele' },
+  { name: 'Sojasauce', icon: '🥢', group: 'oele' },
+  { name: 'Gemüsebrühe', icon: '🧂', group: 'oele' },
+  { name: 'Ketchup / Burgersauce', icon: '🍅', group: 'oele' },
+  { name: 'Zucker', icon: '🍬', group: 'backen' },
+  { name: 'Backpulver', icon: '🧁', group: 'backen' },
+  { name: 'Honig', icon: '🍯', group: 'backen' },
 ]
 
 /**

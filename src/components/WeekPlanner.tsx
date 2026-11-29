@@ -669,10 +669,10 @@ export function WeekPlanner({
       >
         <div>
           <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
-            🧊 Kühlschrank ({fridgeCount}) &amp; 🗄️ Trockenschublade ({dryCount})
+            🧊 Kühlschrank ({fridgeCount}) &amp; 🧂 Gewürzregal ({dryCount})
           </div>
           <p className="muted-note" style={{ marginTop: 2 }}>
-            Vorhandene Zutaten (wie Butter, Reis oder Gewürze) werden automatisch abgezogen.
+            Gelernte Gewürze &amp; Kühlschrank-Vorräte werden automatisch abgezogen — Nudeln &amp; Reis kommen normal auf die Liste.
           </p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onJumpToKitchen}>

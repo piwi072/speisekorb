@@ -81,9 +81,9 @@ export function KitchenHub({
 
   const drawerGroups = useMemo(
     () => [
-      { id: 'trocken', title: '🍝 Trockenschublade (Reis, Nudeln, Backen)', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'trocken') },
-      { id: 'gewuerze', title: '🫒 Öle, Saucen & Gewürze', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'gewuerze') },
-      { id: 'konserven', title: '🥫 Konserven & Vorratsgläser', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'konserven') },
+      { id: 'gewuerze', title: '🧂 Gewürzregal (lernt automatisch mit)', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'gewuerze') },
+      { id: 'oele', title: '🫒 Öle, Essig & Saucen', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'oele') },
+      { id: 'backen', title: '🧁 Zucker, Backpulver & Süßes', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'backen') },
     ],
     []
   )
@@ -148,7 +148,7 @@ export function KitchenHub({
             Küche &amp; Was koche ich?
           </h1>
           <p className="page-subtitle">
-            Trockenschublade wird vorausgesetzt — ergänze Frisches aus dem Kühlschrank &amp; finde das perfekte Gericht.
+            Ergänze Frisches aus dem Kühlschrank &amp; finde das perfekte Gericht — dein Gewürzregal lernt automatisch mit.
           </p>
         </div>
       </div>
@@ -174,7 +174,7 @@ export function KitchenHub({
           className={`segment-btn ${subTab === 'drawer' ? 'active' : ''}`}
           onClick={() => setSubTab('drawer')}
         >
-          🗄️ Schublade ({pantry.dryStapleKeys.length})
+          🧂 Gewürze ({pantry.dryStapleKeys.length})
         </button>
       </div>
 
@@ -496,12 +496,12 @@ export function KitchenHub({
         </div>
       )}
 
-      {/* SUBTAB 3: TROCKENVORRAT-SCHUBLADE */}
+      {/* SUBTAB 3: LERNENDES GEWÜRZ- & BASIS-REGAL */}
       {subTab === 'drawer' && (
         <div>
           <div className="surface-card" style={{ marginBottom: 16 }}>
             <p style={{ margin: '0 0 10px', fontSize: '0.88rem' }}>
-              <strong>Vorausgesetzter Trockenvorrat:</strong> Alles was hier grün ist (Reis, Nudeln, Backpulver, Zucker, Gewürze, Öle) gilt dauerhaft als vorhanden und landet beim Planen <em>nicht</em> auf der Einkaufsliste.
+              <strong>Lernendes Gewürz- &amp; Basis-Regal:</strong> Nur wirklich langlebige Basics (Gewürze, Öle, Zucker, Backpulver) gelten als vorhanden — und Speisekorb lernt automatisch mit, wenn ihr kocht oder einkauft. <em>Nudeln &amp; Reis</em> landen beim Planen ganz normal auf der Liste (mit 1-Tap „Hab ich noch“ im Kurz-Check).
             </p>
             <form
               style={{ display: 'flex', gap: 8 }}
@@ -515,7 +515,7 @@ export function KitchenHub({
               <input
                 type="text"
                 className="text-input"
-                placeholder="Eigenen Trockenvorrat ergänzen (z. B. Balsamico, Couscous)…"
+                placeholder="Gewürz oder Öl ergänzen (z. B. Kurkuma, Balsamico)…"
                 value={customDryInput}
                 onChange={(e) => setCustomDryInput(e.target.value)}
               />

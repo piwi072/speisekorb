@@ -14,8 +14,16 @@ import {
   X,
 } from 'lucide-react'
 import { PLAN_DAY_NAMES } from '../data/catalog'
-import type { MealMode, MealSlot, PantryInventory, PlanLayout, PlannedMeal, Recipe } from '../types'
-import { formatAmount, normalizeKey } from '../utils/ingredients'
+import type {
+  MealMode,
+  MealSlot,
+  PantryInventory,
+  PlanLayout,
+  PlannedMeal,
+  Recipe,
+  ShoppingItem,
+} from '../types'
+import { formatAmount, isLongLastingIngredient, normalizeKey } from '../utils/ingredients'
 import { DishCover } from './DishCover'
 
 interface DishDetailSheetProps {
@@ -26,6 +34,7 @@ interface DishDetailSheetProps {
   planLayout: PlanLayout
   mealMode: MealMode
   pantry: PantryInventory
+  openShoppingItems: ShoppingItem[]
   onClose: () => void
   onSavePlan: (payload: {
     mealId?: string
@@ -34,9 +43,11 @@ interface DishDetailSheetProps {
     dayIndex: number
     slot: MealSlot
     note: string
+    ownedIngredientKeys?: string[]
   }) => void
   onRemovePlan: (mealId: string) => void
   onToggleFridgeItem: (ingredientName: string) => void
+  onToggleDryStaple: (ingredientName: string) => void
   onToggleFavorite: (recipeId: string) => void
   onEditRecipe: (recipe: Recipe) => void
   onDeleteRecipe: (recipeId: string) => void
@@ -57,10 +68,11 @@ export function DishDetailSheet({
   planLayout,
   mealMode,
   pantry,
+  openShoppingItems,
   onClose,
   onSavePlan,
   onRemovePlan,
-  onToggleFridgeItem,
+  onToggleDryStaple,
   onToggleFavorite,
   onEditRecipe,
   onDeleteRecipe,
@@ -76,15 +88,24 @@ export function DishDetailSheet({
           : 'dinner')
   )
   const [note, setNote] = useState(existingPlan?.note ?? '')
+  const [ownedKeys, setOwnedKeys] = useState<string[]>(existingPlan?.ownedIngredientKeys ?? [])
   const [viewMode, setViewMode] = useState<'plan' | 'cook'>('plan')
   const [doneSteps, setDoneSteps] = useState<number[]>([])
 
   const drySet = useMemo(() => new Set(pantry.dryStapleKeys), [pantry.dryStapleKeys])
   const fridgeSet = useMemo(() => new Set(pantry.fridgeKeys), [pantry.fridgeKeys])
+  const onListSet = useMemo(
+    () => new Set(openShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)),
+    [openShoppingItems]
+  )
   const factor = servings / Math.max(1, recipe.defaultServings)
 
   const toggleStep = (idx: number) => {
     setDoneSteps((prev) => (prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]))
+  }
+
+  const toggleOwnedForMeal = (key: string) => {
+    setOwnedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
   }
 
   return (
@@ -260,21 +281,25 @@ export function DishDetailSheet({
               <div>
                 <div className="section-heading" style={{ marginTop: 4 }}>
                   <h2>Zutaten ({servings} Pers.)</h2>
-                  <span className="section-count">Antippen = im Kühlschrank</span>
+                  <span className="section-count">Antippen = habe ich schon da</span>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {recipe.ingredients.map((ing, idx) => {
                     const key = normalizeKey(ing.name)
+                    const isSpice = isLongLastingIngredient(ing.name, ing.category)
                     const inDry = drySet.has(key)
                     const inFridge = fridgeSet.has(key)
-                    const have = inDry || inFridge
+                    const ownedThisMeal = ownedKeys.includes(key)
+                    const onList = onListSet.has(key)
+                    const have = isSpice ? inDry : ownedThisMeal || inFridge
 
                     return (
                       <button
                         key={`${ing.name}-${idx}`}
                         type="button"
                         onClick={() => {
-                          if (!inDry) onToggleFridgeItem(ing.name)
+                          if (isSpice) onToggleDryStaple(ing.name)
+                          else toggleOwnedForMeal(key)
                         }}
                         style={{
                           display: 'flex',
@@ -286,7 +311,6 @@ export function DishDetailSheet({
                           border: `1px solid ${have ? 'var(--sage)' : 'var(--border-soft)'}`,
                           background: have ? 'var(--sage-soft)' : 'var(--bg-surface)',
                           textAlign: 'left',
-                          cursor: inDry ? 'default' : 'pointer',
                         }}
                       >
                         <div>
@@ -322,11 +346,27 @@ export function DishDetailSheet({
                               fontWeight: 700,
                               padding: '3px 8px',
                               borderRadius: 999,
-                              background: have ? 'var(--sage)' : 'var(--bg-subtle)',
-                              color: have ? '#fff' : 'var(--ink-muted)',
+                              background: have
+                                ? 'var(--sage)'
+                                : onList
+                                  ? 'var(--ochre-soft)'
+                                  : 'var(--bg-subtle)',
+                              color: have ? '#fff' : onList ? 'var(--ochre)' : 'var(--ink-muted)',
                             }}
                           >
-                            {inDry ? '🗄️ Schublade' : inFridge ? '🧊 Da' : 'Kaufen'}
+                            {isSpice
+                              ? inDry
+                                ? '🧂 Da'
+                                : onList
+                                  ? '🛒 Auf Liste'
+                                  : 'Kaufen'
+                              : ownedThisMeal
+                                ? '✓ Hab ich noch'
+                                : inFridge
+                                  ? '🧊 Kühlschrank'
+                                  : onList
+                                    ? '🛒 Auf Liste'
+                                    : 'Kaufen'}
                           </span>
                         </div>
                       </button>
@@ -418,6 +458,7 @@ export function DishDetailSheet({
                 dayIndex,
                 slot: mealMode === 'single' ? 'main' : slot,
                 note: note.trim(),
+                ownedIngredientKeys: ownedKeys,
               })
               onClose()
             }}

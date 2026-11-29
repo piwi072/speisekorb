@@ -79,6 +79,7 @@ export interface PlannedMeal {
   note?: string
   addedBy?: string
   cooked?: boolean
+  ownedIngredientKeys?: string[] // Ingredients user already has at home for THIS meal (e.g. Reis, Nudeln)
   updatedAt: string
   deletedAt?: string
 }

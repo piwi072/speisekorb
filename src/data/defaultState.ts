@@ -7,12 +7,8 @@ import { generateHouseholdCode } from '../utils/sync'
 export function createInitialState(customCode?: string): AppState {
   const now = new Date().toISOString()
 
-  // Trockenschublade (wird beim Kochen automatisch vorausgesetzt)
+  // Echte Dauer-Basics & Gewürzregal (werden vorausgesetzt & lernen automatisch mit; Nudeln/Reis kommen normal auf die Liste!)
   const defaultDryDrawer = [
-    'Reis',
-    'Spaghetti',
-    'Penne / Nudeln',
-    'Mehl',
     'Zucker',
     'Backpulver',
     'Salz',
@@ -20,11 +16,9 @@ export function createInitialState(customCode?: string): AppState {
     'Olivenöl',
     'Rapsöl / Bratöl',
     'Essig',
-    'Sojasauce',
     'Gemüsebrühe',
     'Paprikapulver',
     'Oregano',
-    'Kreuzkümmel',
     'Zimt',
   ].map(normalizeKey)
 

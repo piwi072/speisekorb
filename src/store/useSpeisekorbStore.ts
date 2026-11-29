@@ -18,6 +18,7 @@ import {
   buildSyncedShoppingList,
   formatAmount,
   inferItemMeta,
+  isLongLastingIngredient,
   normalizeKey,
 } from '../utils/ingredients'
 import {
@@ -240,51 +241,71 @@ export function useSpeisekorbStore() {
       dayIndex: number
       slot: MealSlot
       note: string
+      ownedIngredientKeys?: string[]
+      learnedSpicesToAdd?: string[]
+      spicesToBuy?: string[]
     }) => {
       const now = new Date().toISOString()
-      commit((prev) => {
-        const recipe = prev.recipes.find((r) => r.id === payload.recipeId)
-        const ingKeys = new Set(recipe?.ingredients.map((i) => normalizeKey(i.name)) ?? [])
-        const dismissedAutoKeys = prev.dismissedAutoKeys.filter((k) => !ingKeys.has(k))
+      commit(
+        (prev) => {
+          const recipe = prev.recipes.find((r) => r.id === payload.recipeId)
+          const ingKeys = new Set(recipe?.ingredients.map((i) => normalizeKey(i.name)) ?? [])
+          const dismissedAutoKeys = prev.dismissedAutoKeys.filter((k) => !ingKeys.has(k))
 
-        const plannedMeals = payload.mealId
-          ? prev.plannedMeals.map((m) =>
-              m.id === payload.mealId
-                ? {
-                    ...m,
-                    servings: payload.servings,
-                    dayIndex: payload.dayIndex,
-                    slot: payload.slot,
-                    note: payload.note || undefined,
-                    updatedAt: now,
-                  }
-                : m
-            )
-          : [
-              ...prev.plannedMeals,
-              {
-                id: `plan-${Date.now()}`,
-                recipeId: payload.recipeId,
-                dayIndex: payload.dayIndex,
-                slot: payload.slot,
-                servings: payload.servings,
-                note: payload.note || undefined,
-                addedBy: currentMember.name,
-                cooked: false,
-                updatedAt: now,
-              },
-            ]
+          // Update learned spice rack based on user's check:
+          // - Spices marked as "Hab ich da" -> remembered permanently in dryStapleKeys
+          // - Spices marked as "Kaufen (leer)" -> removed from dryStapleKeys until purchased!
+          const nextDry = new Set(prev.pantry.dryStapleKeys)
+          for (const k of payload.learnedSpicesToAdd ?? []) nextDry.add(k)
+          for (const k of payload.spicesToBuy ?? []) nextDry.delete(k)
+          const pantry = {
+            ...prev.pantry,
+            dryStapleKeys: Array.from(nextDry),
+            updatedAt: now,
+          }
 
-        const shoppingItems = buildSyncedShoppingList(
-          plannedMeals,
-          prev.recipes,
-          prev.pantry,
-          prev.shoppingItems,
-          dismissedAutoKeys
-        )
-        return { ...prev, plannedMeals, shoppingItems, dismissedAutoKeys }
-      })
-      showToast('Plan & Einkaufsliste aktualisiert')
+          const plannedMeals = payload.mealId
+            ? prev.plannedMeals.map((m) =>
+                m.id === payload.mealId
+                  ? {
+                      ...m,
+                      servings: payload.servings,
+                      dayIndex: payload.dayIndex,
+                      slot: payload.slot,
+                      note: payload.note || undefined,
+                      ownedIngredientKeys: payload.ownedIngredientKeys ?? m.ownedIngredientKeys,
+                      updatedAt: now,
+                    }
+                  : m
+              )
+            : [
+                ...prev.plannedMeals,
+                {
+                  id: `plan-${Date.now()}`,
+                  recipeId: payload.recipeId,
+                  dayIndex: payload.dayIndex,
+                  slot: payload.slot,
+                  servings: payload.servings,
+                  note: payload.note || undefined,
+                  addedBy: currentMember.name,
+                  cooked: false,
+                  ownedIngredientKeys: payload.ownedIngredientKeys ?? [],
+                  updatedAt: now,
+                },
+              ]
+
+          const shoppingItems = buildSyncedShoppingList(
+            plannedMeals,
+            prev.recipes,
+            pantry,
+            prev.shoppingItems,
+            dismissedAutoKeys
+          )
+          return { ...prev, pantry, plannedMeals, shoppingItems, dismissedAutoKeys }
+        },
+        { undoable: true }
+      )
+      showToast('Eingeplant & Einkaufsliste aktualisiert', true)
     },
     [commit, currentMember.name, showToast]
   )
@@ -314,21 +335,46 @@ export function useSpeisekorbStore() {
       const now = new Date().toISOString()
       commit(
         (prev) => {
+          const targetMeal = prev.plannedMeals.find((m) => m.id === mealId)
+          const becomingCooked = Boolean(targetMeal && !targetMeal.cooked)
+
           const plannedMeals = prev.plannedMeals.map((m) =>
             m.id === mealId ? { ...m, cooked: !m.cooked, updatedAt: now } : m
           )
+
+          // Auto-learn spices used in a dish once you cook it (unless currently open on the shopping list!)
+          let pantry = prev.pantry
+          if (becomingCooked && targetMeal) {
+            const recipe = prev.recipes.find((r) => r.id === targetMeal.recipeId)
+            if (recipe) {
+              const openOnList = new Set(
+                prev.shoppingItems
+                  .filter((i) => !i.deletedAt && !i.checked)
+                  .map((i) => i.normalizedKey)
+              )
+              const nextDry = new Set(prev.pantry.dryStapleKeys)
+              for (const ing of recipe.ingredients) {
+                const k = normalizeKey(ing.name)
+                if (isLongLastingIngredient(ing.name, ing.category) && !openOnList.has(k)) {
+                  nextDry.add(k)
+                }
+              }
+              pantry = { ...prev.pantry, dryStapleKeys: Array.from(nextDry), updatedAt: now }
+            }
+          }
+
           const shoppingItems = buildSyncedShoppingList(
             plannedMeals,
             prev.recipes,
-            prev.pantry,
+            pantry,
             prev.shoppingItems,
             prev.dismissedAutoKeys
           )
-          return { ...prev, plannedMeals, shoppingItems }
+          return { ...prev, pantry, plannedMeals, shoppingItems }
         },
         { undoable: true }
       )
-      showToast('Status aktualisiert', true)
+      showToast('Als gekocht markiert — Gewürze gemerkt!', true)
     },
     [commit, showToast]
   )
@@ -654,11 +700,22 @@ export function useSpeisekorbStore() {
       const meta = inferItemMeta(cleanName, payload.category)
       const now = new Date().toISOString()
 
+      const longLasting = isLongLastingIngredient(cleanName, payload.category)
+      let alreadyOnListNotice = false
+
       commit((prev) => {
-        // Also remove from dismissedAutoKeys if user explicitly wants it again
         const dismissedAutoKeys = prev.dismissedAutoKeys.filter((k) => k !== key)
-        // If marked in fridge/dry drawer, remove from fridge if user is putting it on the buy list as empty?
-        // Only if explicitly requested; otherwise merge cleanly into ONE unified tile!
+        // If user manually puts a spice/long-lasting basic on the list (e.g. "Basilikum getrocknet ist leer"),
+        // mark it as currently empty in dryStapleKeys until purchased so all recipes recognize it's on the list!
+        const pantry =
+          longLasting && prev.pantry.dryStapleKeys.includes(key)
+            ? {
+                ...prev.pantry,
+                dryStapleKeys: prev.pantry.dryStapleKeys.filter((k) => k !== key),
+                updatedAt: now,
+              }
+            : prev.pantry
+
         const existingIdx = prev.shoppingItems.findIndex(
           (i) => !i.deletedAt && !i.checked && i.normalizedKey === key
         )
@@ -666,21 +723,27 @@ export function useSpeisekorbStore() {
         let shoppingItems: ShoppingItem[]
         if (existingIdx >= 0) {
           const existing = prev.shoppingItems[existingIdx]
-          const nextAmount = (existing.amount ?? 1) + (payload.amount ?? 1)
-          const unit = existing.unit ?? payload.unit ?? meta.catalog?.defaultUnit ?? 'Stk'
-          shoppingItems = prev.shoppingItems.map((item, idx) =>
-            idx === existingIdx
-              ? {
-                  ...item,
-                  amount: nextAmount,
-                  unit,
-                  displayAmount: formatAmount(nextAmount, unit),
-                  isManual: true,
-                  sourceType: payload.sourceType ?? item.sourceType,
-                  updatedAt: now,
-                }
-              : item
-          )
+          // Don't double-add long-lasting spices if already on the list!
+          if (longLasting) {
+            alreadyOnListNotice = true
+            shoppingItems = prev.shoppingItems
+          } else {
+            const nextAmount = (existing.amount ?? 1) + (payload.amount ?? 1)
+            const unit = existing.unit ?? payload.unit ?? meta.catalog?.defaultUnit ?? 'Stk'
+            shoppingItems = prev.shoppingItems.map((item, idx) =>
+              idx === existingIdx
+                ? {
+                    ...item,
+                    amount: nextAmount,
+                    unit,
+                    displayAmount: formatAmount(nextAmount, unit),
+                    isManual: true,
+                    sourceType: payload.sourceType ?? item.sourceType,
+                    updatedAt: now,
+                  }
+                : item
+            )
+          }
         } else {
           const amt = payload.amount ?? meta.catalog?.defaultAmount ?? 1
           const unit = payload.unit ?? meta.catalog?.defaultUnit ?? 'Stk'
@@ -705,17 +768,20 @@ export function useSpeisekorbStore() {
           shoppingItems = [newItem, ...prev.shoppingItems]
         }
 
-        // Re-run smart merge so any recipe requirements for this exact key combine seamlessly!
         const mergedList = buildSyncedShoppingList(
           prev.plannedMeals,
           prev.recipes,
-          prev.pantry,
+          pantry,
           shoppingItems,
           dismissedAutoKeys
         )
-        return { ...prev, shoppingItems: mergedList, dismissedAutoKeys }
+        return { ...prev, pantry, shoppingItems: mergedList, dismissedAutoKeys }
       })
-      showToast(`${cleanName} auf der Liste`)
+      showToast(
+        alreadyOnListNotice
+          ? `${cleanName} steht schon auf der Einkaufsliste`
+          : `${cleanName} auf der Liste`
+      )
     },
     [commit, currentMember.name, showToast]
   )
@@ -903,10 +969,13 @@ export function useSpeisekorbStore() {
               ...checked.filter((c) => !c.isManual).map((c) => c.normalizedKey),
             ])
           )
-          // Bought fresh items automatically enter your Kühlschrank!
+          // Bought fresh items enter Kühlschrank; bought spices/oils/baking basics are automatically learned back into Gewürzregal!
           const nextFridge = new Set(prev.pantry.fridgeKeys)
+          const nextDry = new Set(prev.pantry.dryStapleKeys)
           for (const item of checked) {
-            if (item.category === 'produce' || item.category === 'dairy' || item.category === 'meat') {
+            if (isLongLastingIngredient(item.name, item.category)) {
+              nextDry.add(item.normalizedKey)
+            } else if (item.category === 'produce' || item.category === 'dairy' || item.category === 'meat') {
               nextFridge.add(item.normalizedKey)
             }
           }
@@ -914,7 +983,11 @@ export function useSpeisekorbStore() {
           return {
             ...prev,
             dismissedAutoKeys,
-            pantry: { ...prev.pantry, fridgeKeys: Array.from(nextFridge), updatedAt: nowIso },
+            pantry: {
+              dryStapleKeys: Array.from(nextDry),
+              fridgeKeys: Array.from(nextFridge),
+              updatedAt: nowIso,
+            },
             shoppingItems: prev.shoppingItems.map((i) =>
               checkedIds.has(i.id) ? { ...i, deletedAt: nowIso, updatedAt: nowIso } : i
             ),
