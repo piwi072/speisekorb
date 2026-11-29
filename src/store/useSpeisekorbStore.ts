@@ -19,9 +19,11 @@ import {
   getJoinParamsFromUrl,
   HouseholdSyncClient,
   loadCurrentMemberId,
+  loadGeminiApiKey,
   loadLocalState,
   loadTheme,
   saveCurrentMemberId,
+  saveGeminiApiKey,
   saveLocalState,
   saveLocalSupabaseConfig,
   saveTheme,
@@ -877,6 +879,30 @@ export function useSpeisekorbStore() {
     [commit, showToast]
   )
 
+  const updateHouseholdGeminiKey = useCallback(
+    (rawKey: string) => {
+      const clean = rawKey.trim()
+      const now = new Date().toISOString()
+      saveGeminiApiKey(clean)
+      commit((prev) => ({
+        ...prev,
+        household: {
+          ...prev.household,
+          geminiApiKey: clean || undefined,
+          geminiApiKeyUpdatedAt: now,
+        },
+      }))
+    },
+    [commit]
+  )
+
+  const effectiveGeminiKey = useMemo(() => {
+    if (state.household.geminiApiKeyUpdatedAt) {
+      return state.household.geminiApiKey?.trim() ?? ''
+    }
+    return state.household.geminiApiKey?.trim() || loadGeminiApiKey()
+  }, [state.household.geminiApiKey, state.household.geminiApiKeyUpdatedAt])
+
   const toggleTheme = useCallback(() => {
     setTheme((t) => (t === 'light' ? 'dark' : 'light'))
   }, [])
@@ -890,6 +916,7 @@ export function useSpeisekorbStore() {
     liveBasicCollections,
     liveWeekTemplates,
     currentMember,
+    effectiveGeminiKey,
     theme,
     syncStatus,
     syncError,
@@ -928,6 +955,7 @@ export function useSpeisekorbStore() {
     toggleShoppingNow,
     selectMember,
     updateHouseholdName,
+    updateHouseholdGeminiKey,
     addMember,
     renameMember,
     removeMember,

@@ -221,6 +221,8 @@ export interface HouseholdInfo {
   code: string
   members: HouseholdMember[]
   activeShopper: ActiveShopper | null
+  geminiApiKey?: string // Shared securely across this household via code-scoped Supabase RPC
+  geminiApiKeyUpdatedAt?: string
 }
 
 export interface PantryInventory {

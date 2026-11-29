@@ -18,7 +18,7 @@ import {
   getWeekCalendarDays,
   resolveAisleOrder,
 } from '../utils/exportShare'
-import { sanitizeGeminiRecipe } from '../utils/gemini'
+import { GEMINI_MODELS, sanitizeGeminiRecipe } from '../utils/gemini'
 import { buildSyncedShoppingList, inferItemMeta, normalizeKey } from '../utils/ingredients'
 import { mergeAppStates, mergedDiffersFromRemote } from '../utils/merge'
 import { migrateAppState, parseBackupJson, serializeBackup } from '../utils/migrate'
@@ -529,5 +529,58 @@ describe('Speisekorb v2.3 — Import, Templates, Tracker & Backup', () => {
     expect(draft.ingredients[1].name).toBe('Vanillezucker')
     expect(draft.ingredients[1].unit).toBe('Pack.')
     expect(draft.ingredients[2].note).toBe('weich')
+  })
+
+  it('uses current free-tier Gemini 3.x Flash models first and syncs household API key conflict-free across phones', () => {
+    expect(GEMINI_MODELS[0]).toBe('gemini-3.8-flash')
+    expect(GEMINI_MODELS).toContain('gemini-3.5-flash-lite')
+
+    const t0 = '2026-11-29T10:00:00.000Z'
+    const t1 = '2026-11-29T10:05:00.000Z'
+    const t2 = '2026-11-29T10:06:00.000Z'
+    const t3 = '2026-11-29T10:10:00.000Z'
+
+    const base = { ...createInitialState('KORB-FAMILY99'), updatedAt: t0 }
+
+    // Phone A sets the Gemini API key for the whole household at t1
+    const phoneA = {
+      ...base,
+      updatedAt: t1,
+      household: {
+        ...base.household,
+        geminiApiKey: 'AQ.TEST_EXAMPLE_KEY_NOT_REAL',
+        geminiApiKeyUpdatedAt: t1,
+      },
+    }
+
+    // Phone B checks off something at t2 (newer global updatedAt) without having a key yet
+    const phoneB = {
+      ...base,
+      updatedAt: t2,
+    }
+
+    // Merge in both directions -> Phone A's household key survives and propagates to Phone B!
+    const mergedBA = mergeAppStates(phoneB, phoneA)
+    const mergedAB = mergeAppStates(phoneA, phoneB)
+    expect(mergedBA.household.geminiApiKey).toBe('AQ.TEST_EXAMPLE_KEY_NOT_REAL')
+    expect(mergedAB.household.geminiApiKey).toBe('AQ.TEST_EXAMPLE_KEY_NOT_REAL')
+    expect(mergedDiffersFromRemote(mergedAB, phoneB)).toBe(true)
+
+    // Survives migrateAppState & backup round-trip
+    const migrated = migrateAppState(mergedBA)
+    expect(migrated?.household.geminiApiKey).toBe('AQ.TEST_EXAMPLE_KEY_NOT_REAL')
+
+    // Clearing the key later at t3 removes it on all phones cleanly
+    const phoneACleared = {
+      ...mergedAB,
+      updatedAt: t3,
+      household: {
+        ...mergedAB.household,
+        geminiApiKey: undefined,
+        geminiApiKeyUpdatedAt: t3,
+      },
+    }
+    const mergedAfterClear = mergeAppStates(mergedBA, phoneACleared)
+    expect(mergedAfterClear.household.geminiApiKey).toBeUndefined()
   })
 })

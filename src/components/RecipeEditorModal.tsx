@@ -23,6 +23,7 @@ export interface SharedRecipePayload {
 interface RecipeEditorModalProps {
   initialRecipe?: Recipe | null
   initialShareDraft?: SharedRecipePayload | null
+  geminiApiKey?: string
   onClose: () => void
   onSave: (recipe: Recipe) => void
 }
@@ -86,11 +87,12 @@ function extractSharedUrlAndText(share?: SharedRecipePayload | null): {
 export function RecipeEditorModal({
   initialRecipe,
   initialShareDraft,
+  geminiApiKey,
   onClose,
   onSave,
 }: RecipeEditorModalProps) {
   useEscapeClose(onClose)
-  const geminiKey = loadGeminiApiKey()
+  const geminiKey = geminiApiKey !== undefined ? geminiApiKey : loadGeminiApiKey()
   const hasGemini = Boolean(geminiKey)
   const shareInit = extractSharedUrlAndText(initialShareDraft)
   const [tab, setTab] = useState<'edit' | 'text' | 'url' | 'photo'>(

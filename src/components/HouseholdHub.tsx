@@ -32,8 +32,6 @@ import {
   buildInviteLink,
   clearLocalSupabaseConfig,
   getSupabaseConfig,
-  loadGeminiApiKey,
-  saveGeminiApiKey,
   saveLocalSupabaseConfig,
   type SyncStatus,
 } from '../utils/sync'
@@ -43,11 +41,13 @@ import { ItemIcon } from './ItemIcon'
 interface HouseholdHubProps {
   state: AppState
   currentMemberId: string
+  geminiApiKey: string
   syncStatus: SyncStatus
   syncError: string | null
   theme: 'light' | 'dark'
   onSelectMember: (memberId: string) => void
   onUpdateHouseholdName: (name: string) => void
+  onUpdateGeminiKey: (key: string) => void
   onAddMember: (name: string, avatar: string) => void
   onRenameMember: (memberId: string, name: string) => void
   onRemoveMember: (memberId: string) => void
@@ -67,11 +67,13 @@ const AVATARS = ['🧑‍🍳', '🥗', '🍝', '🥑', '🍕', '🍓', '🥐', 
 export function HouseholdHub({
   state,
   currentMemberId,
+  geminiApiKey,
   syncStatus,
   syncError,
   theme,
   onSelectMember,
   onUpdateHouseholdName,
+  onUpdateGeminiKey,
   onAddMember,
   onRenameMember,
   onRemoveMember,
@@ -93,7 +95,8 @@ export function HouseholdHub({
   const [adminOpen, setAdminOpen] = useState(false)
   const [sbUrl, setSbUrl] = useState(existingCfg?.url ?? '')
   const [sbKey, setSbKey] = useState(existingCfg?.anonKey ?? '')
-  const [geminiKey, setGeminiKey] = useState(() => loadGeminiApiKey())
+  const [geminiKeyDraft, setGeminiKeyDraft] = useState<string | null>(null)
+  const geminiKey = geminiKeyDraft ?? geminiApiKey
   const [geminiTesting, setGeminiTesting] = useState(false)
   const [geminiTestStatus, setGeminiTestStatus] = useState<{
     ok: boolean
@@ -134,27 +137,29 @@ export function HouseholdHub({
   }
 
   const handleSaveGemini = () => {
-    saveGeminiApiKey(geminiKey)
+    onUpdateGeminiKey(geminiKey)
+    setGeminiKeyDraft(null)
     setGeminiTestStatus(null)
     onNotifyToast(
       geminiKey.trim()
-        ? 'Gemini KI aktiviert (Kühlschrank-Foto + Rezept-Import)!'
-        : 'KI-Key entfernt.'
+        ? 'Gemini KI für alle Handys im Haushalt aktiviert!'
+        : 'KI-Key aus dem Haushalt entfernt.'
     )
   }
 
   const handleTestGemini = async () => {
     if (!geminiKey.trim()) return
-    saveGeminiApiKey(geminiKey)
+    onUpdateGeminiKey(geminiKey)
+    setGeminiKeyDraft(null)
     setGeminiTesting(true)
     setGeminiTestStatus(null)
     try {
       const res = await testGeminiApiKey(geminiKey)
       setGeminiTestStatus({
         ok: true,
-        message: `✓ Verbunden (${res.model}) — Foto- & Rezept-KI bereit!`,
+        message: `✓ Verbunden (${res.model}) — automatisch für alle Handys im Haushalt aktiv!`,
       })
-      onNotifyToast('Gemini KI erfolgreich getestet!')
+      onNotifyToast('Gemini KI getestet & für den gesamten Haushalt geteilt!')
     } catch (err) {
       setGeminiTestStatus({
         ok: false,
@@ -190,7 +195,7 @@ export function HouseholdHub({
         </div>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <span className="tier-tag">v2.5</span>
+          <span className="tier-tag">v2.6</span>
           <button
             type="button"
             id="btn-theme-toggle"
@@ -566,24 +571,29 @@ export function HouseholdHub({
             </div>
 
             <div className="admin-box">
-              <strong style={{ fontSize: '0.9rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Sparkles size={15} color="var(--sage)" />
-                Gemini KI (Kühlschrank-Foto + Rezept-Import, 0 €)
-              </strong>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                <strong style={{ fontSize: '0.9rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Sparkles size={15} color="var(--sage)" />
+                  Gemini KI (Kühlschrank-Foto + Rezept-Import, 0 €)
+                </strong>
+                {state.household.geminiApiKey && (
+                  <span className="tier-tag basic">✓ Für alle im Haushalt aktiv</span>
+                )}
+              </div>
               <p className="muted-note">
-                Die kostenlose Stufe von Google AI Studio reicht völlig aus (bleibt lokal auf diesem Gerät). Aktiviert automatische <strong>Kühlschrank-Fotoerkennung</strong> sowie <strong>KI-Rezept-Import</strong> per Link, Text oder Kochbuch-/Screenshot-Foto.
+                Nur <strong>eine Person</strong> muss hier den kostenlosen Google AI Studio Key (beginnt mit <code>AQ.</code> oder <code>AIza</code>) speichern — er wird über euren Haushalts-Code automatisch an alle verbundenen Handys im Haushalt verteilt. Aktiviert <strong>Kühlschrank-Fotoerkennung</strong> und <strong>KI-Rezept-Import</strong> (Link, Text, Foto).
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <input
                   type="password"
                   className="text-input"
                   style={{ flex: 1, minWidth: 180 }}
-                  placeholder="Google AI Studio API-Key"
+                  placeholder="Google AI Studio API-Key (AQ.…)"
                   value={geminiKey}
-                  onChange={(e) => setGeminiKey(e.target.value)}
+                  onChange={(e) => setGeminiKeyDraft(e.target.value)}
                 />
                 <button type="button" className="btn btn-secondary btn-sm" onClick={handleSaveGemini}>
-                  Speichern
+                  Für alle speichern
                 </button>
                 <button
                   type="button"

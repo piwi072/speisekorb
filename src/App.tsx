@@ -285,6 +285,7 @@ export function App() {
             recipes={store.liveRecipes}
             openShoppingItems={store.liveShoppingItems}
             defaultServings={store.state.settings.peopleCount}
+            geminiApiKey={store.effectiveGeminiKey}
             onToggleDryStaple={store.toggleDryStaple}
             onToggleFridgeItem={store.toggleFridgeItem}
             onAddFridgeItemsBulk={store.addFridgeItemsBulk}
@@ -333,11 +334,13 @@ export function App() {
           <HouseholdHub
             state={store.state}
             currentMemberId={store.currentMember.id}
+            geminiApiKey={store.effectiveGeminiKey}
             syncStatus={store.syncStatus}
             syncError={store.syncError}
             theme={store.theme}
             onSelectMember={store.selectMember}
             onUpdateHouseholdName={store.updateHouseholdName}
+            onUpdateGeminiKey={store.updateHouseholdGeminiKey}
             onAddMember={store.addMember}
             onRenameMember={store.renameMember}
             onRemoveMember={store.removeMember}
@@ -457,6 +460,7 @@ export function App() {
         <RecipeEditorModal
           initialRecipe={editorTarget.recipe}
           initialShareDraft={editorTarget.shareDraft}
+          geminiApiKey={store.effectiveGeminiKey}
           onClose={() => setEditorTarget({ open: false, recipe: null, shareDraft: null })}
           onSave={store.saveRecipe}
         />

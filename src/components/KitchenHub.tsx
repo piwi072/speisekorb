@@ -28,6 +28,7 @@ interface KitchenHubProps {
   recipes: Recipe[]
   openShoppingItems: ShoppingItem[]
   defaultServings: number
+  geminiApiKey?: string
   onToggleDryStaple: (name: string) => void
   onToggleFridgeItem: (name: string) => void
   onAddFridgeItemsBulk: (names: string[]) => void
@@ -67,6 +68,7 @@ export function KitchenHub({
   recipes,
   openShoppingItems,
   defaultServings,
+  geminiApiKey,
   onToggleDryStaple,
   onToggleFridgeItem,
   onAddFridgeItemsBulk,
@@ -152,11 +154,11 @@ export function KitchenHub({
       const dataUrl = await compressImageFile(file, 720, 0.72)
       setFridgePhoto(dataUrl)
 
-      const geminiKey = loadGeminiApiKey()
-      if (geminiKey) {
+      const effectiveKey = geminiApiKey !== undefined ? geminiApiKey : loadGeminiApiKey()
+      if (effectiveKey) {
         setScanningPhoto(true)
         try {
-          const detected = await detectFridgeItemsWithGemini(dataUrl, geminiKey)
+          const detected = await detectFridgeItemsWithGemini(dataUrl, effectiveKey)
           if (detected.length > 0) {
             onAddFridgeItemsBulk(detected)
             setScanResultNote(`KI hat erkannt & abgehakt: ${detected.join(', ')}`)

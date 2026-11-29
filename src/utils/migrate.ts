@@ -124,6 +124,14 @@ export function migrateAppState(raw: unknown): AppState | null {
           ? obj.household.members
           : [{ id: 'm1', name: 'Person 1', avatar: '🧑‍🍳', color: '#D8523A' }],
       activeShopper: obj.household.activeShopper ?? null,
+      geminiApiKey:
+        typeof obj.household.geminiApiKey === 'string' && obj.household.geminiApiKey.trim()
+          ? obj.household.geminiApiKey.trim()
+          : undefined,
+      geminiApiKeyUpdatedAt:
+        typeof obj.household.geminiApiKeyUpdatedAt === 'string'
+          ? obj.household.geminiApiKeyUpdatedAt
+          : undefined,
     },
     settings,
     recipes,

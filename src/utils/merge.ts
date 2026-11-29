@@ -186,10 +186,34 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     mergedDismissed
   )
 
+  const baseHousehold = remoteIsNewer ? remote.household : local.household
+  const localKeyTs = local.household?.geminiApiKeyUpdatedAt ?? ''
+  const remoteKeyTs = remote.household?.geminiApiKeyUpdatedAt ?? ''
+  let mergedGeminiKey = baseHousehold.geminiApiKey
+  let mergedGeminiKeyTs = baseHousehold.geminiApiKeyUpdatedAt
+
+  if (localKeyTs || remoteKeyTs) {
+    if (remoteKeyTs >= localKeyTs) {
+      mergedGeminiKey = remote.household?.geminiApiKey
+      mergedGeminiKeyTs = remote.household?.geminiApiKeyUpdatedAt
+    } else {
+      mergedGeminiKey = local.household?.geminiApiKey
+      mergedGeminiKeyTs = local.household?.geminiApiKeyUpdatedAt
+    }
+  } else if (!mergedGeminiKey) {
+    mergedGeminiKey = remote.household?.geminiApiKey || local.household?.geminiApiKey
+  }
+
+  const mergedHousehold = {
+    ...baseHousehold,
+    geminiApiKey: mergedGeminiKey,
+    geminiApiKeyUpdatedAt: mergedGeminiKeyTs,
+  }
+
   return {
     version: Math.max(local.version ?? 2, remote.version ?? 2),
     updatedAt: remoteIsNewer ? remote.updatedAt : local.updatedAt,
-    household: remoteIsNewer ? remote.household : local.household,
+    household: mergedHousehold,
     settings: remoteIsNewer ? remote.settings : local.settings,
     recipes: mergedRecipes,
     plannedMeals: mergedMeals,

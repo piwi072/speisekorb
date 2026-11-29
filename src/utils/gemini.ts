@@ -3,10 +3,15 @@ import { inferItemMeta, isExactCatalogMatch } from './ingredients'
 import type { ImportedRecipeDraft } from './recipeImport'
 
 export const GEMINI_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
   'gemini-2.5-flash',
-  'gemini-2.0-flash',
-  'gemini-2.5-flash-lite',
 ] as const
+
+let lastWorkingModel: string | null = null
 
 export type GeminiPart =
   | { text: string }
@@ -49,6 +54,131 @@ function stripJsonFence(raw: string): string {
     .trim()
 }
 
+function isInvalidApiKeyError(status: number, errStatus: string, apiMsg: string): boolean {
+  if (status === 401 || errStatus === 'UNAUTHENTICATED') return true
+  return /api[_ ]?key.*(invalid|not valid|expired|missing|not found)|API_KEY_INVALID|invalid api key/i.test(
+    apiMsg
+  )
+}
+
+async function discoverFlashModels(cleanKey: string, alreadyTried: Set<string>): Promise<string[]> {
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 10_000)
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      method: 'GET',
+      signal: controller.signal,
+      headers: { 'x-goog-api-key': cleanKey },
+    })
+    clearTimeout(timer)
+    if (!res.ok) return []
+
+    const json = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>
+    }
+    const candidates = (json.models ?? [])
+      .filter((m) => (m.supportedGenerationMethods ?? []).includes('generateContent'))
+      .map((m) => (m.name ?? '').replace(/^models\//, ''))
+      .filter(
+        (id) =>
+          /^gemini-/i.test(id) &&
+          /flash/i.test(id) &&
+          !/(tts|image|live|audio|embedding|robotics|computer-use)/i.test(id) &&
+          !alreadyTried.has(id)
+      )
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+
+    return candidates.slice(0, 4)
+  } catch {
+    return []
+  }
+}
+
+async function requestGeminiModel<T>(
+  cleanKey: string,
+  model: string,
+  parts: GeminiPart[]
+): Promise<{ ok: true; data: T } | { ok: false; fatalAuth: boolean; error: string }> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 24_000)
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': cleanKey,
+        },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            temperature: 0.15,
+            responseMimeType: 'application/json',
+          },
+        }),
+      }
+    )
+    clearTimeout(timer)
+
+    if (!res.ok) {
+      let apiMsg = ''
+      let errStatus = ''
+      try {
+        const errJson = (await res.json()) as {
+          error?: { message?: string; status?: string }
+        }
+        apiMsg = errJson.error?.message ?? ''
+        errStatus = errJson.error?.status ?? ''
+      } catch {
+        // ignore body parse error
+      }
+
+      if (isInvalidApiKeyError(res.status, errStatus, apiMsg)) {
+        return {
+          ok: false,
+          fatalAuth: true,
+          error:
+            'Der Gemini API-Key wurde abgelehnt — prüfe den Key unter Haushalt → Admin (Google AI Studio).',
+        }
+      }
+
+      const readable =
+        res.status === 429 && !/limit:\s*0/i.test(apiMsg)
+          ? 'Kostenloses Minuten-Limit kurz erreicht — warte 10 Sekunden und probiere es erneut.'
+          : apiMsg || `HTTP ${res.status}`
+      return { ok: false, fatalAuth: false, error: readable }
+    }
+
+    const json = (await res.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> }
+      }>
+    }
+    const responseParts = json.candidates?.[0]?.content?.parts ?? []
+    const answerPart =
+      responseParts.find((p) => typeof p.text === 'string' && !p.thought) ??
+      responseParts.find((p) => typeof p.text === 'string')
+    const rawText = answerPart?.text ?? ''
+    if (!rawText) {
+      return { ok: false, fatalAuth: false, error: 'Leere Antwort von Gemini.' }
+    }
+
+    const cleaned = stripJsonFence(rawText)
+    const parsed = JSON.parse(cleaned) as T
+    return { ok: true, data: parsed }
+  } catch (err) {
+    clearTimeout(timer)
+    return {
+      ok: false,
+      fatalAuth: false,
+      error: err instanceof Error ? err.message : 'Verbindungsfehler zu Gemini.',
+    }
+  }
+}
+
 export async function callGeminiJson<T>(
   apiKey: string,
   parts: GeminiPart[]
@@ -58,81 +188,45 @@ export async function callGeminiJson<T>(
     throw new Error('Kein Gemini API-Key hinterlegt.')
   }
 
+  const orderedModels: string[] = lastWorkingModel
+    ? [lastWorkingModel, ...GEMINI_MODELS.filter((m) => m !== lastWorkingModel)]
+    : [...GEMINI_MODELS]
+
+  const tried = new Set<string>()
   let lastError = 'KI-Anfrage fehlgeschlagen.'
 
-  for (const model of GEMINI_MODELS) {
-    try {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 22_000)
-
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-        {
-          method: 'POST',
-          signal: controller.signal,
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': cleanKey,
-          },
-          body: JSON.stringify({
-            contents: [{ parts }],
-            generationConfig: {
-              temperature: 0.15,
-              responseMimeType: 'application/json',
-            },
-          }),
-        }
-      )
-      clearTimeout(timer)
-
-      if (!res.ok) {
-        let apiMsg = ''
-        try {
-          const errJson = (await res.json()) as { error?: { message?: string } }
-          apiMsg = errJson.error?.message ?? ''
-        } catch {
-          // ignore body parse error
-        }
-
-        if (res.status === 400 || res.status === 401 || res.status === 403) {
-          if (/api key|permission|unauth|invalid/i.test(apiMsg)) {
-            throw new Error(
-              'Der Gemini API-Key wurde abgelehnt — prüfe den Key unter Haushalt → Admin (Google AI Studio).'
-            )
-          }
-        }
-        // Try next model on 404 (model retired) or 429 (model rate limit) or 5xx
-        lastError =
-          res.status === 429
-            ? 'Kostenloses Minuten-Limit kurz erreicht — warte 10 Sekunden und probiere es erneut.'
-            : apiMsg || `HTTP ${res.status}`
-        continue
-      }
-
-      const json = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
-      }
-      const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text ?? ''
-      if (!rawText) {
-        lastError = 'Leere Antwort von Gemini.'
-        continue
-      }
-
-      const cleaned = stripJsonFence(rawText)
-      const parsed = JSON.parse(cleaned) as T
-      return { data: parsed, model }
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('API-Key wurde abgelehnt')) {
-        throw err
-      }
-      lastError = err instanceof Error ? err.message : 'Verbindungsfehler zu Gemini.'
+  for (const model of orderedModels) {
+    tried.add(model)
+    const attempt = await requestGeminiModel<T>(cleanKey, model, parts)
+    if (attempt.ok) {
+      lastWorkingModel = model
+      return { data: attempt.data, model }
     }
+    if (attempt.fatalAuth) {
+      throw new Error(attempt.error)
+    }
+    lastError = attempt.error
+  }
+
+  // Dynamic fallback: query available Flash models on the user's API key so future Gemini releases work automatically
+  const discovered = await discoverFlashModels(cleanKey, tried)
+  for (const model of discovered) {
+    const attempt = await requestGeminiModel<T>(cleanKey, model, parts)
+    if (attempt.ok) {
+      lastWorkingModel = model
+      return { data: attempt.data, model }
+    }
+    if (attempt.fatalAuth) {
+      throw new Error(attempt.error)
+    }
+    lastError = attempt.error
   }
 
   throw new Error(`KI-Anfrage fehlgeschlagen (${lastError}).`)
 }
 
 export async function testGeminiApiKey(apiKey: string): Promise<{ ok: true; model: string }> {
+  lastWorkingModel = null
   const { model } = await callGeminiJson<{ ok: boolean }>(apiKey, [
     { text: 'Antworte exakt mit diesem JSON: {"ok": true}' },
   ])
