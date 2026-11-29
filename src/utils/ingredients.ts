@@ -1,10 +1,13 @@
-import { CATEGORIES, GROCERY_CATALOG } from '../data/catalog'
+import { CATEGORIES, GROCERY_CATALOG, type CatalogItem } from '../data/catalog'
 import type {
   CategoryId,
+  CookingGoal,
   IngredientSpec,
+  PantryInventory,
   PlannedMeal,
   Recipe,
   ShoppingItem,
+  StoreType,
   Unit,
 } from '../types'
 
@@ -20,7 +23,7 @@ export function normalizeKey(name: string): string {
     .replace(/^-+|-+$/g, '')
 }
 
-export function lookupCatalogItem(name: string) {
+export function lookupCatalogItem(name: string): CatalogItem | undefined {
   const clean = name.toLowerCase().trim()
   const norm = normalizeKey(name)
   const exact = GROCERY_CATALOG.find(
@@ -36,54 +39,60 @@ export function lookupCatalogItem(name: string) {
   )
 }
 
-export function inferCategoryAndIcon(name: string, fallbackCategory?: CategoryId): {
+export function inferItemMeta(
+  name: string,
+  fallbackCategory?: CategoryId
+): {
   category: CategoryId
+  store: StoreType
   icon: string
-  estimatedPrice: number
+  catalog?: CatalogItem
 } {
   const match = lookupCatalogItem(name)
   if (match) {
+    const cat = fallbackCategory ?? match.category
     return {
-      category: fallbackCategory ?? match.category,
+      category: cat,
+      store: match.store ?? CATEGORIES[cat].defaultStore,
       icon: match.icon,
-      estimatedPrice: match.estimatedPrice,
+      catalog: match,
     }
   }
 
   const lower = name.toLowerCase()
   if (/spül|papier|seife|beutel|folie|schwamm|wasch|putz|zahnpasta|shampoo|dusch|reiniger|tücher/.test(lower)) {
-    return { category: 'household', icon: '🧽', estimatedPrice: 2.5 }
+    return { category: 'household', store: 'drogerie', icon: '🧽' }
+  }
+  if (/brot|brötchen|baguette|croissant|brezel/.test(lower)) {
+    return { category: 'bakery', store: 'bakery', icon: '🥖' }
   }
   if (/wasser|saft|cola|bier|wein|schorle|limo|tee|mate/.test(lower)) {
-    return { category: 'drinks', icon: '🧃', estimatedPrice: 2.0 }
+    return { category: 'drinks', store: 'supermarket', icon: '🧃' }
   }
   if (/tk|tiefkühl|eis|pommes/.test(lower)) {
-    return { category: 'frozen', icon: '❄️', estimatedPrice: 2.4 }
+    return { category: 'frozen', store: 'supermarket', icon: '❄️' }
   }
-  if (/käse|milch|butter|sahne|joghurt|quark|ei|frischkäse|mozzarella|feta|schmand|creme/.test(lower)) {
-    return { category: 'dairy', icon: '🧀', estimatedPrice: 1.9 }
+  if (/käse|milch|butter|sahne|joghurt|quark|skyr|ei|frischkäse|mozzarella|feta|schmand|creme/.test(lower)) {
+    return { category: 'dairy', store: 'supermarket', icon: '🧀' }
   }
-  if (/fleisch|hack|hähnchen|pute|schwein|rind|lachs|fisch|wurst|schinken|speck|schnitzel|tofu/.test(lower)) {
-    return { category: 'meat', icon: '🥩', estimatedPrice: 4.5 }
-  }
-  if (/brot|brötchen|baguette|toast|wrap|bun|croissant|kuchen/.test(lower)) {
-    return { category: 'bakery', icon: '🥖', estimatedPrice: 2.2 }
+  if (/fleisch|hack|hähnchen|pute|schwein|rind|lachs|fisch|wurst|schinken|speck|schnitzel|tofu|thunfisch/.test(lower)) {
+    return { category: 'meat', store: 'supermarket', icon: '🥩' }
   }
   if (/dose|tomatenmark|pesto|bohnen|mais|oliven|kokosmilch|apfelmus|glas/.test(lower)) {
-    return { category: 'canned', icon: '🥫', estimatedPrice: 1.5 }
+    return { category: 'canned', store: 'supermarket', icon: '🥫' }
   }
   if (/salz|pfeffer|öl|essig|gewürz|paprika.*pulver|curry|zimt|brühe|sojasauce|ketchup|senf|oregano|kümmel/.test(lower)) {
-    return { category: 'spices', icon: '🧂', estimatedPrice: 1.5 }
+    return { category: 'spices', store: 'supermarket', icon: '🧂' }
   }
-  if (/nudel|spaghetti|pasta|reis|mehl|zucker|linsen|hafer|müsli|kaffee|marmelade|honig|nüsse/.test(lower)) {
-    return { category: 'pantry', icon: '🍝', estimatedPrice: 1.8 }
+  if (/nudel|spaghetti|pasta|reis|mehl|zucker|backpulver|linsen|hafer|müsli|kaffee|marmelade|honig|nüsse/.test(lower)) {
+    return { category: 'pantry', store: 'supermarket', icon: '🍝' }
   }
 
   const cat = fallbackCategory ?? 'produce'
   return {
     category: cat,
+    store: CATEGORIES[cat].defaultStore,
     icon: CATEGORIES[cat]?.emoji ?? '🛒',
-    estimatedPrice: 1.8,
   }
 }
 
@@ -92,7 +101,6 @@ export function formatAmount(amount?: number, unit?: Unit): string {
   let val = amount
   let u = unit
 
-  // Auto-convert large grams / ml into kg / l
   if (u === 'g' && val >= 1000) {
     val = Math.round((val / 1000) * 100) / 100
     u = 'kg'
@@ -111,125 +119,561 @@ export function formatEuro(value: number): string {
   return value.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' })
 }
 
-export function estimateRecipeCost(recipe: Recipe, servings: number): number {
-  const factor = servings / Math.max(1, recipe.defaultServings)
-  const base = recipe.ingredients.reduce((acc, ing) => {
-    const fallback = inferCategoryAndIcon(ing.name, ing.category).estimatedPrice
-    return acc + (ing.estimatedPrice ?? fallback * 0.65)
-  }, 0)
-  return Math.round(base * factor * 100) / 100
-}
-
-function toBaseUnit(amount: number, unit: Unit): { amount: number; unit: Unit } {
-  if (unit === 'kg') return { amount: amount * 1000, unit: 'g' }
-  if (unit === 'l') return { amount: amount * 1000, unit: 'ml' }
-  return { amount, unit }
+function convertToPackBase(
+  amount: number,
+  unit: Unit,
+  pack?: CatalogItem['pack']
+): { baseAmount: number; baseUnit: Unit } {
+  if (unit === 'kg') return { baseAmount: amount * 1000, baseUnit: 'g' }
+  if (unit === 'l') return { baseAmount: amount * 1000, baseUnit: 'ml' }
+  if (pack && (unit === pack.packUnit || unit === 'Pack.' || unit === 'Becher')) {
+    return { baseAmount: amount * pack.size, baseUnit: pack.baseUnit }
+  }
+  return { baseAmount: amount, baseUnit: unit }
 }
 
 /**
- * Merges all planned meals into shopping items while preserving:
- * - manually added items & starter-pack items
- * - existing checked status & user specifications
- * - subtracting items marked as currently in the kitchen pantry
+ * Smart v2 Shopping List Engine:
+ * 1. Combines ALL recipes + manual/basic items into ONE tile per ingredient (no duplicate Butter/Milch tiles!).
+ * 2. Applies German supermarket package sizes (e.g. 250 g Butter + 125 g Butter = 375 g -> 2 Pack., ~125 g Rest!).
+ * 3. Respects both Trockenschublade (always assumed present) and Kühlschrank (if Butter is already in the fridge,
+ *    small recipe amounts don't trigger a purchase; large amounts subtract what's on hand).
+ * 4. Skips cooked meals and respects synced dismissedAutoKeys & deletedAt tombstones.
  */
 export function buildSyncedShoppingList(
   plannedMeals: PlannedMeal[],
   recipes: Recipe[],
-  pantryKeys: string[],
-  existingItems: ShoppingItem[]
+  pantry: PantryInventory,
+  existingItems: ShoppingItem[],
+  dismissedAutoKeys: string[]
 ): ShoppingItem[] {
-  const pantrySet = new Set(pantryKeys)
+  const drySet = new Set(pantry.dryStapleKeys)
+  const fridgeSet = new Set(pantry.fridgeKeys)
+  const dismissedSet = new Set(dismissedAutoKeys)
   const recipeMap = new Map(recipes.map((r) => [r.id, r]))
+  const nowIso = new Date().toISOString()
 
-  // Aggregate ingredients from planned meals
-  const merged = new Map<
+  // Keep deleted tombstones for CRDT sync, and separate live manual items
+  const tombstones = existingItems.filter((i) => Boolean(i.deletedAt))
+  const liveExisting = existingItems.filter((i) => !i.deletedAt)
+  const existingByKey = new Map<string, ShoppingItem>()
+  for (const item of liveExisting) {
+    existingByKey.set(item.normalizedKey, item)
+  }
+
+  // 1. Aggregate all uncooked planned meal ingredients by canonical key
+  const recipeNeed = new Map<
     string,
     {
       name: string
       normalizedKey: string
-      amount: number
-      unit: Unit
+      baseAmount: number
+      baseUnit: Unit
       category: CategoryId
-      sourceRecipes: Set<string>
-      estimatedPrice: number
-      notes: Set<string>
+      store: StoreType
       icon: string
+      catalog?: CatalogItem
+      sourceRecipes: Set<string>
+      notes: Set<string>
     }
   >()
 
   for (const meal of plannedMeals) {
+    if (meal.deletedAt || meal.cooked) continue
     const recipe = recipeMap.get(meal.recipeId)
     if (!recipe) continue
     const factor = meal.servings / Math.max(1, recipe.defaultServings)
 
     for (const ing of recipe.ingredients) {
       const key = normalizeKey(ing.name)
-      if (pantrySet.has(key)) continue // Already in the kitchen!
+      const meta = inferItemMeta(ing.name, ing.category)
+
+      // Dry drawer staples (Reis, Nudeln, Mehl, Backpulver, Gewürze, Öle) are assumed in stock!
+      if (drySet.has(key)) continue
 
       const scaledAmount = ing.amount * factor
-      const base = toBaseUnit(scaledAmount, ing.unit)
-      const meta = inferCategoryAndIcon(ing.name, ing.category)
-      const scaledPrice = (ing.estimatedPrice ?? meta.estimatedPrice * 0.65) * factor
+      const converted = convertToPackBase(scaledAmount, ing.unit, meta.catalog?.pack)
 
-      // Combine same ingredient if unit is compatible; otherwise keep unit suffix in merge key
-      const mergeKey = `${key}__${base.unit}`
-      const current = merged.get(mergeKey)
-      if (current) {
-        current.amount += base.amount
-        current.estimatedPrice += scaledPrice
-        current.sourceRecipes.add(recipe.title)
-        if (ing.note) current.notes.add(ing.note)
-      } else {
+      const existing = recipeNeed.get(key)
+      if (existing && existing.baseUnit === converted.baseUnit) {
+        existing.baseAmount += converted.baseAmount
+        existing.sourceRecipes.add(recipe.title)
+        if (ing.note) existing.notes.add(ing.note)
+      } else if (!existing) {
         const notes = new Set<string>()
         if (ing.note) notes.add(ing.note)
-        merged.set(mergeKey, {
-          name: ing.name,
+        recipeNeed.set(key, {
+          name: meta.catalog?.name ?? ing.name,
           normalizedKey: key,
-          amount: base.amount,
-          unit: base.unit,
+          baseAmount: converted.baseAmount,
+          baseUnit: converted.baseUnit,
           category: ing.category || meta.category,
-          sourceRecipes: new Set([recipe.title]),
-          estimatedPrice: scaledPrice,
-          notes,
+          store: meta.store,
           icon: meta.icon,
+          catalog: meta.catalog,
+          sourceRecipes: new Set([recipe.title]),
+          notes,
         })
+      } else {
+        // Mixed incompatible units (rare): still track recipe title
+        existing.sourceRecipes.add(recipe.title)
       }
     }
   }
 
-  // Keep manual items (including starter packs & utensils) untouched unless merged
-  const manualItems = existingItems.filter((item) => item.isManual)
-  const existingAutoById = new Map(
-    existingItems.filter((item) => !item.isManual).map((item) => [item.id, item])
-  )
+  const resultByKey = new Map<string, ShoppingItem>()
 
-  const autoItems: ShoppingItem[] = []
-  for (const [mergeKey, entry] of merged.entries()) {
-    const id = `auto-${mergeKey}`
-    const prev = existingAutoById.get(id)
-    const cleanAmount =
-      entry.unit === 'Stk' || entry.unit === 'Dose' || entry.unit === 'Pack.' || entry.unit === 'Becher' || entry.unit === 'Bund'
-        ? Math.ceil(entry.amount * 2) / 2
-        : Math.round(entry.amount)
-
-    autoItems.push({
-      id,
-      name: entry.name,
-      normalizedKey: entry.normalizedKey,
-      amount: cleanAmount,
-      unit: entry.unit,
-      specification: prev?.specification ?? (entry.notes.size > 0 ? Array.from(entry.notes).join(', ') : undefined),
-      category: prev?.category ?? entry.category,
-      checked: prev?.checked ?? false,
-      checkedAt: prev?.checkedAt,
-      sourceRecipes: Array.from(entry.sourceRecipes),
-      isManual: false,
-      estimatedPrice: Math.round(entry.estimatedPrice * 100) / 100,
-      icon: entry.icon,
-    })
+  // 2. Keep all manual / staple items first
+  for (const item of liveExisting) {
+    if (item.isManual) {
+      resultByKey.set(item.normalizedKey, { ...item })
+    }
   }
 
-  return [...manualItems, ...autoItems]
+  // 3. Merge recipe requirements (combining with any existing manual/staple item!)
+  for (const [key, need] of recipeNeed.entries()) {
+    const manualItem = resultByKey.get(key)
+    const prevAuto = existingByKey.get(key)
+
+    // If user already bought & completed this auto-key and didn't re-add manually, keep dismissed
+    if (!manualItem && dismissedSet.has(key)) {
+      continue
+    }
+
+    const pack = need.catalog?.pack
+    let effectiveBaseNeeded = need.baseAmount
+    let fridgeReduced = false
+
+    // If the item is currently in the Kühlschrank (e.g. Butter ist da!) and NOT manually requested:
+    if (fridgeSet.has(key) && !manualItem) {
+      if (pack?.pantryCoversUpTo && need.baseUnit === pack.baseUnit) {
+        if (effectiveBaseNeeded <= pack.pantryCoversUpTo) {
+          // Completely covered by what's already open in the fridge (e.g. 40 g Butter)!
+          continue
+        }
+        effectiveBaseNeeded -= pack.pantryCoversUpTo
+        fridgeReduced = true
+      } else {
+        // Fresh produce / general fridge item already in stock -> skip adding
+        continue
+      }
+    }
+
+    // If there is ALREADY a manual/staple item on the list (e.g. 1 Pack. Butter from Wochen-Basics),
+    // merge recipe amount + staple amount into ONE tile with smart pack rounding!
+    let totalBase = effectiveBaseNeeded
+    let includesStaple = false
+    if (manualItem && !manualItem.checked) {
+      includesStaple = true
+      if (pack && need.baseUnit === pack.baseUnit && manualItem.amount && manualItem.unit) {
+        const manualConverted = convertToPackBase(manualItem.amount, manualItem.unit, pack)
+        if (manualConverted.baseUnit === pack.baseUnit) {
+          // If recipe leaves significant surplus (>= 40% of a pack), it already covers part of weekly staple!
+          const recipePacks = Math.ceil(effectiveBaseNeeded / pack.size)
+          const recipeSurplus = recipePacks * pack.size - effectiveBaseNeeded
+          const extraNeededForStaple = Math.max(0, manualConverted.baseAmount - recipeSurplus)
+          totalBase = effectiveBaseNeeded + extraNeededForStaple
+        }
+      }
+    }
+
+    let finalAmount: number
+    let finalUnit: Unit
+    let displayAmount: string
+    let packHint: string | undefined
+
+    if (pack && need.baseUnit === pack.baseUnit) {
+      const packsNeeded = Math.max(1, Math.ceil(totalBase / pack.size))
+      const boughtTotal = packsNeeded * pack.size
+      const surplus = Math.round(boughtTotal - effectiveBaseNeeded)
+
+      finalAmount = packsNeeded
+      finalUnit = pack.packUnit
+      displayAmount = formatAmount(packsNeeded, pack.packUnit)
+
+      const neededLabel = formatAmount(Math.round(effectiveBaseNeeded), pack.baseUnit)
+      if (includesStaple && surplus >= Math.round(pack.size * 0.25)) {
+        packHint = `${neededLabel} Rezepte · ~${formatAmount(surplus, pack.baseUnit)} Rest für Alltag`
+      } else if (surplus >= Math.round(pack.size * 0.25)) {
+        packHint = `${neededLabel} benötigt · ~${formatAmount(surplus, pack.baseUnit)} Rest`
+      } else if (fridgeReduced) {
+        packHint = `Teilweise im Kühlschrank · +${displayAmount}`
+      } else {
+        packHint = `${neededLabel} benötigt`
+      }
+    } else {
+      finalAmount =
+        need.baseUnit === 'Stk' ||
+        need.baseUnit === 'Dose' ||
+        need.baseUnit === 'Pack.' ||
+        need.baseUnit === 'Becher' ||
+        need.baseUnit === 'Bund'
+          ? Math.ceil(totalBase * 2) / 2
+          : Math.round(totalBase)
+      finalUnit = need.baseUnit
+      displayAmount = formatAmount(finalAmount, finalUnit)
+      if (includesStaple) {
+        packHint = 'Rezepte + Alltag kombiniert'
+      }
+    }
+
+    const recipeList = Array.from(need.sourceRecipes)
+
+    if (manualItem) {
+      resultByKey.set(key, {
+        ...manualItem,
+        amount: finalAmount,
+        unit: finalUnit,
+        displayAmount,
+        packHint,
+        sourceRecipes: recipeList,
+      })
+    } else {
+      resultByKey.set(key, {
+        id: prevAuto?.id ?? `auto-${key}`,
+        name: need.name,
+        normalizedKey: key,
+        amount: finalAmount,
+        unit: finalUnit,
+        displayAmount,
+        packHint,
+        specification:
+          prevAuto?.specification ?? (need.notes.size > 0 ? Array.from(need.notes).join(', ') : undefined),
+        category: prevAuto?.category ?? need.category,
+        store: prevAuto?.store ?? need.store,
+        checked: prevAuto?.checked ?? false,
+        checkedAt: prevAuto?.checkedAt,
+        sourceRecipes: recipeList,
+        sourceType: 'recipe',
+        isManual: false,
+        icon: need.icon,
+        updatedAt: prevAuto?.updatedAt ?? nowIso,
+      })
+    }
+  }
+
+  return [...Array.from(resultByKey.values()), ...tombstones]
+}
+
+export interface KitchenRecipeMatch {
+  recipe: Recipe
+  haveCount: number
+  totalCount: number
+  haveFreshCount: number
+  missingIngredients: IngredientSpec[]
+  score: number
+  reasons: string[]
+}
+
+/**
+ * Matches recipes against your Kühlschrank (fridge) + Trockenschublade (dry staples)
+ * weighted by chosen cooking goals (e.g. "Nach dem Sport / Protein", "Reste verwerten", "Schnell").
+ */
+export function matchRecipesToKitchen(
+  recipes: Recipe[],
+  pantry: PantryInventory,
+  goals: CookingGoal[]
+): KitchenRecipeMatch[] {
+  const drySet = new Set(pantry.dryStapleKeys)
+  const fridgeSet = new Set(pantry.fridgeKeys)
+
+  const matches: KitchenRecipeMatch[] = recipes.map((recipe) => {
+    const missingIngredients: IngredientSpec[] = []
+    let haveCount = 0
+    let haveFreshCount = 0
+
+    for (const ing of recipe.ingredients) {
+      const key = normalizeKey(ing.name)
+      if (fridgeSet.has(key)) {
+        haveCount++
+        haveFreshCount++
+      } else if (drySet.has(key)) {
+        haveCount++
+      } else {
+        missingIngredients.push(ing)
+      }
+    }
+
+    const totalCount = Math.max(1, recipe.ingredients.length)
+    const coverage = haveCount / totalCount
+    let score = coverage * 55 + haveFreshCount * 14
+    const reasons: string[] = []
+
+    if (haveFreshCount > 0) {
+      reasons.push(`Nutzt ${haveFreshCount}× Kühlschrank`)
+    }
+    if (missingIngredients.length === 0) {
+      score += 30
+      reasons.unshift('Alles da!')
+    } else if (missingIngredients.length === 1) {
+      score += 15
+    }
+
+    if (goals.includes('leftovers')) {
+      score += haveFreshCount * 18 + coverage * 25
+    }
+    if (goals.includes('protein')) {
+      if (recipe.proteinGrams >= 30) {
+        score += 38
+        reasons.push(`💪 ${recipe.proteinGrams} g Protein`)
+      } else if (recipe.proteinGrams >= 22) {
+        score += 16
+      } else {
+        score -= 15
+      }
+    }
+    if (goals.includes('quick')) {
+      if (recipe.prepMinutes <= 20) {
+        score += 32
+        reasons.push(`⚡ ${recipe.prepMinutes} Min.`)
+      } else if (recipe.prepMinutes <= 25) {
+        score += 12
+      } else {
+        score -= 18
+      }
+    }
+    if (goals.includes('basic')) {
+      if (recipe.tier === 'basic') {
+        score += 24
+        reasons.push('€ Günstig')
+      }
+    }
+    if (goals.includes('veggie')) {
+      if (recipe.tags.includes('Vegetarisch')) {
+        score += 35
+      } else {
+        score -= 50
+      }
+    }
+
+    return {
+      recipe,
+      haveCount,
+      totalCount,
+      haveFreshCount,
+      missingIngredients,
+      score,
+      reasons: reasons.slice(0, 3),
+    }
+  })
+
+  return matches.sort((a, b) => b.score - a.score)
+}
+
+/**
+ * Dynamically composes a custom "Kühlschrank-Gericht" directly from whatever fresh items
+ * the user currently has + assumed dry-drawer staples, tailored to their goal!
+ */
+export function buildDynamicFridgeRecipe(
+  pantry: PantryInventory,
+  goals: CookingGoal[],
+  servings: number
+): Recipe | null {
+  const fridgeItems = pantry.fridgeKeys
+    .map((k) => GROCERY_CATALOG.find((c) => normalizeKey(c.name) === k))
+    .filter((x): x is CatalogItem => Boolean(x))
+
+  if (fridgeItems.length < 2) return null
+
+  const drySet = new Set(pantry.dryStapleKeys)
+  const veggies = fridgeItems.filter((i) => i.fridgeGroup === 'gemuese')
+  const fruits = fridgeItems.filter((i) => i.fridgeGroup === 'obst')
+  const proteins = fridgeItems.filter((i) => {
+    if (goals.includes('veggie') && i.category === 'meat' && normalizeKey(i.name) !== 'tofu') {
+      return false
+    }
+    return i.isProtein || i.fridgeGroup === 'protein'
+  })
+  const dairy = fridgeItems.filter((i) => i.fridgeGroup === 'kuehlung')
+
+  const isProteinFocus = goals.includes('protein')
+  const isQuick = goals.includes('quick')
+
+  // Case A: Sweet high-protein / fruit bowl if fruits + quark/joghurt are present and no savory veggies
+  const hasQuarkOrJog = fridgeItems.some(
+    (i) => normalizeKey(i.name) === 'quark-skyr' || normalizeKey(i.name) === 'joghurt'
+  )
+  if (fruits.length >= 1 && hasQuarkOrJog && veggies.length === 0) {
+    const used = [...fruits.slice(0, 2), ...fridgeItems.filter((i) => normalizeKey(i.name) === 'quark-skyr' || normalizeKey(i.name) === 'joghurt').slice(0, 1)]
+    const ingredients: IngredientSpec[] = used.map((u) => ({
+      name: u.name,
+      amount: u.defaultAmount ?? 1,
+      unit: u.defaultUnit ?? 'Stk',
+      category: u.category,
+    }))
+    if (drySet.has(normalizeKey('Haferflocken'))) {
+      ingredients.push({ name: 'Haferflocken', amount: 60 * servings, unit: 'g', category: 'pantry' })
+    }
+    return {
+      id: `fridge-idea-${Date.now()}`,
+      title: isProteinFocus ? 'Schnelle Protein-Obst-Bowl' : 'Frische Kühlschrank-Bowl',
+      subtitle: `Direkt aus deinem Kühlschrank (${used.map((u) => u.name).join(', ')})`,
+      coverAccent: '#516B8A',
+      coverEmoji: '🥣',
+      prepMinutes: 8,
+      defaultServings: servings,
+      proteinGrams: isProteinFocus ? 32 : 20,
+      tier: 'basic',
+      mealTypes: ['breakfast', 'main'],
+      tags: ['Schnell', 'Vegetarisch', 'Basic', ...(isProteinFocus ? ['Proteinreich'] : [])],
+      ingredients,
+      steps: [
+        'Quark/Joghurt mit einem kleinen Schluck Wasser oder Milch cremig rühren.',
+        `${fruits.map((f) => f.name).join(' und ')} waschen und mundgerecht schneiden.`,
+        'Mit Haferflocken und optional Zimt oder Honig aus der Schublade toppen.',
+      ],
+      isCustom: true,
+    }
+  }
+
+  // Case B: Savory pan / bowl / oven tray from fridge veggies + protein + dry carb
+  const chosenVeggies = veggies.slice(0, 3)
+  const chosenProtein = proteins[0] ?? dairy.find((d) => ['Feta', 'Mozzarella', 'Frischkäse'].includes(d.name))
+  const baseCarb = drySet.has(normalizeKey('Reis'))
+    ? { name: 'Reis', amount: 80 * servings, unit: 'g' as Unit, category: 'pantry' as CategoryId }
+    : drySet.has(normalizeKey('Penne / Nudeln'))
+      ? { name: 'Penne / Nudeln', amount: 110 * servings, unit: 'g' as Unit, category: 'pantry' as CategoryId }
+      : drySet.has(normalizeKey('Spaghetti'))
+        ? { name: 'Spaghetti', amount: 110 * servings, unit: 'g' as Unit, category: 'pantry' as CategoryId }
+        : null
+
+  const ingredients: IngredientSpec[] = []
+  if (chosenProtein) {
+    ingredients.push({
+      name: chosenProtein.name,
+      amount: chosenProtein.defaultUnit === 'g' ? 125 * servings : Math.max(1, Math.ceil(servings / 2)),
+      unit: chosenProtein.defaultUnit ?? 'Stk',
+      category: chosenProtein.category,
+    })
+  }
+  for (const v of chosenVeggies) {
+    ingredients.push({
+      name: v.name,
+      amount: v.defaultUnit === 'g' ? 100 * servings : Math.max(1, Math.ceil(servings / 2)),
+      unit: v.defaultUnit ?? 'Stk',
+      category: v.category,
+    })
+  }
+  if (baseCarb) ingredients.push(baseCarb)
+  if (drySet.has(normalizeKey('Olivenöl'))) {
+    ingredients.push({ name: 'Olivenöl', amount: 2, unit: 'EL', category: 'spices' })
+  }
+  if (drySet.has(normalizeKey('Sojasauce'))) {
+    ingredients.push({ name: 'Sojasauce', amount: 2, unit: 'EL', category: 'spices' })
+  }
+
+  const vegNames = chosenVeggies.map((v) => v.name).join(' & ')
+  const title = chosenProtein
+    ? `${isProteinFocus ? 'High-Protein ' : ''}${chosenProtein.name}-Pfanne${vegNames ? ` mit ${vegNames}` : ''}`
+    : `Schnelle ${vegNames || 'Kühlschrank'}-Pfanne${baseCarb ? ` mit ${baseCarb.name}` : ''}`
+
+  return {
+    id: `fridge-idea-${Date.now()}`,
+    title,
+    subtitle: 'Dynamisch aus deinem Kühlschrank & deiner Trockenschublade zusammengestellt',
+    coverAccent: isProteinFocus ? '#2B7A54' : '#C87B1A',
+    coverEmoji: isProteinFocus ? '💪' : '🍳',
+    prepMinutes: isQuick ? 18 : 25,
+    defaultServings: servings,
+    proteinGrams: chosenProtein ? (isProteinFocus ? 38 : 28) : 16,
+    tier: 'basic',
+    mealTypes: ['main', 'lunch', 'dinner'],
+    tags: [
+      'Schnell',
+      'Basic',
+      ...(isProteinFocus || chosenProtein?.isProtein ? ['Proteinreich'] : []),
+      ...(goals.includes('veggie') || chosenProtein?.category !== 'meat' ? ['Vegetarisch'] : []),
+    ],
+    ingredients,
+    steps: [
+      baseCarb
+        ? `${baseCarb.name} aus der Trockenschublade nach Packungsanleitung kochen.`
+        : 'Alle frischen Zutaten aus dem Kühlschrank waschen und mundgerecht schneiden.',
+      chosenProtein
+        ? `${chosenProtein.name} in etwas Öl kräftig anbraten und würzen.`
+        : 'Öl in einer großen Pfanne erhitzen.',
+      `${chosenVeggies.map((v) => v.name).join(', ') || 'Gemüse'} dazugeben und 6–8 Minuten bissfest mitbraten.`,
+      `Mit Gewürzen${drySet.has(normalizeKey('Sojasauce')) ? ' und einem Schuss Sojasauce' : ''} aus deiner Schublade abschmecken und heiß servieren.`,
+    ],
+    isCustom: true,
+  }
+}
+
+/**
+ * Compresses a camera or gallery photo directly in the browser to a lightweight ~30–50 KB JPEG Data URL.
+ */
+export function compressImageFile(file: File, maxWidth = 640, quality = 0.72): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('Bild konnte nicht gelesen werden.'))
+    reader.onload = () => {
+      const img = new Image()
+      img.onerror = () => reject(new Error('Ungültiges Bildformat.'))
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / Math.max(1, img.width))
+        const w = Math.round(img.width * scale)
+        const h = Math.round(img.height * scale)
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          resolve(String(reader.result))
+          return
+        }
+        ctx.drawImage(img, 0, 0, w, h)
+        resolve(canvas.toDataURL('image/jpeg', quality))
+      }
+      img.src = String(reader.result)
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+/**
+ * Optional free Gemini Vision recognition for Kühlschrank photos (uses user's own free AI Studio API key).
+ */
+export async function detectFridgeItemsWithGemini(
+  imageDataUrl: string,
+  apiKey: string
+): Promise<string[]> {
+  const base64 = imageDataUrl.split(',')[1]
+  if (!base64) return []
+
+  const knownNames = GROCERY_CATALOG.filter((c) => c.isFresh).map((c) => c.name)
+  const prompt = `Erkenne sichtbare Lebensmittel (Obst, Gemüse, Milchprodukte, Fleisch, Eier) auf diesem Kühlschrank-Foto. Antworte NUR als JSON-Array mit deutschen Namen aus dieser Liste (oder kurzen deutschen Namen falls nicht enthalten): ${knownNames.join(', ')}`
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: 'image/jpeg', data: base64 } },
+            ],
+          },
+        ],
+      }),
+    }
+  )
+
+  if (!res.ok) {
+    throw new Error('KI-Erkennung fehlgeschlagen — prüfe deinen Gemini API-Key oder tippe Zutaten einfach manuell an.')
+  }
+
+  const json = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+  }
+  const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? ''
+  const arrMatch = text.match(/\[[\s\S]*\]/)
+  if (!arrMatch) return []
+  const parsed = JSON.parse(arrMatch[0]) as unknown
+  if (!Array.isArray(parsed)) return []
+  return parsed.map(String).filter(Boolean)
 }
 
 const UNIT_ALIASES: Array<[RegExp, Unit]> = [
@@ -263,10 +707,9 @@ function parseFractionOrNumber(raw: string): number {
 
 export function parseIngredientLine(line: string): IngredientSpec | null {
   const cleaned = line
-    .replace(/^[-•*·\d.)\s]+(?=[0-9½¼¾]|[a-zA-ZäöüÄÖÜ])/, (m) => {
-      // Keep leading numbers that are actual quantities (e.g. "500 g Hackfleisch"), strip bullets/list markers like "- " or "1) "
-      return /^[-•*·\s]+$|^\d+[.)]\s+$/.test(m) ? '' : m
-    })
+    .replace(/^[-•*·\d.)\s]+(?=[0-9½¼¾]|[a-zA-ZäöüÄÖÜ])/, (m) =>
+      /^[-•*·\s]+$|^\d+[.)]\s+$/.test(m) ? '' : m
+    )
     .trim()
   if (!cleaned || cleaned.length < 2) return null
 
@@ -274,12 +717,10 @@ export function parseIngredientLine(line: string): IngredientSpec | null {
   let unit: Unit = 'Stk'
   let rest = cleaned
 
-  // Match leading quantity e.g. "500 g", "1,5 kg", "1/2 TL", "½ Bund", "200ml"
   const qtyMatch = rest.match(/^(\d+(?:[.,]\d+)?|\d+\/\d+|[½¼¾])\s*(.*)$/)
   if (qtyMatch) {
     amount = parseFractionOrNumber(qtyMatch[1])
     rest = qtyMatch[2].trim()
-
     for (const [regex, mappedUnit] of UNIT_ALIASES) {
       const uMatch = rest.match(regex)
       if (uMatch) {
@@ -290,7 +731,6 @@ export function parseIngredientLine(line: string): IngredientSpec | null {
     }
   }
 
-  // Extract optional note in parentheses e.g. "Hackfleisch (oder Veggie)"
   let note: string | undefined
   const noteMatch = rest.match(/\(([^)]+)\)/)
   if (noteMatch) {
@@ -301,13 +741,12 @@ export function parseIngredientLine(line: string): IngredientSpec | null {
   const name = rest.replace(/^[,\-–:\s]+|[,\-–:\s]+$/g, '').trim()
   if (!name) return null
 
-  const meta = inferCategoryAndIcon(name)
+  const meta = inferItemMeta(name)
   return {
-    name: name.charAt(0).toUpperCase() + name.slice(1),
+    name: meta.catalog?.name ?? name.charAt(0).toUpperCase() + name.slice(1),
     amount,
     unit,
     category: meta.category,
-    estimatedPrice: meta.estimatedPrice,
     note,
   }
 }
@@ -320,13 +759,8 @@ export interface ImportedRecipeDraft {
   ingredients: IngredientSpec[]
   steps: string[]
   sourceUrl?: string
-  image?: string
 }
 
-/**
- * Parses pasted German recipe text (from Chefkoch, Instagram, WhatsApp, etc.)
- * into an editable recipe draft.
- */
 export function parseRecipeFromText(rawText: string): ImportedRecipeDraft {
   const lines = rawText
     .split(/\r?\n/)
@@ -349,12 +783,10 @@ export function parseRecipeFromText(rawText: string): ImportedRecipeDraft {
   let prepMinutes = 25
   const ingredients: IngredientSpec[] = []
   const steps: string[] = []
-
   let mode: 'auto' | 'ingredients' | 'steps' = 'auto'
 
   lines.forEach((line, idx) => {
     const lower = line.toLowerCase()
-
     if (/^(zutaten|einkaufsliste|ingredients)\s*:?$/i.test(lower)) {
       mode = 'ingredients'
       return
@@ -385,14 +817,12 @@ export function parseRecipeFromText(rawText: string): ImportedRecipeDraft {
       steps.push(line.replace(/^\d+[.)]\s*/, ''))
       return
     }
-
     if (mode === 'ingredients') {
       const parsed = parseIngredientLine(line)
       if (parsed) ingredients.push(parsed)
       return
     }
 
-    // Heuristic auto-detect: short lines or lines starting with amounts are ingredients, long sentences are steps
     if (line.length > 75 && /[.!?]$/.test(line)) {
       steps.push(line.replace(/^\d+[.)]\s*/, ''))
     } else {
@@ -434,9 +864,7 @@ function extractRecipeFromJsonLd(html: string, url: string): ImportedRecipeDraft
     }
     const obj = node as Record<string, unknown>
     const type = obj['@type']
-    const isRecipe =
-      type === 'Recipe' || (Array.isArray(type) && type.includes('Recipe'))
-    if (isRecipe) return obj
+    if (type === 'Recipe' || (Array.isArray(type) && type.includes('Recipe'))) return obj
     if (obj['@graph']) return findRecipeObject(obj['@graph'])
     return null
   }
@@ -456,7 +884,6 @@ function extractRecipeFromJsonLd(html: string, url: string): ImportedRecipeDraft
       const prepMinutes = parseIsoDurationMinutes(
         String(recipeObj.totalTime ?? recipeObj.cookTime ?? recipeObj.prepTime ?? '')
       )
-
       const rawIngredients = Array.isArray(recipeObj.recipeIngredient)
         ? recipeObj.recipeIngredient.map(String)
         : []
@@ -472,15 +899,8 @@ function extractRecipeFromJsonLd(html: string, url: string): ImportedRecipeDraft
         for (const step of rawInstructions) {
           if (typeof step === 'string') steps.push(step.trim())
           else if (step && typeof step === 'object') {
-            const obj = step as Record<string, unknown>
-            if (typeof obj.text === 'string') steps.push(obj.text.trim())
-            else if (Array.isArray(obj.itemListElement)) {
-              for (const sub of obj.itemListElement) {
-                if (sub && typeof sub === 'object' && typeof (sub as Record<string, unknown>).text === 'string') {
-                  steps.push(String((sub as Record<string, unknown>).text).trim())
-                }
-              }
-            }
+            const o = step as Record<string, unknown>
+            if (typeof o.text === 'string') steps.push(o.text.trim())
           }
         }
       }
@@ -495,47 +915,33 @@ function extractRecipeFromJsonLd(html: string, url: string): ImportedRecipeDraft
         sourceUrl: url,
       }
     } catch {
-      // Try next script block
+      // Next script
     }
   }
-
   return null
 }
 
-/**
- * Fetches a recipe URL and extracts Schema.org/Recipe JSON-LD.
- * Uses direct fetch first, then a public CORS reader fallback so Chefkoch & blogs work in the browser.
- */
 export async function importRecipeFromUrl(url: string): Promise<ImportedRecipeDraft> {
   const cleanUrl = url.trim()
   if (!/^https?:\/\//i.test(cleanUrl)) {
     throw new Error('Bitte gib eine gültige URL ein (beginnend mit https://).')
   }
 
-  const endpoints = [
-    cleanUrl,
-    `https://api.allorigins.win/raw?url=${encodeURIComponent(cleanUrl)}`,
-    `https://corsproxy.io/?${encodeURIComponent(cleanUrl)}`,
-  ]
-
-  let lastError = 'Die Seite konnte nicht direkt geladen werden.'
-  for (const endpoint of endpoints) {
-    try {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 7500)
-      const res = await fetch(endpoint, { signal: controller.signal })
-      clearTimeout(timer)
-      if (!res.ok) continue
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 6000)
+    const res = await fetch(cleanUrl, { signal: controller.signal })
+    clearTimeout(timer)
+    if (res.ok) {
       const html = await res.text()
       const extracted = extractRecipeFromJsonLd(html, cleanUrl)
-      if (extracted && extracted.ingredients.length > 0) {
-        return extracted
-      }
-      lastError = 'Auf dieser Seite wurden keine strukturierten Rezeptdaten (Schema.org) gefunden.'
-    } catch {
-      lastError = 'Die Website blockiert den direkten Abruf — kopiere einfach Zutaten & Text in den Text-Import.'
+      if (extracted && extracted.ingredients.length > 0) return extracted
     }
+  } catch {
+    // Expected for CORS-restricted sites
   }
 
-  throw new Error(lastError)
+  throw new Error(
+    'Diese Website blockiert den direkten Abruf im Browser (CORS). Kopiere einfach Zutaten & Text der Seite in den Tab „Text-Import“ — das funktioniert bei 100 % aller Rezepte sofort!'
+  )
 }

@@ -3,6 +3,7 @@ import {
   Check,
   ChefHat,
   Clock,
+  Dumbbell,
   ExternalLink,
   Heart,
   Minus,
@@ -13,16 +14,18 @@ import {
   X,
 } from 'lucide-react'
 import { PLAN_DAY_NAMES } from '../data/catalog'
-import type { MealMode, MealSlot, PlannedMeal, Recipe } from '../types'
-import { estimateRecipeCost, formatAmount, formatEuro, normalizeKey } from '../utils/ingredients'
+import type { MealMode, MealSlot, PantryInventory, PlanLayout, PlannedMeal, Recipe } from '../types'
+import { formatAmount, normalizeKey } from '../utils/ingredients'
+import { DishCover } from './DishCover'
 
 interface DishDetailSheetProps {
   recipe: Recipe
   existingPlan?: PlannedMeal
   defaultServings: number
   daysCount: number
+  planLayout: PlanLayout
   mealMode: MealMode
-  pantryKeys: string[]
+  pantry: PantryInventory
   onClose: () => void
   onSavePlan: (payload: {
     mealId?: string
@@ -33,7 +36,7 @@ interface DishDetailSheetProps {
     note: string
   }) => void
   onRemovePlan: (mealId: string) => void
-  onTogglePantry: (ingredientName: string) => void
+  onToggleFridgeItem: (ingredientName: string) => void
   onToggleFavorite: (recipeId: string) => void
   onEditRecipe: (recipe: Recipe) => void
   onDeleteRecipe: (recipeId: string) => void
@@ -51,12 +54,13 @@ export function DishDetailSheet({
   existingPlan,
   defaultServings,
   daysCount,
+  planLayout,
   mealMode,
-  pantryKeys,
+  pantry,
   onClose,
   onSavePlan,
   onRemovePlan,
-  onTogglePantry,
+  onToggleFridgeItem,
   onToggleFavorite,
   onEditRecipe,
   onDeleteRecipe,
@@ -75,16 +79,22 @@ export function DishDetailSheet({
   const [viewMode, setViewMode] = useState<'plan' | 'cook'>('plan')
   const [doneSteps, setDoneSteps] = useState<number[]>([])
 
-  const pantrySet = useMemo(() => new Set(pantryKeys), [pantryKeys])
+  const drySet = useMemo(() => new Set(pantry.dryStapleKeys), [pantry.dryStapleKeys])
+  const fridgeSet = useMemo(() => new Set(pantry.fridgeKeys), [pantry.fridgeKeys])
   const factor = servings / Math.max(1, recipe.defaultServings)
-  const estCost = estimateRecipeCost(recipe, servings)
 
   const toggleStep = (idx: number) => {
     setDoneSteps((prev) => (prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]))
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="dish-modal-title">
+    <div
+      className="modal-backdrop"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="dish-modal-title"
+    >
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div style={{ minWidth: 0 }}>
@@ -93,7 +103,9 @@ export function DishDetailSheet({
             </h2>
             <p className="muted-note" style={{ marginTop: 2 }}>
               <Clock size={12} style={{ verticalAlign: '-1px', marginRight: 4 }} />
-              {recipe.prepMinutes} Min. · ca. {formatEuro(estCost)} für {servings} Pers.
+              {recipe.prepMinutes} Min. ·{' '}
+              <Dumbbell size={12} style={{ verticalAlign: '-1px', marginRight: 3 }} />
+              ~{recipe.proteinGrams} g Protein/Pers.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
@@ -130,15 +142,11 @@ export function DishDetailSheet({
             style={{
               borderRadius: 'var(--radius-md)',
               overflow: 'hidden',
-              maxHeight: 200,
+              height: 175,
               position: 'relative',
             }}
           >
-            <img
-              src={recipe.image}
-              alt={recipe.title}
-              style={{ width: '100%', height: 190, objectFit: 'cover' }}
-            />
+            <DishCover recipe={recipe} className="dish-cover-art" />
           </div>
 
           <div className="segment-group" role="tablist">
@@ -155,7 +163,7 @@ export function DishDetailSheet({
               onClick={() => setViewMode('cook')}
             >
               <ChefHat size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-              Kochmodus ({recipe.steps.length} Schritte)
+              Kochmodus ({recipe.steps.length})
             </button>
           </div>
 
@@ -203,54 +211,46 @@ export function DishDetailSheet({
                   </div>
                 </div>
 
-                <div className="form-grid-2">
-                  <label className="form-field">
-                    <span className="form-label">Tag</span>
-                    <select
-                      className="select-input"
-                      value={dayIndex}
-                      onChange={(e) => setDayIndex(Number(e.target.value))}
-                    >
-                      {Array.from({ length: daysCount }, (_, i) => (
-                        <option key={i} value={i}>
-                          {i < 7 ? `Tag ${i + 1} (${PLAN_DAY_NAMES[i]})` : `Tag ${i + 1}`}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  {mealMode === 'three_meals' ? (
+                {planLayout === 'days' && (
+                  <div className="form-grid-2">
                     <label className="form-field">
-                      <span className="form-label">Mahlzeit</span>
+                      <span className="form-label">Tag</span>
                       <select
                         className="select-input"
-                        value={slot}
-                        onChange={(e) => setSlot(e.target.value as MealSlot)}
+                        value={dayIndex}
+                        onChange={(e) => setDayIndex(Number(e.target.value))}
                       >
-                        <option value="breakfast">{SLOT_LABELS.breakfast}</option>
-                        <option value="lunch">{SLOT_LABELS.lunch}</option>
-                        <option value="dinner">{SLOT_LABELS.dinner}</option>
+                        {Array.from({ length: daysCount }, (_, i) => (
+                          <option key={i} value={i}>
+                            {i < 7 ? PLAN_DAY_NAMES[i] : `Tag ${i + 1}`}
+                          </option>
+                        ))}
                       </select>
                     </label>
-                  ) : (
-                    <div className="form-field">
-                      <span className="form-label">Modus</span>
-                      <div
-                        className="text-input"
-                        style={{ background: 'var(--bg-surface)', color: 'var(--ink-secondary)' }}
-                      >
-                        Hauptmahlzeit
-                      </div>
-                    </div>
-                  )}
-                </div>
+
+                    {mealMode === 'three_meals' && (
+                      <label className="form-field">
+                        <span className="form-label">Mahlzeit</span>
+                        <select
+                          className="select-input"
+                          value={slot}
+                          onChange={(e) => setSlot(e.target.value as MealSlot)}
+                        >
+                          <option value="breakfast">{SLOT_LABELS.breakfast}</option>
+                          <option value="lunch">{SLOT_LABELS.lunch}</option>
+                          <option value="dinner">{SLOT_LABELS.dinner}</option>
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                )}
 
                 <label className="form-field">
                   <span className="form-label">Weitere Angaben / Notiz (optional)</span>
                   <input
                     type="text"
                     className="text-input"
-                    placeholder="z. B. ohne Pilze, doppelte Portion, laktosefrei…"
+                    placeholder="z. B. ohne Pilze, doppelte Portion für morgen…"
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
                   />
@@ -259,17 +259,23 @@ export function DishDetailSheet({
 
               <div>
                 <div className="section-heading" style={{ marginTop: 4 }}>
-                  <h2>Zutaten für {servings} {servings === 1 ? 'Person' : 'Personen'}</h2>
-                  <span className="section-count">Antippen = bereits in der Küche</span>
+                  <h2>Zutaten ({servings} Pers.)</h2>
+                  <span className="section-count">Antippen = im Kühlschrank</span>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {recipe.ingredients.map((ing, idx) => {
-                    const inPantry = pantrySet.has(normalizeKey(ing.name))
+                    const key = normalizeKey(ing.name)
+                    const inDry = drySet.has(key)
+                    const inFridge = fridgeSet.has(key)
+                    const have = inDry || inFridge
+
                     return (
                       <button
                         key={`${ing.name}-${idx}`}
                         type="button"
-                        onClick={() => onTogglePantry(ing.name)}
+                        onClick={() => {
+                          if (!inDry) onToggleFridgeItem(ing.name)
+                        }}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -277,9 +283,10 @@ export function DishDetailSheet({
                           gap: 10,
                           padding: '9px 12px',
                           borderRadius: 'var(--radius-sm)',
-                          border: `1px solid ${inPantry ? 'var(--sage)' : 'var(--border-soft)'}`,
-                          background: inPantry ? 'var(--sage-soft)' : 'var(--bg-surface)',
+                          border: `1px solid ${have ? 'var(--sage)' : 'var(--border-soft)'}`,
+                          background: have ? 'var(--sage-soft)' : 'var(--bg-surface)',
                           textAlign: 'left',
+                          cursor: inDry ? 'default' : 'pointer',
                         }}
                       >
                         <div>
@@ -287,7 +294,7 @@ export function DishDetailSheet({
                             style={{
                               fontWeight: 600,
                               fontSize: '0.88rem',
-                              textDecoration: inPantry ? 'line-through' : 'none',
+                              textDecoration: have ? 'line-through' : 'none',
                             }}
                           >
                             {ing.name}
@@ -311,15 +318,15 @@ export function DishDetailSheet({
                           </span>
                           <span
                             style={{
-                              fontSize: '0.72rem',
+                              fontSize: '0.7rem',
                               fontWeight: 700,
                               padding: '3px 8px',
                               borderRadius: 999,
-                              background: inPantry ? 'var(--sage)' : 'var(--bg-subtle)',
-                              color: inPantry ? '#fff' : 'var(--ink-muted)',
+                              background: have ? 'var(--sage)' : 'var(--bg-subtle)',
+                              color: have ? '#fff' : 'var(--ink-muted)',
                             }}
                           >
-                            {inPantry ? '✓ Da' : 'Kaufen'}
+                            {inDry ? '🗄️ Schublade' : inFridge ? '🧊 Da' : 'Kaufen'}
                           </span>
                         </div>
                       </button>
@@ -341,15 +348,14 @@ export function DishDetailSheet({
                     gap: 5,
                   }}
                 >
-                  <ExternalLink size={14} />
-                  Original-Quelle öffnen
+                  <ExternalLink size={14} /> Original-Quelle öffnen
                 </a>
               )}
             </>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <p className="muted-note">
-                Tippe Schritte beim Kochen einfach ab — Mengen sind bereits auf{' '}
+                Tippe Schritte beim Kochen ab — alle Mengen oben sind bereits auf{' '}
                 <strong>{servings} Personen</strong> umgerechnet.
               </p>
               {recipe.steps.map((step, idx) => {
@@ -382,8 +388,7 @@ export function DishDetailSheet({
                   onClose()
                 }}
               >
-                <Trash2 size={14} />
-                Aus Plan
+                <Trash2 size={14} /> Aus Plan
               </button>
             )}
             {recipe.isCustom && (
@@ -418,7 +423,7 @@ export function DishDetailSheet({
             }}
           >
             <Check size={16} />
-            {existingPlan ? 'Änderungen speichern' : 'In Wochenplan aufnehmen'}
+            {existingPlan ? 'Speichern' : 'Für diese Woche einplanen'}
           </button>
         </div>
       </div>

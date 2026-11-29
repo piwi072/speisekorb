@@ -1,10 +1,11 @@
-import { useState } from 'react'
-import { Download, FileText, Globe, Plus, Trash2, X } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Camera, Download, FileText, Globe, Plus, Trash2, X } from 'lucide-react'
 import { CATEGORIES } from '../data/catalog'
 import type { BudgetTier, CategoryId, IngredientSpec, Recipe, Unit } from '../types'
 import {
+  compressImageFile,
   importRecipeFromUrl,
-  inferCategoryAndIcon,
+  inferItemMeta,
   parseRecipeFromText,
 } from '../utils/ingredients'
 
@@ -14,18 +15,13 @@ interface RecipeEditorModalProps {
   onSave: (recipe: Recipe) => void
 }
 
-const IMAGE_CHOICES = [
-  { label: 'Pasta', path: './images/pasta.jpg' },
-  { label: 'Curry', path: './images/curry.jpg' },
-  { label: 'Ofengemüse', path: './images/oven-veggies.jpg' },
-  { label: 'Wraps', path: './images/wraps.jpg' },
-  { label: 'Pfannkuchen', path: './images/pancakes.jpg' },
-  { label: 'Suppe', path: './images/soup.jpg' },
-  { label: 'Lachs', path: './images/salmon.jpg' },
-  { label: 'Flammkuchen', path: './images/flammkuchen.jpg' },
-  { label: 'Burger', path: './images/burger.jpg' },
-  { label: 'Salat', path: './images/salad.jpg' },
-  { label: 'Frühstück', path: './images/breakfast.jpg' },
+const ACCENT_CHOICES = [
+  { color: '#D8523A', emoji: '🍝' },
+  { color: '#2B7A54', emoji: '🥗' },
+  { color: '#C87B1A', emoji: '🍛' },
+  { color: '#3A6684', emoji: '🐟' },
+  { color: '#9A632C', emoji: '🥘' },
+  { color: '#5C7A47', emoji: '🍳' },
 ]
 
 const UNITS: Unit[] = [
@@ -44,10 +40,19 @@ const UNITS: Unit[] = [
   'Prise',
 ]
 
-const TAG_SUGGESTIONS = ['Klassiker', 'Schnell', 'Basic', 'Vegetarisch', 'Familie', 'Frühstück', 'Mealprep']
+const TAG_SUGGESTIONS = [
+  'Klassiker',
+  'Schnell',
+  'Proteinreich',
+  'Basic',
+  'Vegetarisch',
+  'Familie',
+  'Frühstück',
+  'Mealprep',
+]
 
 export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEditorModalProps) {
-  const [tab, setTab] = useState<'edit' | 'url' | 'text'>(initialRecipe ? 'edit' : 'edit')
+  const [tab, setTab] = useState<'edit' | 'text' | 'url'>('edit')
   const [importUrl, setImportUrl] = useState('')
   const [importText, setImportText] = useState('')
   const [importLoading, setImportLoading] = useState(false)
@@ -56,20 +61,50 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
 
   const [title, setTitle] = useState(initialRecipe?.title ?? '')
   const [subtitle, setSubtitle] = useState(initialRecipe?.subtitle ?? '')
-  const [image, setImage] = useState(initialRecipe?.image ?? './images/pasta.jpg')
+  const [image, setImage] = useState<string | undefined>(initialRecipe?.image)
+  const [coverAccent, setCoverAccent] = useState(initialRecipe?.coverAccent ?? '#D8523A')
+  const [coverEmoji, setCoverEmoji] = useState(initialRecipe?.coverEmoji ?? '🍽️')
   const [prepMinutes, setPrepMinutes] = useState(initialRecipe?.prepMinutes ?? 25)
   const [defaultServings, setDefaultServings] = useState(initialRecipe?.defaultServings ?? 4)
+  const [proteinGrams, setProteinGrams] = useState(initialRecipe?.proteinGrams ?? 25)
   const [tier, setTier] = useState<BudgetTier>(initialRecipe?.tier ?? 'normal')
   const [tags, setTags] = useState<string[]>(initialRecipe?.tags ?? ['Familie'])
   const [sourceUrl, setSourceUrl] = useState(initialRecipe?.sourceUrl ?? '')
   const [ingredients, setIngredients] = useState<IngredientSpec[]>(
-    initialRecipe?.ingredients ?? [
-      { name: '', amount: 1, unit: 'Stk', category: 'produce' },
-    ]
+    initialRecipe?.ingredients ?? [{ name: '', amount: 1, unit: 'Stk', category: 'produce' }]
   )
-  const [stepsText, setStepsText] = useState(
-    initialRecipe?.steps.join('\n') ?? ''
-  )
+  const [stepsText, setStepsText] = useState(initialRecipe?.steps.join('\n') ?? '')
+
+  const photoInputRef = useRef<HTMLInputElement | null>(null)
+
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    try {
+      const compressed = await compressImageFile(file, 560, 0.72)
+      setImage(compressed)
+    } catch {
+      setImportError('Foto konnte nicht verarbeitet werden.')
+    }
+    e.target.value = ''
+  }
+
+  const handleTextImport = () => {
+    setImportError(null)
+    const draft = parseRecipeFromText(importText)
+    if (draft.ingredients.length === 0) {
+      setImportError('Bitte füge mindestens eine Zutat oder einen Rezepttext ein.')
+      return
+    }
+    setTitle(draft.title)
+    setSubtitle(draft.subtitle)
+    setPrepMinutes(draft.prepMinutes)
+    setDefaultServings(draft.defaultServings)
+    setIngredients(draft.ingredients)
+    setStepsText(draft.steps.join('\n'))
+    setImportSuccess(`${draft.ingredients.length} Zutaten erkannt — prüfe kurz alles & speichere ab.`)
+    setTab('edit')
+  }
 
   const handleUrlImport = async () => {
     setImportError(null)
@@ -88,9 +123,7 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
       )
       setStepsText(draft.steps.join('\n'))
       setSourceUrl(draft.sourceUrl ?? importUrl)
-      setImportSuccess(
-        `„${draft.title}“ mit ${draft.ingredients.length} Zutaten geladen — du kannst jetzt alles frei überarbeiten!`
-      )
+      setImportSuccess(`„${draft.title}“ mit ${draft.ingredients.length} Zutaten geladen!`)
       setTab('edit')
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Import fehlgeschlagen.')
@@ -99,49 +132,17 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
     }
   }
 
-  const handleTextImport = () => {
-    setImportError(null)
-    const draft = parseRecipeFromText(importText)
-    if (draft.ingredients.length === 0) {
-      setImportError('Bitte füge mindestens eine Zutat oder einen Rezepttext ein.')
-      return
-    }
-    setTitle(draft.title)
-    setSubtitle(draft.subtitle)
-    setPrepMinutes(draft.prepMinutes)
-    setDefaultServings(draft.defaultServings)
-    setIngredients(draft.ingredients)
-    setStepsText(draft.steps.join('\n'))
-    setImportSuccess(
-      `${draft.ingredients.length} Zutaten erkannt — prüfe kurz die Mengen und speichere ab.`
-    )
-    setTab('edit')
-  }
-
   const updateIngredient = (idx: number, patch: Partial<IngredientSpec>) => {
     setIngredients((prev) =>
       prev.map((item, i) => {
         if (i !== idx) return item
         const updated = { ...item, ...patch }
         if (patch.name !== undefined && !patch.category) {
-          const inferred = inferCategoryAndIcon(patch.name)
-          updated.category = inferred.category
-          updated.estimatedPrice = inferred.estimatedPrice
+          updated.category = inferItemMeta(patch.name).category
         }
         return updated
       })
     )
-  }
-
-  const addIngredientRow = () => {
-    setIngredients((prev) => [
-      ...prev,
-      { name: '', amount: 1, unit: 'Stk', category: 'produce' },
-    ])
-  }
-
-  const removeIngredientRow = (idx: number) => {
-    setIngredients((prev) => prev.filter((_, i) => i !== idx))
   }
 
   const toggleTag = (t: string) => {
@@ -173,15 +174,16 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
       title: cleanTitle,
       subtitle: subtitle.trim() || `${validIngredients.length} Zutaten · ${prepMinutes} Min.`,
       image,
+      coverAccent,
+      coverEmoji,
       prepMinutes: Math.max(5, Number(prepMinutes) || 25),
       defaultServings: Math.max(1, Math.min(12, Number(defaultServings) || 4)),
+      proteinGrams: Math.max(0, Number(proteinGrams) || 20),
       tier,
-      mealTypes: tags.includes('Frühstück')
-        ? ['breakfast', 'main']
-        : ['main', 'lunch', 'dinner'],
+      mealTypes: tags.includes('Frühstück') ? ['breakfast', 'main'] : ['main', 'lunch', 'dinner'],
       tags,
       ingredients: validIngredients,
-      steps: steps.length > 0 ? steps : ['Zutaten vorbereiten und nach Wunsch zubereiten.'],
+      steps: steps.length > 0 ? steps : ['Zutaten vorbereiten und nach Geschmack zubereiten.'],
       sourceUrl: sourceUrl.trim() || undefined,
       isCustom: initialRecipe ? initialRecipe.isCustom : true,
       favorite: initialRecipe?.favorite ?? false,
@@ -216,19 +218,19 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
               </button>
               <button
                 type="button"
-                className={`segment-btn ${tab === 'url' ? 'active' : ''}`}
-                onClick={() => setTab('url')}
-              >
-                <Globe size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />
-                Link-Import
-              </button>
-              <button
-                type="button"
                 className={`segment-btn ${tab === 'text' ? 'active' : ''}`}
                 onClick={() => setTab('text')}
               >
                 <FileText size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />
                 Text-Import
+              </button>
+              <button
+                type="button"
+                className={`segment-btn ${tab === 'url' ? 'active' : ''}`}
+                onClick={() => setTab('url')}
+              >
+                <Globe size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+                Link
               </button>
             </div>
           )}
@@ -263,45 +265,15 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
             </div>
           )}
 
-          {tab === 'url' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <p className="muted-note">
-                Füge einen Rezept-Link aus dem Internet ein (z. B. Chefkoch, EatSmarter, Rewe oder Foodblogs mit Schema.org-Daten). Nach dem Laden kannst du alle Zutaten frei überarbeiten.
-              </p>
-              <label className="form-field">
-                <span className="form-label">Rezept-URL</span>
-                <input
-                  type="url"
-                  className="text-input"
-                  placeholder="https://www.chefkoch.de/rezepte/..."
-                  value={importUrl}
-                  onChange={(e) => setImportUrl(e.target.value)}
-                />
-              </label>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={importLoading || !importUrl.trim()}
-                onClick={handleUrlImport}
-              >
-                <Download size={16} />
-                {importLoading ? 'Rezept wird ausgelesen…' : 'Importieren & überarbeiten'}
-              </button>
-              <p className="muted-note">
-                Tipp: Manche Seiten blockieren automatische Abrufe im Browser — kopiere dann einfach die Zutaten in den <strong>Text-Import</strong>.
-              </p>
-            </div>
-          )}
-
           {tab === 'text' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <p className="muted-note">
-                Kopiere ein Rezept von einer Website, aus Instagram oder aus einem Chat hier hinein. Mengen, Einheiten und Supermarkt-Kategorien werden automatisch erkannt.
+                Der schnellste Weg für 100 % aller Rezepte (Chefkoch, Instagram, WhatsApp, Kochbuch): Text reinkopieren, Mengen & Abteilungen werden automatisch erkannt und lassen sich direkt überarbeiten.
               </p>
               <textarea
                 rows={9}
                 className="textarea-input"
-                placeholder={`Beispiel:\nCremige Pilz-Pasta\n4 Personen · 20 Min\n\nZutaten:\n500 g Penne\n400 g Champignons\n200 ml Sahne\n1 Zwiebel\n100 g Parmesan\n\nZubereitung:\nNudeln kochen, Pilze anbraten und mit Sahne ablöschen.`}
+                placeholder={`Beispiel:\nCremige Pilz-Pasta\n4 Personen · 20 Min\n\nZutaten:\n500 g Penne\n400 g Champignons\n200 ml Sahne\n1 Zwiebel\n100 g Parmesan`}
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
               />
@@ -313,6 +285,33 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
               >
                 <FileText size={16} />
                 Zutaten erkennen &amp; überarbeiten
+              </button>
+            </div>
+          )}
+
+          {tab === 'url' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <p className="muted-note">
+                Liest Schema.org-Rezeptdaten aus offenen Rezeptseiten aus. Falls eine Website direkte Browser-Abrufe blockiert, nutze einfach den Tab <strong>Text-Import</strong>.
+              </p>
+              <label className="form-field">
+                <span className="form-label">Rezept-URL</span>
+                <input
+                  type="url"
+                  className="text-input"
+                  placeholder="https://..."
+                  value={importUrl}
+                  onChange={(e) => setImportUrl(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={importLoading || !importUrl.trim()}
+                onClick={handleUrlImport}
+              >
+                <Download size={16} />
+                {importLoading ? 'Lese Seite…' : 'Link laden & überarbeiten'}
               </button>
             </div>
           )}
@@ -335,15 +334,15 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
                 <input
                   type="text"
                   className="text-input"
-                  placeholder="z. B. Schnell gemacht, cremig & ideal unter der Woche"
+                  placeholder="z. B. Schnell gemacht & ideal unter der Woche"
                   value={subtitle}
                   onChange={(e) => setSubtitle(e.target.value)}
                 />
               </label>
 
-              <div className="form-grid-2">
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
                 <label className="form-field">
-                  <span className="form-label">Basis-Portionen</span>
+                  <span className="form-label">Portionen</span>
                   <input
                     type="number"
                     min={1}
@@ -354,7 +353,7 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
                   />
                 </label>
                 <label className="form-field">
-                  <span className="form-label">Zubereitung (Min.)</span>
+                  <span className="form-label">Zeit (Min.)</span>
                   <input
                     type="number"
                     min={5}
@@ -364,48 +363,97 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
                     onChange={(e) => setPrepMinutes(Number(e.target.value))}
                   />
                 </label>
+                <label className="form-field">
+                  <span className="form-label">Protein (g)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={120}
+                    className="text-input"
+                    value={proteinGrams}
+                    onChange={(e) => setProteinGrams(Number(e.target.value))}
+                  />
+                </label>
               </div>
 
               <div className="form-field">
-                <span className="form-label">Kostenstufe</span>
+                <span className="form-label">Stufe</span>
                 <div className="segment-group">
-                  {(['basic', 'normal', 'genuss'] as BudgetTier[]).map((t) => (
+                  {(['basic', 'normal'] as BudgetTier[]).map((t) => (
                     <button
                       key={t}
                       type="button"
                       className={`segment-btn ${tier === t ? 'active' : ''}`}
                       onClick={() => setTier(t)}
                     >
-                      {t === 'basic' ? '€ Basic' : t === 'normal' ? '€€ Normal' : '€€€ Genuss'}
+                      {t === 'basic' ? '€ Günstig (Basic)' : 'Normal'}
                     </button>
                   ))}
                 </div>
               </div>
 
+              {/* Own Camera Photo OR Clean Editorial Card */}
               <div className="form-field">
-                <span className="form-label">Bild auswählen</span>
-                <div className="chip-row" style={{ marginBottom: 0 }}>
-                  {IMAGE_CHOICES.map((img) => (
+                <span className="form-label">Eigenes Teller-Foto oder Farbkarte</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={handlePhotoSelect}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => photoInputRef.current?.click()}
+                  >
+                    <Camera size={15} />
+                    {image ? 'Foto wechseln' : 'Eigenes Foto wählen'}
+                  </button>
+                  {image && (
                     <button
-                      key={img.path}
                       type="button"
-                      onClick={() => setImage(img.path)}
-                      style={{
-                        border: image === img.path ? '2px solid var(--terracotta)' : '1px solid var(--border-soft)',
-                        borderRadius: 10,
-                        padding: 3,
-                        background: 'var(--bg-surface)',
-                        flexShrink: 0,
-                      }}
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setImage(undefined)}
                     >
-                      <img
-                        src={img.path}
-                        alt={img.label}
-                        style={{ width: 54, height: 38, objectFit: 'cover', borderRadius: 7 }}
-                      />
+                      Foto entfernen
                     </button>
-                  ))}
+                  )}
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {ACCENT_CHOICES.map((c) => (
+                      <button
+                        key={c.color}
+                        type="button"
+                        onClick={() => {
+                          setImage(undefined)
+                          setCoverAccent(c.color)
+                          setCoverEmoji(c.emoji)
+                        }}
+                        style={{
+                          width: 32,
+                          height: 32,
+                          borderRadius: 9,
+                          border:
+                            !image && coverAccent === c.color
+                              ? '2px solid var(--ink-primary)'
+                              : 'none',
+                          background: c.color,
+                          fontSize: '0.95rem',
+                        }}
+                      >
+                        {c.emoji}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+                {image && (
+                  <img
+                    src={image}
+                    alt="Vorschau"
+                    style={{ width: 140, height: 92, objectFit: 'cover', borderRadius: 10, marginTop: 6 }}
+                  />
+                )}
               </div>
 
               <div className="form-field">
@@ -427,7 +475,16 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
               <div className="form-field">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span className="form-label">Zutaten (für {defaultServings} Pers.) *</span>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={addIngredientRow}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      setIngredients((prev) => [
+                        ...prev,
+                        { name: '', amount: 1, unit: 'Stk', category: 'produce' },
+                      ])
+                    }
+                  >
                     <Plus size={14} /> Zutat
                   </button>
                 </div>
@@ -470,7 +527,7 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
                         type="text"
                         className="text-input"
                         style={{ padding: '8px 10px' }}
-                        placeholder="Zutat (z. B. Tomaten)"
+                        placeholder="Zutat"
                         value={ing.name}
                         onChange={(e) => updateIngredient(idx, { name: e.target.value })}
                         aria-label="Zutat"
@@ -478,9 +535,9 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
                       <button
                         type="button"
                         className="btn btn-ghost btn-icon"
-                        onClick={() => removeIngredientRow(idx)}
-                        aria-label="Zutat entfernen"
+                        onClick={() => setIngredients((prev) => prev.filter((_, i) => i !== idx))}
                         disabled={ingredients.length <= 1}
+                        aria-label="Entfernen"
                       >
                         <Trash2 size={15} />
                       </button>
@@ -489,7 +546,9 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
                         className="select-input"
                         style={{ gridColumn: '1 / -1', padding: '6px 10px', fontSize: '0.78rem' }}
                         value={ing.category}
-                        onChange={(e) => updateIngredient(idx, { category: e.target.value as CategoryId })}
+                        onChange={(e) =>
+                          updateIngredient(idx, { category: e.target.value as CategoryId })
+                        }
                         aria-label="Abteilung"
                       >
                         {Object.values(CATEGORIES).map((cat) => (

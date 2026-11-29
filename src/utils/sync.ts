@@ -1,9 +1,11 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
 import type { AppState } from '../types'
+import { mergeAppStates } from './merge'
 
-const STORAGE_STATE_KEY = 'speisekorb_state_v1'
+const STORAGE_STATE_KEY = 'speisekorb_state_v2'
 const STORAGE_MEMBER_KEY = 'speisekorb_current_member_v1'
 const STORAGE_SUPABASE_KEY = 'speisekorb_supabase_cfg_v1'
+const STORAGE_GEMINI_KEY = 'speisekorb_gemini_key_v1'
 const STORAGE_THEME_KEY = 'speisekorb_theme_v1'
 
 export interface SupabaseConfig {
@@ -18,7 +20,9 @@ export function loadLocalState(): AppState | null {
   try {
     const raw = localStorage.getItem(STORAGE_STATE_KEY)
     if (!raw) return null
-    return JSON.parse(raw) as AppState
+    const parsed = JSON.parse(raw) as AppState
+    if (parsed.version === 2 && parsed.pantry) return parsed
+    return null
   } catch {
     return null
   }
@@ -66,6 +70,23 @@ export function saveTheme(theme: 'light' | 'dark'): void {
   }
 }
 
+export function loadGeminiApiKey(): string {
+  try {
+    return localStorage.getItem(STORAGE_GEMINI_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function saveGeminiApiKey(key: string): void {
+  try {
+    if (key.trim()) localStorage.setItem(STORAGE_GEMINI_KEY, key.trim())
+    else localStorage.removeItem(STORAGE_GEMINI_KEY)
+  } catch {
+    // ignore
+  }
+}
+
 export function getSupabaseConfig(): SupabaseConfig | null {
   const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
   const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -97,11 +118,19 @@ export function clearLocalSupabaseConfig(): void {
   localStorage.removeItem(STORAGE_SUPABASE_KEY)
 }
 
+/**
+ * Generates a memorable yet stronger 10-character household token (e.g. KORB-7492A)
+ * satisfying the >= 8 char security policy in supabase/schema.sql.
+ */
 export function generateHouseholdCode(): string {
   const words = ['KORB', 'TISCH', 'HERD', 'TOPF', 'APFEL', 'BASIL', 'BROT', 'PASTA']
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   const word = words[Math.floor(Math.random() * words.length)]
-  const num = Math.floor(100 + Math.random() * 900)
-  return `${word}-${num}`
+  let suffix = ''
+  for (let i = 0; i < 5; i++) {
+    suffix += chars[Math.floor(Math.random() * chars.length)]
+  }
+  return `${word}-${suffix}`
 }
 
 export function getJoinParamsFromUrl(): {
@@ -147,7 +176,8 @@ export class HouseholdSyncClient {
 
   connect(
     code: string,
-    onRemoteUpdate: (state: AppState) => void,
+    getLocalState: () => AppState,
+    onMergedUpdate: (merged: AppState) => void,
     onStatus: (status: SyncStatus, error?: string) => void
   ): void {
     this.disconnect()
@@ -159,8 +189,8 @@ export class HouseholdSyncClient {
     }
 
     const cleanCode = code.trim().toUpperCase()
-    if (cleanCode.length < 4) {
-      onStatus('local')
+    if (cleanCode.length < 8) {
+      onStatus('error', 'Haushalts-Code muss mindestens 8 Zeichen lang sein.')
       return
     }
 
@@ -168,36 +198,44 @@ export class HouseholdSyncClient {
     onStatus('connecting')
 
     void import('@supabase/supabase-js')
-      .then(({ createClient }) => {
+      .then(async ({ createClient }) => {
         if (this.disposed) return
         const client = createClient(cfg.url, cfg.anonKey, {
           auth: { persistSession: false },
         })
         this.client = client
 
-        // 1. Initial pull
-        void client
-          .from('households')
-          .select('data, updated_at')
-          .eq('code', cleanCode)
-          .maybeSingle()
-          .then(({ data, error }) => {
-            if (this.disposed) return
-            if (error) {
-              onStatus('error', error.message)
-              return
-            }
-            if (data?.data) {
-              const remoteState = data.data as AppState
-              if (remoteState.updatedAt) {
-                this.lastPushedTimestamp = remoteState.updatedAt
-              }
-              onRemoteUpdate(remoteState)
-            }
-            onStatus('synced')
-          })
+        // 1. Initial pull (uses secure RPC if available, falls back to direct query)
+        let remoteData: AppState | null = null
+        let pullError: string | null = null
 
-        // 2. Live realtime subscription
+        const rpcRes = await client.rpc('get_household_by_code', { p_code: cleanCode })
+        if (!rpcRes.error && Array.isArray(rpcRes.data) && rpcRes.data[0]?.data) {
+          remoteData = rpcRes.data[0].data as AppState
+        } else {
+          const fallback = await client
+            .from('households')
+            .select('data, updated_at')
+            .eq('code', cleanCode)
+            .maybeSingle()
+          if (fallback.error) pullError = fallback.error.message
+          else if (fallback.data?.data) remoteData = fallback.data.data as AppState
+        }
+
+        if (this.disposed) return
+        if (pullError) {
+          onStatus('error', pullError)
+          return
+        }
+
+        if (remoteData && remoteData.version === 2) {
+          const merged = mergeAppStates(getLocalState(), remoteData)
+          this.lastPushedTimestamp = merged.updatedAt
+          onMergedUpdate(merged)
+        }
+        onStatus('synced')
+
+        // 2. Live realtime subscription with conflict-free item merge
         this.channel = client
           .channel(`household-${cleanCode}`)
           .on(
@@ -211,21 +249,19 @@ export class HouseholdSyncClient {
             (payload) => {
               if (this.disposed) return
               const row = payload.new as { data?: AppState } | undefined
-              if (!row?.data) return
+              if (!row?.data || row.data.version !== 2) return
               if (row.data.updatedAt && row.data.updatedAt === this.lastPushedTimestamp) {
                 return
               }
-              onRemoteUpdate(row.data)
+              const merged = mergeAppStates(getLocalState(), row.data)
+              onMergedUpdate(merged)
               onStatus('synced')
             }
           )
           .subscribe((status) => {
             if (this.disposed) return
-            if (status === 'SUBSCRIBED') {
-              onStatus('synced')
-            } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-              onStatus('offline')
-            }
+            if (status === 'SUBSCRIBED') onStatus('synced')
+            else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onStatus('offline')
           })
       })
       .catch((err) => {
@@ -236,9 +272,7 @@ export class HouseholdSyncClient {
 
   schedulePush(state: AppState, actorName?: string, onStatus?: (status: SyncStatus) => void): void {
     if (!this.client || !this.activeCode) return
-    if (this.pushTimer) {
-      window.clearTimeout(this.pushTimer)
-    }
+    if (this.pushTimer) window.clearTimeout(this.pushTimer)
 
     const code = this.activeCode
     const client = this.client
@@ -257,13 +291,9 @@ export class HouseholdSyncClient {
           { onConflict: 'code' }
         )
         .then(({ error }) => {
-          if (error) {
-            onStatus?.('offline')
-          } else {
-            onStatus?.('synced')
-          }
+          onStatus?.(error ? 'offline' : 'synced')
         })
-    }, 350)
+    }, 320)
   }
 
   disconnect(): void {

@@ -1,48 +1,50 @@
 import { useMemo, useState } from 'react'
 import {
   Check,
+  CheckCircle2,
   Minus,
   Plus,
+  Settings2,
   ShoppingBasket,
-  Sparkles,
+  SlidersHorizontal,
   Store,
   Trash2,
   Users,
   Wand2,
   X,
 } from 'lucide-react'
-import { DEFAULT_PANTRY_STAPLES, PLAN_DAY_NAMES, SUPERMARKETS } from '../data/catalog'
+import { PLAN_DAY_NAMES, SUPERMARKETS } from '../data/catalog'
 import type {
   BudgetTier,
   MealSlot,
   PlannedMeal,
   PlannerSettings,
   Recipe,
-  ShoppingItem,
+  SpendRecord,
   SupermarketId,
 } from '../types'
-import {
-  estimateRecipeCost,
-  formatEuro,
-  inferCategoryAndIcon,
-  normalizeKey,
-} from '../utils/ingredients'
+import { formatEuro } from '../utils/ingredients'
+import { DishCover } from './DishCover'
 
 interface WeekPlannerProps {
   settings: PlannerSettings
   recipes: Recipe[]
   plannedMeals: PlannedMeal[]
-  shoppingItems: ShoppingItem[]
-  pantryKeys: string[]
+  spendHistory: SpendRecord[]
+  openShoppingCount: number
+  fridgeCount: number
+  dryCount: number
   onUpdateSettings: (patch: Partial<PlannerSettings>) => void
   onApplyPeopleToAll: (count: number) => void
   onOpenDishDetail: (recipe: Recipe, meal?: PlannedMeal) => void
   onAddMealToSlot: (recipeId: string, dayIndex: number, slot: MealSlot) => void
+  onToggleMealCooked: (mealId: string) => void
+  onChangeMealServings: (mealId: string, servings: number) => void
   onRemoveMeal: (mealId: string) => void
   onAutoFillWeek: () => void
   onClearWeek: () => void
-  onTogglePantryKey: (name: string) => void
   onJumpToShopping: () => void
+  onJumpToKitchen: () => void
 }
 
 const SLOTS_THREE: Array<{ id: MealSlot; label: string }> = [
@@ -55,56 +57,39 @@ export function WeekPlanner({
   settings,
   recipes,
   plannedMeals,
-  shoppingItems,
-  pantryKeys,
+  spendHistory,
+  openShoppingCount,
+  fridgeCount,
+  dryCount,
   onUpdateSettings,
   onApplyPeopleToAll,
   onOpenDishDetail,
   onAddMealToSlot,
+  onToggleMealCooked,
+  onChangeMealServings,
   onRemoveMeal,
   onAutoFillWeek,
   onClearWeek,
-  onTogglePantryKey,
   onJumpToShopping,
+  onJumpToKitchen,
 }: WeekPlannerProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [pickerTarget, setPickerTarget] = useState<{ dayIndex: number; slot: MealSlot } | null>(null)
   const [pickerSearch, setPickerSearch] = useState('')
 
   const recipeMap = useMemo(() => new Map(recipes.map((r) => [r.id, r])), [recipes])
-  const pantrySet = useMemo(() => new Set(pantryKeys), [pantryKeys])
+  const openMeals = useMemo(() => plannedMeals.filter((m) => !m.cooked), [plannedMeals])
+  const cookedMeals = useMemo(() => plannedMeals.filter((m) => m.cooked), [plannedMeals])
 
-  // Estimated total cost of open + checked items (or planned meals + manual items)
-  const estimatedListCost = useMemo(() => {
-    return shoppingItems.reduce((sum, item) => sum + (item.estimatedPrice ?? 1.8), 0)
-  }, [shoppingItems])
+  const [nowMs] = useState(() => Date.now())
 
-  const budgetRatio = settings.weeklyBudget > 0 ? estimatedListCost / settings.weeklyBudget : 0
-
-  // Ingredients needed by currently planned dishes (for ultra-fast "What's in my kitchen?" check)
-  const plannedIngredientsList = useMemo(() => {
-    const seen = new Map<string, { name: string; icon: string; fromPlan: boolean }>()
-    for (const meal of plannedMeals) {
-      const r = recipeMap.get(meal.recipeId)
-      if (!r) continue
-      for (const ing of r.ingredients) {
-        const key = normalizeKey(ing.name)
-        if (!seen.has(key)) {
-          seen.set(key, {
-            name: ing.name,
-            icon: inferCategoryAndIcon(ing.name, ing.category).icon,
-            fromPlan: true,
-          })
-        }
-      }
-    }
-    for (const staple of DEFAULT_PANTRY_STAPLES) {
-      const key = normalizeKey(staple.name)
-      if (!seen.has(key)) {
-        seen.set(key, { name: staple.name, icon: staple.icon, fromPlan: false })
-      }
-    }
-    return Array.from(seen.entries())
-  }, [plannedMeals, recipeMap])
+  // Real spend from last 7 days (honest, based on entered receipts rather than made-up cent estimates)
+  const weekSpend = useMemo(() => {
+    const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000
+    return spendHistory
+      .filter((s) => new Date(s.date).getTime() >= sevenDaysAgo)
+      .reduce((acc, s) => acc + s.amount, 0)
+  }, [spendHistory, nowMs])
 
   const filteredPickerRecipes = useMemo(() => {
     const q = pickerSearch.trim().toLowerCase()
@@ -124,10 +109,10 @@ export function WeekPlanner({
       <div className="page-head">
         <div>
           <h1 id="planner-heading" className="page-title">
-            Wochenplan &amp; Rahmen
+            Diese Woche
           </h1>
           <p className="page-subtitle">
-            Personen, Tage, Supermarkt &amp; Budget flexibel einstellen — für 1 bis 12 Personen.
+            Gerichte abhaken, sobald gekocht — oder entspannt auf feste Wochentage verteilen.
           </p>
         </div>
 
@@ -141,337 +126,561 @@ export function WeekPlanner({
             <Wand2 size={15} />
             Vorschlagen
           </button>
-          {plannedMeals.length > 0 && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={onClearWeek}
-            >
-              <Trash2 size={14} />
-              Leeren
-            </button>
-          )}
           <button
             type="button"
             className="btn btn-primary btn-sm"
             onClick={onJumpToShopping}
           >
             <ShoppingBasket size={15} />
-            Einkaufsliste ({shoppingItems.filter((i) => !i.checked).length})
+            Liste ({openShoppingCount})
           </button>
         </div>
       </div>
 
-      {/* Planning Controls Strip */}
-      <div className="planner-bar">
-        <div className="control-box">
-          <div className="control-label">
-            <span>Personen</span>
-            <Users size={14} />
+      {/* Ultra-compact 1-row summary bar (replaces bulky settings wall!) */}
+      <div className="plan-summary-bar">
+        <div className="plan-summary-pills">
+          <span className="summary-pill">
+            <Users size={13} />
+            {settings.peopleCount} {settings.peopleCount === 1 ? 'Person' : 'Personen'}
+          </span>
+          <span className="summary-pill">
+            📅 {settings.daysCount} Tage
+          </span>
+          <span className="summary-pill">
+            <Store size={13} />
+            {SUPERMARKETS[settings.supermarket]?.label}
+          </span>
+          <span className="summary-pill">
+            {settings.budgetTier === 'basic' ? '€ Günstig' : 'Normal'}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <div className="segment-group" style={{ width: 'auto' }}>
+            <button
+              type="button"
+              className={`segment-btn ${settings.planLayout === 'flexible' ? 'active' : ''}`}
+              onClick={() => onUpdateSettings({ planLayout: 'flexible' })}
+            >
+              Flexibel
+            </button>
+            <button
+              type="button"
+              className={`segment-btn ${settings.planLayout === 'days' ? 'active' : ''}`}
+              onClick={() => onUpdateSettings({ planLayout: 'days' })}
+            >
+              Mo–So
+            </button>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <div className="stepper">
-              <button
-                type="button"
-                className="stepper-btn"
-                aria-label="Weniger Personen"
-                onClick={() =>
-                  onUpdateSettings({ peopleCount: Math.max(1, settings.peopleCount - 1) })
-                }
-              >
-                <Minus size={14} />
-              </button>
-              <span className="stepper-val">{settings.peopleCount}</span>
-              <button
-                type="button"
-                className="stepper-btn"
-                aria-label="Mehr Personen"
-                onClick={() =>
-                  onUpdateSettings({ peopleCount: Math.min(12, settings.peopleCount + 1) })
-                }
-              >
-                <Plus size={14} />
-              </button>
+          <button
+            type="button"
+            id="btn-toggle-plan-settings"
+            className={`btn btn-sm ${settingsOpen ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setSettingsOpen((v) => !v)}
+          >
+            <SlidersHorizontal size={14} />
+            Anpassen
+          </button>
+        </div>
+      </div>
+
+      {/* Collapsible Planning Controls (hidden by default so meals appear immediately!) */}
+      {settingsOpen && (
+        <div style={{ marginBottom: 18 }}>
+          <div className="planner-bar">
+            <div className="control-box">
+              <div className="control-label">
+                <span>Personen</span>
+                <Users size={14} />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div className="stepper">
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    onClick={() =>
+                      onUpdateSettings({ peopleCount: Math.max(1, settings.peopleCount - 1) })
+                    }
+                  >
+                    <Minus size={14} />
+                  </button>
+                  <span className="stepper-val">{settings.peopleCount}</span>
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    onClick={() =>
+                      onUpdateSettings({ peopleCount: Math.min(12, settings.peopleCount + 1) })
+                    }
+                  >
+                    <Plus size={14} />
+                  </button>
+                </div>
+                {openMeals.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '4px 8px', fontSize: '0.73rem' }}
+                    onClick={() => onApplyPeopleToAll(settings.peopleCount)}
+                  >
+                    Auf alle
+                  </button>
+                )}
+              </div>
             </div>
-            {plannedMeals.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                style={{ padding: '4px 8px', fontSize: '0.73rem' }}
-                onClick={() => onApplyPeopleToAll(settings.peopleCount)}
+
+            <div className="control-box">
+              <div className="control-label">
+                <span>Zeitraum</span>
+                <span>{settings.daysCount} Tage</span>
+              </div>
+              <div className="segment-group">
+                {[3, 5, 7].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    className={`segment-btn ${settings.daysCount === d ? 'active' : ''}`}
+                    onClick={() => onUpdateSettings({ daysCount: d })}
+                  >
+                    {d} Tage
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="control-box">
+              <div className="control-label">
+                <span>Stufe</span>
+              </div>
+              <div className="segment-group">
+                {(['basic', 'normal'] as BudgetTier[]).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={`segment-btn ${settings.budgetTier === t ? 'active' : ''}`}
+                    onClick={() => onUpdateSettings({ budgetTier: t })}
+                  >
+                    {t === 'basic' ? '€ Günstig' : 'Normal'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="control-box">
+              <div className="control-label">
+                <span>Supermarkt</span>
+                <Store size={14} />
+              </div>
+              <select
+                className="select-input"
+                style={{ padding: '7px 10px', fontSize: '0.84rem' }}
+                value={settings.supermarket}
+                onChange={(e) => onUpdateSettings({ supermarket: e.target.value as SupermarketId })}
               >
-                Auf alle
-              </button>
+                {Object.values(SUPERMARKETS).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {settings.planLayout === 'days' && (
+              <div className="control-box">
+                <div className="control-label">
+                  <span>Tages-Raster</span>
+                </div>
+                <div className="segment-group">
+                  <button
+                    type="button"
+                    className={`segment-btn ${settings.mealMode === 'single' ? 'active' : ''}`}
+                    onClick={() => onUpdateSettings({ mealMode: 'single' })}
+                  >
+                    1× / Tag
+                  </button>
+                  <button
+                    type="button"
+                    className={`segment-btn ${settings.mealMode === 'three_meals' ? 'active' : ''}`}
+                    onClick={() => onUpdateSettings({ mealMode: 'three_meals' })}
+                  >
+                    Früh · Mit · Ab
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="budget-card" style={{ marginBottom: 0 }}>
+            <div className="budget-top" style={{ marginBottom: settings.budgetEnabled ? 8 : 0 }}>
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  cursor: 'pointer',
+                  fontWeight: 700,
+                  fontSize: '0.88rem',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={settings.budgetEnabled}
+                  onChange={(e) => onUpdateSettings({ budgetEnabled: e.target.checked })}
+                  style={{ width: 17, height: 17, accentColor: 'var(--terracotta)' }}
+                />
+                Wochenbudget anhand echter Kassenbons verfolgen
+              </label>
+
+              {settings.budgetEnabled && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>
+                    {formatEuro(weekSpend)}
+                  </span>
+                  <span className="muted-note">/</span>
+                  <input
+                    type="number"
+                    min={10}
+                    max={500}
+                    step={5}
+                    className="text-input"
+                    style={{ width: 78, padding: '5px 8px', fontSize: '0.84rem', textAlign: 'right' }}
+                    value={settings.weeklyBudget}
+                    onChange={(e) =>
+                      onUpdateSettings({ weeklyBudget: Math.max(10, Number(e.target.value) || 80) })
+                    }
+                  />
+                  <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>€</span>
+                </div>
+              )}
+            </div>
+
+            {settings.budgetEnabled && (
+              <div className="budget-track">
+                <div
+                  className={`budget-fill ${
+                    weekSpend > settings.weeklyBudget
+                      ? 'over'
+                      : weekSpend > settings.weeklyBudget * 0.85
+                        ? 'warn'
+                        : ''
+                  }`}
+                  style={{
+                    width: `${Math.min(100, Math.round((weekSpend / Math.max(1, settings.weeklyBudget)) * 100))}%`,
+                  }}
+                />
+              </div>
             )}
           </div>
         </div>
+      )}
 
-        <div className="control-box">
-          <div className="control-label">
-            <span>Zeitraum</span>
-            <span>{settings.daysCount} Tage</span>
-          </div>
-          <div className="segment-group">
-            {[3, 5, 7].map((d) => (
-              <button
-                key={d}
-                type="button"
-                className={`segment-btn ${settings.daysCount === d ? 'active' : ''}`}
-                onClick={() => onUpdateSettings({ daysCount: d })}
-              >
-                {d} Tage
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="control-box">
-          <div className="control-label">
-            <span>Mahlzeiten</span>
-          </div>
-          <div className="segment-group">
+      {/* Optional compact budget strip if enabled while settings collapsed */}
+      {settings.budgetEnabled && !settingsOpen && (
+        <div className="budget-card" style={{ padding: '10px 14px' }}>
+          <div className="budget-top" style={{ marginBottom: 6 }}>
+            <span style={{ fontSize: '0.82rem', fontWeight: 700 }}>
+              Ausgaben (7 Tage): {formatEuro(weekSpend)} / {formatEuro(settings.weeklyBudget)}
+            </span>
             <button
               type="button"
-              className={`segment-btn ${settings.mealMode === 'single' ? 'active' : ''}`}
-              onClick={() => onUpdateSettings({ mealMode: 'single' })}
+              className="btn btn-ghost btn-sm"
+              style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+              onClick={() => setSettingsOpen(true)}
             >
-              1× / Tag
+              <Settings2 size={12} /> Ändern
             </button>
-            <button
-              type="button"
-              className={`segment-btn ${settings.mealMode === 'three_meals' ? 'active' : ''}`}
-              onClick={() => onUpdateSettings({ mealMode: 'three_meals' })}
-            >
-              Früh · Mit · Ab
-            </button>
+          </div>
+          <div className="budget-track">
+            <div
+              className={`budget-fill ${weekSpend > settings.weeklyBudget ? 'over' : ''}`}
+              style={{
+                width: `${Math.min(100, Math.round((weekSpend / Math.max(1, settings.weeklyBudget)) * 100))}%`,
+              }}
+            />
           </div>
         </div>
+      )}
 
-        <div className="control-box">
-          <div className="control-label">
-            <span>Stufe</span>
-          </div>
-          <div className="segment-group">
-            {(['basic', 'normal', 'genuss'] as BudgetTier[]).map((t) => (
+      {/* MODE A: FLEXIBLE "DIESE WOCHE" (Default, stress-free!) */}
+      {settings.planLayout === 'flexible' ? (
+        <div>
+          <div className="section-heading" style={{ marginTop: 6 }}>
+            <h2>
+              Geplante Gerichte ({openMeals.length} offen)
+            </h2>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {plannedMeals.length > 0 && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={onClearWeek}>
+                  <Trash2 size={14} /> Leeren
+                </button>
+              )}
               <button
-                key={t}
                 type="button"
-                className={`segment-btn ${settings.budgetTier === t ? 'active' : ''}`}
-                onClick={() => onUpdateSettings({ budgetTier: t })}
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setPickerSearch('')
+                  setPickerTarget({ dayIndex: openMeals.length % settings.daysCount, slot: 'main' })
+                }}
               >
-                {t === 'basic' ? 'Basic' : t === 'normal' ? 'Normal' : 'Genuss'}
+                <Plus size={14} /> Gericht
               </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="control-box">
-          <div className="control-label">
-            <span>Supermarkt</span>
-            <Store size={14} />
-          </div>
-          <select
-            id="planner-supermarket-select"
-            className="select-input"
-            style={{ padding: '7px 10px', fontSize: '0.84rem' }}
-            value={settings.supermarket}
-            onChange={(e) => onUpdateSettings({ supermarket: e.target.value as SupermarketId })}
-          >
-            {Object.values(SUPERMARKETS).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Optional Budget Sector */}
-      <div className="budget-card">
-        <div className="budget-top">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 700, fontSize: '0.9rem' }}>
-              <input
-                type="checkbox"
-                checked={settings.budgetEnabled}
-                onChange={(e) => onUpdateSettings({ budgetEnabled: e.target.checked })}
-                style={{ width: 17, height: 17, accentColor: 'var(--terracotta)' }}
-              />
-              Budget im Blick behalten
-            </label>
+            </div>
           </div>
 
-          {settings.budgetEnabled ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: '0.85rem', fontWeight: 700 }}>
-                ca. {formatEuro(estimatedListCost)}
-              </span>
-              <span className="muted-note">/</span>
-              <input
-                type="number"
-                min={10}
-                max={500}
-                step={5}
-                aria-label="Wochenbudget in Euro"
-                className="text-input"
-                style={{ width: 82, padding: '5px 8px', fontSize: '0.85rem', textAlign: 'right' }}
-                value={settings.weeklyBudget}
-                onChange={(e) =>
-                  onUpdateSettings({ weeklyBudget: Math.max(10, Number(e.target.value) || 50) })
-                }
-              />
-              <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>€</span>
+          {openMeals.length === 0 ? (
+            <div className="empty-state" style={{ marginBottom: 16 }}>
+              <p style={{ margin: '0 0 10px', fontWeight: 700 }}>Noch keine offenen Gerichte für diese Woche.</p>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-primary btn-sm" onClick={onAutoFillWeek}>
+                  <Wand2 size={14} /> Woche vorschlagen
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setPickerSearch('')
+                    setPickerTarget({ dayIndex: 0, slot: 'main' })
+                  }}
+                >
+                  <Plus size={14} /> Selbst wählen
+                </button>
+              </div>
             </div>
           ) : (
-            <span className="muted-note">
-              Aktuell geschätzt: ca. {formatEuro(estimatedListCost)} (ohne Limit)
-            </span>
-          )}
-        </div>
-
-        {settings.budgetEnabled && (
-          <>
-            <div className="budget-track">
-              <div
-                className={`budget-fill ${budgetRatio > 1 ? 'over' : budgetRatio > 0.85 ? 'warn' : ''}`}
-                style={{ width: `${Math.min(100, Math.round(budgetRatio * 100))}%` }}
-              />
-            </div>
-            <p className="muted-note" style={{ marginTop: 6 }}>
-              {budgetRatio > 1
-                ? `Geschätzt ${formatEuro(estimatedListCost - settings.weeklyBudget)} über dem Budget — Tipp: Stufe „Basic“ oder vorhandene Vorräte abhaken.`
-                : `Noch ca. ${formatEuro(Math.max(0, settings.weeklyBudget - estimatedListCost))} Spielraum für Basics & Extras.`}
-            </p>
-          </>
-        )}
-      </div>
-
-      {/* Days Grid */}
-      <div className="section-heading">
-        <h2>Deine {settings.daysCount}-Tage-Übersicht</h2>
-        <span className="section-count">
-          {plannedMeals.length} {plannedMeals.length === 1 ? 'Gericht' : 'Gerichte'}
-        </span>
-      </div>
-
-      <div className="days-list">
-        {Array.from({ length: settings.daysCount }, (_, dayIndex) => {
-          const dayMeals = plannedMeals.filter((m) => m.dayIndex === dayIndex)
-          const slotsToShow =
-            settings.mealMode === 'single'
-              ? [{ id: 'main' as MealSlot, label: 'Gericht des Tages' }]
-              : SLOTS_THREE
-
-          return (
-            <div key={dayIndex} className="day-card">
-              <div className="day-head">
-                <span className="day-title">
-                  {dayIndex < 7 ? PLAN_DAY_NAMES[dayIndex] : `Tag ${dayIndex + 1}`}
-                </span>
-                <span className="section-count">Tag {dayIndex + 1}</span>
-              </div>
-
-              {slotsToShow.map((slotObj) => {
-                const slotMeals =
-                  settings.mealMode === 'single'
-                    ? dayMeals
-                    : dayMeals.filter((m) =>
-                        slotObj.id === 'dinner'
-                          ? m.slot === 'dinner' || m.slot === 'main'
-                          : m.slot === slotObj.id
-                      )
-
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
+              {openMeals.map((meal) => {
+                const recipe = recipeMap.get(meal.recipeId)
+                if (!recipe) return null
                 return (
-                  <div key={slotObj.id} className="slot-row">
-                    {settings.mealMode === 'three_meals' && (
-                      <span className="slot-label">{slotObj.label}</span>
-                    )}
+                  <div key={meal.id} className="flexible-meal-card">
+                    <div
+                      className="flexible-meal-thumb"
+                      style={{ overflow: 'hidden', cursor: 'pointer' }}
+                      onClick={() => onOpenDishDetail(recipe, meal)}
+                    >
+                      <DishCover recipe={recipe} compact className="flexible-meal-thumb" />
+                    </div>
+                    <div
+                      className="planned-meal-info"
+                      onClick={() => onOpenDishDetail(recipe, meal)}
+                    >
+                      <div className="planned-meal-title">{recipe.title}</div>
+                      <div className="planned-meal-sub">
+                        {recipe.prepMinutes} Min. · {meal.servings} Pers.
+                        {meal.note ? ` · „${meal.note}“` : ''}
+                      </div>
+                    </div>
 
-                    {slotMeals.map((meal) => {
-                      const recipe = recipeMap.get(meal.recipeId)
-                      if (!recipe) return null
-                      return (
-                        <div key={meal.id} className="planned-meal-item">
-                          <img
-                            src={recipe.image}
-                            alt={recipe.title}
-                            className="planned-meal-thumb"
-                          />
-                          <div
-                            className="planned-meal-info"
-                            onClick={() => onOpenDishDetail(recipe, meal)}
-                          >
-                            <div className="planned-meal-title">{recipe.title}</div>
-                            <div className="planned-meal-sub">
-                              {meal.servings} Pers. · ca.{' '}
-                              {formatEuro(estimateRecipeCost(recipe, meal.servings))}
-                              {meal.note ? ` · „${meal.note}“` : ''}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-icon"
-                            aria-label="Gericht entfernen"
-                            onClick={() => onRemoveMeal(meal.id)}
-                          >
-                            <X size={15} />
-                          </button>
-                        </div>
-                      )
-                    })}
+                    <div className="stepper" aria-label="Personen">
+                      <button
+                        type="button"
+                        className="stepper-btn"
+                        onClick={() =>
+                          meal.servings > 1
+                            ? onChangeMealServings(meal.id, meal.servings - 1)
+                            : onRemoveMeal(meal.id)
+                        }
+                      >
+                        <Minus size={12} />
+                      </button>
+                      <span className="stepper-val" style={{ minWidth: 26 }}>
+                        {meal.servings}
+                      </span>
+                      <button
+                        type="button"
+                        className="stepper-btn"
+                        onClick={() =>
+                          onChangeMealServings(meal.id, Math.min(12, meal.servings + 1))
+                        }
+                      >
+                        <Plus size={12} />
+                      </button>
+                    </div>
 
                     <button
                       type="button"
-                      className="empty-slot-btn"
-                      onClick={() => {
-                        setPickerSearch('')
-                        setPickerTarget({ dayIndex, slot: slotObj.id })
-                      }}
+                      className="btn btn-secondary btn-sm"
+                      title="Als gekocht abhaken"
+                      onClick={() => onToggleMealCooked(meal.id)}
                     >
-                      <Plus size={14} />
-                      {slotMeals.length > 0 ? 'Weiteres Gericht' : 'Gericht auswählen'}
+                      <Check size={14} />
+                      Gekocht
                     </button>
                   </div>
                 )
               })}
             </div>
-          )
-        })}
-      </div>
+          )}
 
-      {/* What's already in the kitchen? */}
-      <div className="section-heading" style={{ marginTop: 28 }}>
-        <h2>
-          <Sparkles size={17} color="var(--sage)" />
-          Was ist schon in der Küche?
-        </h2>
-        <span className="section-count">{pantryKeys.length} im Vorrat</span>
-      </div>
+          {cookedMeals.length > 0 && (
+            <div style={{ marginBottom: 18 }}>
+              <div className="section-heading">
+                <h2>
+                  <CheckCircle2 size={16} color="var(--sage)" />
+                  Schon gekocht ({cookedMeals.length})
+                </h2>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {cookedMeals.map((meal) => {
+                  const recipe = recipeMap.get(meal.recipeId)
+                  if (!recipe) return null
+                  return (
+                    <div key={meal.id} className="flexible-meal-card cooked">
+                      <div className="planned-meal-info" onClick={() => onOpenDishDetail(recipe, meal)}>
+                        <div className="planned-meal-title" style={{ textDecoration: 'line-through' }}>
+                          {recipe.title}
+                        </div>
+                        <div className="planned-meal-sub">{meal.servings} Pers. · erledigt</div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => onToggleMealCooked(meal.id)}
+                      >
+                        Wieder öffnen
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon"
+                        onClick={() => onRemoveMeal(meal.id)}
+                        aria-label="Entfernen"
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        /* MODE B: CLASSIC DAY-BY-DAY MO-SO GRID */
+        <div className="days-list" style={{ marginBottom: 18 }}>
+          {Array.from({ length: settings.daysCount }, (_, dayIndex) => {
+            const dayMeals = plannedMeals.filter((m) => m.dayIndex === dayIndex)
+            const slotsToShow =
+              settings.mealMode === 'single'
+                ? [{ id: 'main' as MealSlot, label: 'Hauptgericht' }]
+                : SLOTS_THREE
 
-      <div className="surface-card">
-        <p className="muted-note" style={{ marginBottom: 12 }}>
-          Tippe alles an, was ihr bereits zu Hause habt — diese Zutaten werden automatisch von der Einkaufsliste abgezogen.
-        </p>
-        <div className="pantry-grid">
-          {plannedIngredientsList.map(([key, item]) => {
-            const inStock = pantrySet.has(key)
             return (
-              <button
-                key={key}
-                type="button"
-                className={`pantry-chip ${inStock ? 'in-stock' : ''}`}
-                onClick={() => onTogglePantryKey(item.name)}
-              >
-                <span>{item.icon}</span>
-                <span>{item.name}</span>
-                {inStock && <Check size={14} />}
-              </button>
+              <div key={dayIndex} className="day-card">
+                <div className="day-head">
+                  <span className="day-title">
+                    {dayIndex < 7 ? PLAN_DAY_NAMES[dayIndex] : `Tag ${dayIndex + 1}`}
+                  </span>
+                  <span className="section-count">Tag {dayIndex + 1}</span>
+                </div>
+
+                {slotsToShow.map((slotObj) => {
+                  const slotMeals =
+                    settings.mealMode === 'single'
+                      ? dayMeals
+                      : dayMeals.filter((m) =>
+                          slotObj.id === 'dinner'
+                            ? m.slot === 'dinner' || m.slot === 'main'
+                            : m.slot === slotObj.id
+                        )
+
+                  return (
+                    <div key={slotObj.id} className="slot-row">
+                      {settings.mealMode === 'three_meals' && (
+                        <span className="slot-label">{slotObj.label}</span>
+                      )}
+
+                      {slotMeals.map((meal) => {
+                        const recipe = recipeMap.get(meal.recipeId)
+                        if (!recipe) return null
+                        return (
+                          <div
+                            key={meal.id}
+                            className="planned-meal-item"
+                            style={{ opacity: meal.cooked ? 0.58 : 1 }}
+                          >
+                            <div className="planned-meal-thumb" style={{ overflow: 'hidden' }}>
+                              <DishCover recipe={recipe} compact className="planned-meal-thumb" />
+                            </div>
+                            <div
+                              className="planned-meal-info"
+                              onClick={() => onOpenDishDetail(recipe, meal)}
+                            >
+                              <div
+                                className="planned-meal-title"
+                                style={{ textDecoration: meal.cooked ? 'line-through' : 'none' }}
+                              >
+                                {recipe.title}
+                              </div>
+                              <div className="planned-meal-sub">
+                                {meal.servings} Pers.
+                                {meal.note ? ` · „${meal.note}“` : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon"
+                              title="Als gekocht markieren"
+                              onClick={() => onToggleMealCooked(meal.id)}
+                            >
+                              <Check size={15} color={meal.cooked ? 'var(--sage)' : undefined} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon"
+                              aria-label="Entfernen"
+                              onClick={() => onRemoveMeal(meal.id)}
+                            >
+                              <X size={15} />
+                            </button>
+                          </div>
+                        )
+                      })}
+
+                      <button
+                        type="button"
+                        className="empty-slot-btn"
+                        onClick={() => {
+                          setPickerSearch('')
+                          setPickerTarget({ dayIndex, slot: slotObj.id })
+                        }}
+                      >
+                        <Plus size={14} />
+                        {slotMeals.length > 0 ? 'Weiteres Gericht' : 'Gericht wählen'}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
             )
           })}
         </div>
+      )}
+
+      {/* Clean link card to Kitchen Pantry */}
+      <div
+        className="surface-card"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 10,
+        }}
+      >
+        <div>
+          <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
+            🧊 Kühlschrank ({fridgeCount}) &amp; 🗄️ Trockenschublade ({dryCount})
+          </div>
+          <p className="muted-note" style={{ marginTop: 2 }}>
+            Vorhandene Zutaten (wie Butter, Reis oder Gewürze) werden automatisch abgezogen.
+          </p>
+        </div>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onJumpToKitchen}>
+          Küche prüfen →
+        </button>
       </div>
 
-      {/* Dish Picker Modal for a Specific Day/Slot */}
+      {/* Dish Picker Modal */}
       {pickerTarget && (
         <div
           className="modal-backdrop"
@@ -481,12 +690,7 @@ export function WeekPlanner({
         >
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2 className="modal-title">
-                Gericht für{' '}
-                {pickerTarget.dayIndex < 7
-                  ? PLAN_DAY_NAMES[pickerTarget.dayIndex]
-                  : `Tag ${pickerTarget.dayIndex + 1}`}
-              </h2>
+              <h2 className="modal-title">Gericht hinzufügen</h2>
               <button
                 type="button"
                 className="btn btn-secondary btn-icon"
@@ -520,13 +724,14 @@ export function WeekPlanner({
                       setPickerTarget(null)
                     }}
                   >
-                    <img src={r.image} alt={r.title} className="planned-meal-thumb" />
+                    <div className="planned-meal-thumb" style={{ overflow: 'hidden' }}>
+                      <DishCover recipe={r} compact className="planned-meal-thumb" />
+                    </div>
                     <div className="planned-meal-info">
                       <div className="planned-meal-title">{r.title}</div>
                       <div className="planned-meal-sub">
-                        {r.prepMinutes} Min. ·{' '}
-                        {r.tier === 'basic' ? '€ Basic' : r.tier === 'genuss' ? '€€€ Genuss' : '€€ Normal'}{' '}
-                        · ca. {formatEuro(estimateRecipeCost(r, settings.peopleCount))}
+                        {r.prepMinutes} Min. · {r.tier === 'basic' ? '€ Günstig' : 'Normal'}
+                        {r.proteinGrams >= 25 ? ` · 💪 ${r.proteinGrams} g Protein` : ''}
                       </div>
                     </div>
                     <Plus size={18} color="var(--terracotta)" />

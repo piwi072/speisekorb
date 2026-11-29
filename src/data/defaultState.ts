@@ -1,23 +1,35 @@
-import { DEFAULT_STARTER_PACKS } from './catalog'
+import { DEFAULT_BASIC_COLLECTIONS } from './catalog'
 import { STARTER_RECIPES } from './recipes'
 import type { AppState } from '../types'
 import { buildSyncedShoppingList, normalizeKey } from '../utils/ingredients'
 import { generateHouseholdCode } from '../utils/sync'
-import { createSamplePurchaseHistory } from '../utils/tracker'
 
 export function createInitialState(customCode?: string): AppState {
-  const defaultPantry = [
+  const now = new Date().toISOString()
+
+  // Trockenschublade (wird beim Kochen automatisch vorausgesetzt)
+  const defaultDryDrawer = [
+    'Reis',
+    'Spaghetti',
+    'Penne / Nudeln',
+    'Mehl',
+    'Zucker',
+    'Backpulver',
     'Salz',
     'Pfeffer',
     'Olivenöl',
     'Rapsöl / Bratöl',
+    'Essig',
+    'Sojasauce',
     'Gemüsebrühe',
     'Paprikapulver',
     'Oregano',
+    'Kreuzkümmel',
     'Zimt',
-    'Mehl',
-    'Zucker',
   ].map(normalizeKey)
+
+  // Beispiel-Kühlschrank-Start (Butter & Eier sind z. B. schon da!)
+  const defaultFridge = ['Butter', 'Eier', 'Zwiebeln', 'Knoblauch'].map(normalizeKey)
 
   const initialPlanned = [
     {
@@ -28,6 +40,8 @@ export function createInitialState(customCode?: string): AppState {
       servings: 4,
       note: 'Gerne mit frischem Basilikum',
       addedBy: 'Person 1',
+      cooked: false,
+      updatedAt: now,
     },
     {
       id: 'plan-init-2',
@@ -36,6 +50,8 @@ export function createInitialState(customCode?: string): AppState {
       slot: 'main' as const,
       servings: 4,
       addedBy: 'Person 2',
+      cooked: false,
+      updatedAt: now,
     },
   ]
 
@@ -46,14 +62,17 @@ export function createInitialState(customCode?: string): AppState {
       normalizedKey: normalizeKey('Frischkäse'),
       amount: 1,
       unit: 'Becher' as const,
-      specification: 'Natur oder Kräuter',
+      displayAmount: '1 Becher',
+      specification: 'Kräuter oder Natur',
       category: 'dairy' as const,
+      store: 'supermarket' as const,
       checked: false,
       sourceRecipes: [],
+      sourceType: 'staple' as const,
       addedBy: 'Person 2',
       isManual: true,
-      estimatedPrice: 1.7,
       icon: '🧀',
+      updatedAt: now,
     },
     {
       id: 'manual-init-2',
@@ -61,69 +80,78 @@ export function createInitialState(customCode?: string): AppState {
       normalizedKey: normalizeKey('Küchenrolle'),
       amount: 1,
       unit: 'Pack.' as const,
+      displayAmount: '1 Pack.',
       category: 'household' as const,
+      store: 'drogerie' as const,
       checked: false,
       sourceRecipes: [],
+      sourceType: 'staple' as const,
       addedBy: 'Person 1',
       isManual: true,
-      estimatedPrice: 2.6,
       icon: '🧻',
+      updatedAt: now,
     },
   ]
+
+  const pantry = {
+    dryStapleKeys: defaultDryDrawer,
+    fridgeKeys: defaultFridge,
+    updatedAt: now,
+  }
 
   const shoppingItems = buildSyncedShoppingList(
     initialPlanned,
     STARTER_RECIPES,
-    defaultPantry,
-    initialManualItems
+    pantry,
+    initialManualItems,
+    []
   )
 
   return {
-    version: 1,
-    updatedAt: new Date().toISOString(),
+    version: 2,
+    updatedAt: now,
     household: {
       name: 'Unser Haushalt',
       code: (customCode || generateHouseholdCode()).toUpperCase(),
       members: [
         { id: 'm1', name: 'Person 1', avatar: '🧑‍🍳', color: '#D8523A' },
         { id: 'm2', name: 'Person 2', avatar: '🥗', color: '#2B7A54' },
-        { id: 'm3', name: 'Person 3', avatar: '🍝', color: '#C97E1B' },
-        { id: 'm4', name: 'Person 4', avatar: '🥑', color: '#3E6B89' },
+        { id: 'm3', name: 'Person 3', avatar: '🍝', color: '#C87B1A' },
+        { id: 'm4', name: 'Person 4', avatar: '🥑', color: '#3A6684' },
       ],
       activeShopper: null,
     },
     settings: {
       peopleCount: 4,
       daysCount: 5,
+      planLayout: 'flexible',
       mealMode: 'single',
-      budgetEnabled: true,
-      weeklyBudget: 85,
+      budgetEnabled: false,
+      weeklyBudget: 90,
       budgetTier: 'normal',
       supermarket: 'rewe',
     },
     recipes: STARTER_RECIPES,
     plannedMeals: initialPlanned,
     shoppingItems,
-    pantryKeys: defaultPantry,
-    starterPacks: DEFAULT_STARTER_PACKS,
-    purchaseHistory: createSamplePurchaseHistory(),
+    dismissedAutoKeys: [],
+    pantry,
+    votes: {
+      'haehnchen-gemuese-curry': ['m1', 'm3'],
+      'wraps-selbstbelegen': ['m2'],
+    },
+    basicCollections: DEFAULT_BASIC_COLLECTIONS,
+    // Start clean (no misleading fake purchase history on Day 1 — demo can be toggled in Household)
+    purchaseHistory: [],
     spendHistory: [],
     reminders: [
       {
         id: 'rem-evening',
-        label: 'Unterwegs kurz einkaufen?',
+        label: 'Auf dem Rückweg kurz einkaufen?',
         days: [2, 4],
         time: '17:30',
         enabled: true,
-        hint: 'Auf dem Heimweg kurz prüfen, ob noch Artikel auf der Liste stehen.',
-      },
-      {
-        id: 'rem-weekend',
-        label: 'Wochenplan & Großeinkauf planen',
-        days: [6],
-        time: '10:00',
-        enabled: false,
-        hint: 'Gemeinsam Gerichte für die nächste Woche auswählen.',
+        hint: 'Kurz prüfen, was auf der gemeinsamen Einkaufsliste steht.',
       },
     ],
   }

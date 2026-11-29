@@ -1,4 +1,4 @@
-import type { PurchaseRecord, ShoppingItem } from '../types'
+import type { PantryInventory, PurchaseRecord, ShoppingItem } from '../types'
 
 export interface ConsumptionInsight {
   normalizedKey: string
@@ -9,24 +9,30 @@ export interface ConsumptionInsight {
   perWeek: number
   avgIntervalDays: number
   daysSinceLast: number
-  dueScore: number // >= 1.0 means likely needed now
+  dueScore: number
   status: 'overdue' | 'due_soon' | 'stocked'
   lastPurchasedAt: string
+  isolatedStaple: boolean
+  surplusNote?: string
 }
 
 const MS_PER_DAY = 1000 * 60 * 60 * 24
 
 /**
- * Calculates household consumption rhythms from purchase history.
- * E.g. if Frischkäse is bought ~1.5x per week (~every 4.7 days) and last bought 5 days ago,
- * it surfaces automatically as "Wahrscheinlich bald leer".
+ * Computes weekly consumption insights, explicitly isolating everyday basics
+ * (Frühstück, Abendbrot, Haushalt — sourceType === 'staple') from one-off recipe buys!
  */
 export function computeConsumptionInsights(
   history: PurchaseRecord[],
-  now = new Date()
+  options: { onlyStaples?: boolean; now?: Date } = {}
 ): ConsumptionInsight[] {
+  const { onlyStaples = true, now = new Date() } = options
+  const filtered = onlyStaples
+    ? history.filter((r) => r.sourceType === 'staple')
+    : history
+
   const byKey = new Map<string, PurchaseRecord[]>()
-  for (const rec of history) {
+  for (const rec of filtered) {
     const list = byKey.get(rec.normalizedKey) ?? []
     list.push(rec)
     byKey.set(rec.normalizedKey, list)
@@ -35,7 +41,7 @@ export function computeConsumptionInsights(
   const insights: ConsumptionInsight[] = []
 
   for (const [normalizedKey, records] of byKey.entries()) {
-    if (records.length < 2) continue // Need at least 2 purchases to estimate a rhythm
+    if (records.length < 2) continue
 
     const sorted = [...records].sort(
       (a, b) => new Date(a.purchasedAt).getTime() - new Date(b.purchasedAt).getTime()
@@ -44,11 +50,13 @@ export function computeConsumptionInsights(
     const firstTime = new Date(sorted[0].purchasedAt).getTime()
     const lastTime = new Date(latest.purchasedAt).getTime()
 
-    // Compute average interval between purchases
     let totalGapDays = 0
     let gapCount = 0
     for (let i = 1; i < sorted.length; i++) {
-      const gap = (new Date(sorted[i].purchasedAt).getTime() - new Date(sorted[i - 1].purchasedAt).getTime()) / MS_PER_DAY
+      const gap =
+        (new Date(sorted[i].purchasedAt).getTime() -
+          new Date(sorted[i - 1].purchasedAt).getTime()) /
+        MS_PER_DAY
       if (gap >= 0.5) {
         totalGapDays += gap
         gapCount++
@@ -64,7 +72,10 @@ export function computeConsumptionInsights(
         ? Math.max(2, Math.round((totalGapDays / gapCount) * 10) / 10)
         : Math.max(3, Math.round((7 / Math.max(0.25, perWeek)) * 10) / 10)
 
-    const daysSinceLast = Math.max(0, Math.round(((now.getTime() - lastTime) / MS_PER_DAY) * 10) / 10)
+    const daysSinceLast = Math.max(
+      0,
+      Math.round(((now.getTime() - lastTime) / MS_PER_DAY) * 10) / 10
+    )
     const dueScore = daysSinceLast / avgIntervalDays
 
     const status: ConsumptionInsight['status'] =
@@ -82,28 +93,48 @@ export function computeConsumptionInsights(
       dueScore,
       status,
       lastPurchasedAt: latest.purchasedAt,
+      isolatedStaple: onlyStaples,
     })
   }
 
   return insights.sort((a, b) => b.dueScore - a.dueScore)
 }
 
+/**
+ * Returns weekly everyday restock suggestions, checking:
+ * - Is it already in the fridge or dry pantry? -> skip!
+ * - Is it already on the shopping list (or already covered by recipe pack surplus)? -> skip or annotate!
+ */
 export function getSmartRestockSuggestions(
   history: PurchaseRecord[],
   currentShoppingItems: ShoppingItem[],
-  pantryKeys: string[]
+  pantry: PantryInventory
 ): ConsumptionInsight[] {
-  const activeKeys = new Set(
-    currentShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)
-  )
-  const pantrySet = new Set(pantryKeys)
+  const liveItems = currentShoppingItems.filter((i) => !i.deletedAt && !i.checked)
+  const activeByKey = new Map(liveItems.map((i) => [i.normalizedKey, i]))
+  const pantrySet = new Set([...pantry.dryStapleKeys, ...pantry.fridgeKeys])
 
-  return computeConsumptionInsights(history).filter(
-    (insight) =>
-      insight.dueScore >= 0.72 &&
-      !activeKeys.has(insight.normalizedKey) &&
-      !pantrySet.has(insight.normalizedKey)
-  )
+  return computeConsumptionInsights(history, { onlyStaples: true })
+    .filter((insight) => {
+      if (insight.dueScore < 0.72) return false
+      if (pantrySet.has(insight.normalizedKey)) return false
+      const onList = activeByKey.get(insight.normalizedKey)
+      // If already on the list as a staple/manual item, no need to suggest again
+      if (onList?.isManual) return false
+      // If on the list from recipes and leaves a surplus for the week, it's already covered!
+      if (onList && onList.packHint?.includes('Rest')) return false
+      return true
+    })
+    .map((insight) => {
+      const onList = activeByKey.get(insight.normalizedKey)
+      if (onList) {
+        return {
+          ...insight,
+          surplusNote: 'Steht fürs Rezept drauf — +1 für Alltag?',
+        }
+      }
+      return insight
+    })
 }
 
 export function formatPerWeek(perWeek: number): string {
@@ -111,8 +142,7 @@ export function formatPerWeek(perWeek: number): string {
 }
 
 /**
- * Generates realistic 30-day sample purchase history so users can try out the
- * consumption tracker immediately (and clear it anytime with 1 tap).
+ * Optional 30-day sample data (isolated everyday staples) for users who want to test the analytics right away.
  */
 export function createSamplePurchaseHistory(now = new Date()): PurchaseRecord[] {
   const daysAgo = (d: number) => new Date(now.getTime() - d * MS_PER_DAY).toISOString()
@@ -129,7 +159,6 @@ export function createSamplePurchaseHistory(now = new Date()): PurchaseRecord[] 
     { name: 'Frischkäse', key: 'frischkaese', cat: 'dairy', icon: '🧀', days: [28, 24, 19, 14, 10, 5], qty: 1, unit: 'Becher' },
     { name: 'Butter', key: 'butter', cat: 'dairy', icon: '🧈', days: [27, 20, 13, 7], qty: 1, unit: 'Pack.' },
     { name: 'Milch', key: 'milch', cat: 'dairy', icon: '🥛', days: [29, 25, 21, 16, 12, 8, 4], qty: 2, unit: 'l' },
-    { name: 'Eier', key: 'eier', cat: 'dairy', icon: '🥚', days: [26, 19, 12, 6], qty: 1, unit: 'Pack.' },
     { name: 'Gouda', key: 'gouda', cat: 'dairy', icon: '🧀', days: [28, 21, 14, 7], qty: 1, unit: 'Pack.' },
     { name: 'Brot', key: 'brot', cat: 'bakery', icon: '🍞', days: [28, 23, 18, 13, 9, 4], qty: 1, unit: 'Stk' },
     { name: 'Bananen', key: 'bananen', cat: 'produce', icon: '🍌', days: [25, 18, 11, 5], qty: 1, unit: 'Bund' },
@@ -140,13 +169,14 @@ export function createSamplePurchaseHistory(now = new Date()): PurchaseRecord[] 
   entries.forEach((e, idx) => {
     e.days.forEach((d, j) => {
       records.push({
-        id: `demo-${idx}-${j}`,
+        id: `demo-staple-${idx}-${j}`,
         itemName: e.name,
         normalizedKey: e.key,
         category: e.cat,
         icon: e.icon,
         quantity: e.qty ?? 1,
         unit: e.unit,
+        sourceType: 'staple',
         purchasedAt: daysAgo(d),
       })
     })

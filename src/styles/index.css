@@ -294,7 +294,7 @@ img {
   padding: 18px 16px calc(var(--nav-height) + env(safe-area-inset-bottom) + 28px);
 }
 
-/* Bottom Mobile Navigation */
+/* Bottom Mobile Navigation (5 balanced tabs) */
 .bottom-nav {
   position: fixed;
   bottom: 0;
@@ -305,10 +305,10 @@ img {
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-top: 1px solid var(--border-soft);
-  padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
+  padding: 6px 6px calc(8px + env(safe-area-inset-bottom));
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
 }
 
 .bottom-nav-btn {
@@ -1550,4 +1550,258 @@ img {
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+/* v2: Honest Editorial Dish Cover (for dishes without exact photo) */
+.dish-cover-art {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  position: relative;
+  overflow: hidden;
+}
+
+.dish-cover-emoji {
+  font-size: 2.7rem;
+  line-height: 1;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.14));
+}
+
+.dish-cover-ingredients {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 90%;
+}
+
+.dish-cover-chip {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+  backdrop-filter: blur(4px);
+}
+
+/* Family Voting Pill */
+.vote-btn {
+  border: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.15s ease;
+}
+
+.vote-btn:hover {
+  border-color: var(--terracotta);
+  color: var(--terracotta);
+}
+
+.vote-btn.voted {
+  background: var(--terracotta-soft);
+  border-color: var(--terracotta);
+  color: var(--terracotta-deep);
+}
+
+/* Toast with Undo Button */
+.toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 24px);
+  white-space: normal;
+}
+
+.toast-undo {
+  border: none;
+  background: var(--terracotta);
+  color: #fff;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.78rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* Compact Collapsible Summary Bar in WeekPlanner */
+.plan-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-soft);
+  margin-bottom: 16px;
+}
+
+.plan-summary-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.summary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  font-size: 0.8rem;
+}
+
+.flexible-meal-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-soft);
+  box-shadow: var(--shadow-sm);
+  transition: opacity 0.16s ease, border-color 0.16s ease;
+}
+
+.flexible-meal-card.cooked {
+  opacity: 0.62;
+  background: var(--bg-subtle);
+}
+
+.flexible-meal-thumb {
+  width: 58px;
+  height: 58px;
+  border-radius: 12px;
+  object-fit: cover;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 1.7rem;
+}
+
+/* Kitchen Hub ("Küche & Kochen") */
+.goal-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.goal-chip {
+  border: 1.5px solid var(--border-soft);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  padding: 9px 14px;
+  border-radius: var(--radius-pill);
+  font-size: 0.84rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.goal-chip.active {
+  background: var(--sage);
+  border-color: var(--sage);
+  color: #fff;
+  box-shadow: 0 3px 10px rgba(43, 122, 84, 0.25);
+}
+
+.fridge-photo-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-strong);
+  margin-bottom: 14px;
+}
+
+.fridge-photo-preview {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+}
+
+.match-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow-sm);
+}
+
+.match-card.dynamic-idea {
+  border: 1.5px solid var(--sage);
+  background: linear-gradient(180deg, var(--sage-soft) 0%, var(--bg-surface) 38%);
+}
+
+/* Bring!-style Quick-Add Basics Board under Shopping List */
+.bring-tile.basic-board {
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  border: 1.5px solid var(--border-soft);
+  box-shadow: var(--shadow-sm);
+  min-height: 92px;
+}
+
+.bring-tile.basic-board:hover {
+  border-color: var(--terracotta);
+  background: var(--terracotta-soft);
+}
+
+.bring-tile.basic-board.on-list {
+  background: var(--terracotta-soft);
+  border-color: var(--terracotta);
+  color: var(--terracotta-deep);
+}
+
+.tile-member-badge {
+  position: absolute;
+  top: 5px;
+  left: 6px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.18);
+  color: #fff;
+}
+
+.tile-pack-hint {
+  font-size: 0.63rem;
+  line-height: 1.15;
+  opacity: 0.92;
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }

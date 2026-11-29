@@ -10,13 +10,19 @@ export type CategoryId =
   | 'drinks'
   | 'household'
 
+export type StoreType = 'supermarket' | 'drogerie' | 'bakery'
+
 export type SupermarketId = 'standard' | 'rewe' | 'edeka' | 'aldi' | 'lidl' | 'dm'
 
-export type BudgetTier = 'basic' | 'normal' | 'genuss'
+export type BudgetTier = 'basic' | 'normal'
 
 export type MealMode = 'single' | 'three_meals'
 
+export type PlanLayout = 'flexible' | 'days'
+
 export type MealSlot = 'main' | 'breakfast' | 'lunch' | 'dinner'
+
+export type CookingGoal = 'leftovers' | 'protein' | 'quick' | 'basic' | 'veggie'
 
 export type Unit =
   | 'g'
@@ -33,14 +39,13 @@ export type Unit =
   | 'Scheiben'
   | 'Prise'
 
-export type TabId = 'dishes' | 'plan' | 'shopping' | 'household'
+export type TabId = 'dishes' | 'plan' | 'kitchen' | 'shopping' | 'household'
 
 export interface IngredientSpec {
   name: string
   amount: number
   unit: Unit
   category: CategoryId
-  estimatedPrice?: number // EUR for the recipe's defaultServings
   note?: string
 }
 
@@ -48,9 +53,12 @@ export interface Recipe {
   id: string
   title: string
   subtitle: string
-  image: string
+  image?: string // Only set if exact matching photo or user-uploaded photo
+  coverAccent?: string // Editorial card color if no exact photo
+  coverEmoji?: string
   prepMinutes: number
   defaultServings: number
+  proteinGrams: number // per serving, for post-workout / High-Protein filter
   tier: BudgetTier
   mealTypes: MealSlot[]
   tags: string[]
@@ -59,16 +67,20 @@ export interface Recipe {
   sourceUrl?: string
   isCustom?: boolean
   favorite?: boolean
+  updatedAt?: string
 }
 
 export interface PlannedMeal {
   id: string
   recipeId: string
-  dayIndex: number // 0 .. days-1
+  dayIndex: number // 0 .. days-1 (used in 'days' layout)
   slot: MealSlot
   servings: number
   note?: string
   addedBy?: string
+  cooked?: boolean
+  updatedAt: string
+  deletedAt?: string
 }
 
 export interface ShoppingItem {
@@ -77,33 +89,38 @@ export interface ShoppingItem {
   normalizedKey: string
   amount?: number
   unit?: Unit
+  displayAmount?: string // e.g. "2 Pack." after smart supermarket package math
+  packHint?: string // e.g. "375 g für Rezepte · ~125 g Rest für die Woche"
   specification?: string
   category: CategoryId
+  store: StoreType
   checked: boolean
   checkedAt?: string
   sourceRecipes: string[]
+  sourceType: 'recipe' | 'staple' | 'manual'
   addedBy?: string
   isManual?: boolean
-  estimatedPrice?: number
   icon: string
+  updatedAt: string
+  deletedAt?: string
 }
 
-export interface StarterPackItem {
+export interface BasicCollectionItem {
   name: string
   amount?: number
   unit?: Unit
   category: CategoryId
+  store?: StoreType
   icon: string
-  estimatedPrice?: number
   specification?: string
 }
 
-export interface StarterPack {
+export interface BasicCollection {
   id: string
   name: string
   description: string
   emoji: string
-  items: StarterPackItem[]
+  items: BasicCollectionItem[]
 }
 
 export interface PurchaseRecord {
@@ -114,8 +131,8 @@ export interface PurchaseRecord {
   icon: string
   quantity: number
   unit?: Unit
+  sourceType: 'staple' | 'recipe' // Isolates everyday Frühstück/Abendbrot/Haushalt usage from recipes!
   purchasedAt: string // ISO date
-  price?: number
 }
 
 export interface SpendRecord {
@@ -146,12 +163,12 @@ export interface ActiveShopper {
   memberName: string
   startedAt: string
   store: SupermarketId
-  note?: string
 }
 
 export interface PlannerSettings {
-  peopleCount: number // 1 .. 12 (works for solo, couples, families)
+  peopleCount: number // 1 .. 12
   daysCount: number // 1 .. 14
+  planLayout: PlanLayout
   mealMode: MealMode
   budgetEnabled: boolean
   weeklyBudget: number
@@ -166,6 +183,12 @@ export interface HouseholdInfo {
   activeShopper: ActiveShopper | null
 }
 
+export interface PantryInventory {
+  dryStapleKeys: string[] // Trockenschublade (Reis, Nudeln, Backpulver, Zucker, Gewürze) — vorausgesetzt!
+  fridgeKeys: string[] // Frisches im Kühlschrank (Gemüse, Obst, Butter, Milch, Eier, Käse...)
+  updatedAt: string
+}
+
 export interface AppState {
   version: number
   updatedAt: string
@@ -174,8 +197,10 @@ export interface AppState {
   recipes: Recipe[]
   plannedMeals: PlannedMeal[]
   shoppingItems: ShoppingItem[]
-  pantryKeys: string[] // normalized ingredient keys currently in stock at home
-  starterPacks: StarterPack[]
+  dismissedAutoKeys: string[] // Synced & persisted! Prevents bought recipe items from reappearing
+  pantry: PantryInventory
+  votes: Record<string, string[]> // recipeId -> array of memberIds who want this dish this week
+  basicCollections: BasicCollection[]
   purchaseHistory: PurchaseRecord[]
   spendHistory: SpendRecord[]
   reminders: ReminderSetting[]

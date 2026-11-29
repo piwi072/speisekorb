@@ -3,37 +3,33 @@ import {
   Bell,
   CalendarPlus,
   Check,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   Copy,
   Moon,
   Plus,
   RefreshCw,
+  Settings2,
   Share2,
   Smartphone,
+  Sparkles,
   Sun,
   Trash2,
   TrendingUp,
   UserPlus,
   Users,
 } from 'lucide-react'
-import { DEFAULT_PANTRY_STAPLES, WEEKDAYS_SHORT } from '../data/catalog'
-import type {
-  AppState,
-  HouseholdMember,
-  ReminderSetting,
-} from '../types'
-import { formatEuro, normalizeKey } from '../utils/ingredients'
-import {
-  downloadReminderIcs,
-  notificationsSupported,
-  requestNotificationPermission,
-  sendLocalNotification,
-  shareTextOrCopy,
-} from '../utils/notifications'
+import { WEEKDAYS_SHORT } from '../data/catalog'
+import type { AppState, HouseholdMember, ReminderSetting } from '../types'
+import { formatEuro } from '../utils/ingredients'
+import { downloadReminderIcs, shareTextOrCopy } from '../utils/notifications'
 import {
   buildInviteLink,
   clearLocalSupabaseConfig,
   getSupabaseConfig,
+  loadGeminiApiKey,
+  saveGeminiApiKey,
   saveLocalSupabaseConfig,
   type SyncStatus,
 } from '../utils/sync'
@@ -52,11 +48,9 @@ interface HouseholdHubProps {
   onRemoveMember: (memberId: string) => void
   onJoinHouseholdCode: (code: string) => void
   onReconnectSync: () => void
-  onToggleReminder: (id: string) => void
   onUpdateReminder: (id: string, patch: Partial<ReminderSetting>) => void
   onAddReminder: (reminder: ReminderSetting) => void
   onDeleteReminder: (id: string) => void
-  onTogglePantry: (name: string) => void
   onResetTrackerHistory: (loadDemo: boolean) => void
   onToggleTheme: () => void
   onNotifyToast: (msg: string) => void
@@ -77,11 +71,9 @@ export function HouseholdHub({
   onRemoveMember,
   onJoinHouseholdCode,
   onReconnectSync,
-  onToggleReminder,
   onUpdateReminder,
   onAddReminder,
   onDeleteReminder,
-  onTogglePantry,
   onResetTrackerHistory,
   onToggleTheme,
   onNotifyToast,
@@ -91,20 +83,15 @@ export function HouseholdHub({
   const [newMemberAvatar, setNewMemberAvatar] = useState(AVATARS[0])
   const [editingMember, setEditingMember] = useState<HouseholdMember | null>(null)
   const [joinCode, setJoinCode] = useState('')
-  const [showCloudSetup, setShowCloudSetup] = useState(false)
+  const [adminOpen, setAdminOpen] = useState(false)
   const [sbUrl, setSbUrl] = useState(existingCfg?.url ?? '')
   const [sbKey, setSbKey] = useState(existingCfg?.anonKey ?? '')
-  const [newPantryItem, setNewPantryItem] = useState('')
-  const [notifPerm, setNotifPerm] = useState<string>(
-    notificationsSupported() ? Notification.permission : 'unsupported'
-  )
+  const [geminiKey, setGeminiKey] = useState(() => loadGeminiApiKey())
 
-  const insights = useMemo(
-    () => computeConsumptionInsights(state.purchaseHistory).slice(0, 8),
+  const stapleInsights = useMemo(
+    () => computeConsumptionInsights(state.purchaseHistory, { onlyStaples: true }).slice(0, 8),
     [state.purchaseHistory]
   )
-
-  const pantrySet = useMemo(() => new Set(state.pantryKeys), [state.pantryKeys])
 
   const recentSpendTotal = useMemo(
     () => state.spendHistory.slice(0, 4).reduce((s, r) => s + r.amount, 0),
@@ -118,9 +105,7 @@ export function HouseholdHub({
       `Tritt unserem gemeinsamen Speisekorb-Haushalt bei (Code: ${state.household.code}):`,
       link
     )
-    onNotifyToast(
-      result === 'shared' ? 'Einladungslink geteilt!' : 'Einladungslink kopiert!'
-    )
+    onNotifyToast(result === 'shared' ? 'Einladungslink geteilt!' : 'Einladungslink kopiert!')
   }
 
   const handleCopyCode = async () => {
@@ -133,32 +118,15 @@ export function HouseholdHub({
     saveLocalSupabaseConfig(sbUrl, sbKey)
     onReconnectSync()
     onNotifyToast('Cloud-Sync gespeichert & wird verbunden…')
-    setShowCloudSetup(false)
   }
 
-  const handleEnableNotifications = async () => {
-    const perm = await requestNotificationPermission()
-    setNotifPerm(perm)
-    if (perm === 'granted') {
-      sendLocalNotification(
-        'Speisekorb Reminder aktiv',
-        'Du wirst pünktlich an deine Einkaufszeiten erinnert.'
-      )
-      onNotifyToast('Benachrichtigungen aktiviert!')
-    } else {
-      onNotifyToast('Bitte Benachrichtigungen im Browser erlauben.')
-    }
-  }
-
-  const handleAddNewReminder = () => {
-    onAddReminder({
-      id: `rem-${Date.now()}`,
-      label: 'Kurz einkaufen prüfen',
-      days: [1, 3, 5],
-      time: '18:00',
-      enabled: true,
-      hint: 'Checke kurz die gemeinsame Einkaufsliste.',
-    })
+  const handleSaveGemini = () => {
+    saveGeminiApiKey(geminiKey)
+    onNotifyToast(
+      geminiKey.trim()
+        ? 'KI-Fotoerkennung für Kühlschrank-Fotos aktiviert!'
+        : 'KI-Key entfernt (Foto-Ansicht bleibt aktiv).'
+    )
   }
 
   return (
@@ -166,10 +134,10 @@ export function HouseholdHub({
       <div className="page-head">
         <div>
           <h1 id="household-heading" className="page-title">
-            Haushalt &amp; Einstellungen
+            Haushalt
           </h1>
           <p className="page-subtitle">
-            Gemeinsam synchron bleiben, Reminder planen und den Verbrauch im Blick behalten.
+            Profil wählen, Geräte verbinden und euren Alltagsverbrauch ansehen.
           </p>
         </div>
 
@@ -180,59 +148,45 @@ export function HouseholdHub({
           onClick={onToggleTheme}
         >
           {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
-          {theme === 'light' ? 'Dunkelmodus' : 'Hellmodus'}
+          {theme === 'light' ? 'Dunkel' : 'Hell'}
         </button>
       </div>
 
-      <div className="hub-grid">
-        {/* Card 1: Household & Members */}
+      {/* Clean Family-Friendly Top Grid */}
+      <div className="hub-grid" style={{ marginBottom: 18 }}>
+        {/* Card 1: Profile & Members */}
         <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <h2 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
               <Users size={18} color="var(--terracotta)" />
-              Mitglieder &amp; Profil
+              Wer bist du?
             </h2>
-            <span className="section-count">{state.household.members.length} Personen</span>
+            <span className="section-count">{state.household.members.length} Mitglieder</span>
           </div>
 
-          <label className="form-field">
-            <span className="form-label">Name des Haushalts</span>
-            <input
-              type="text"
-              className="text-input"
-              value={state.household.name}
-              onChange={(e) => onUpdateHouseholdName(e.target.value)}
-            />
-          </label>
-
-          <div>
-            <span className="form-label" style={{ display: 'block', marginBottom: 8 }}>
-              Wer nutzt dieses Handy? (Antippen zum Wechseln)
-            </span>
-            <div className="member-cards">
-              {state.household.members.map((m) => (
-                <div key={m.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <button
-                    type="button"
-                    className={`member-card ${m.id === currentMemberId ? 'active' : ''}`}
-                    onClick={() => onSelectMember(m.id)}
-                  >
-                    <span>{m.avatar}</span>
-                    <span>{m.name}</span>
-                    {m.id === currentMemberId && <Check size={14} color="var(--terracotta)" />}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ padding: '4px 6px', fontSize: '0.72rem' }}
-                    onClick={() => setEditingMember(m)}
-                    aria-label={`${m.name} umbenennen`}
-                  >
-                    ✎
-                  </button>
-                </div>
-              ))}
-            </div>
+          <div className="member-cards">
+            {state.household.members.map((m) => (
+              <div key={m.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <button
+                  type="button"
+                  className={`member-card ${m.id === currentMemberId ? 'active' : ''}`}
+                  onClick={() => onSelectMember(m.id)}
+                >
+                  <span>{m.avatar}</span>
+                  <span>{m.name}</span>
+                  {m.id === currentMemberId && <Check size={14} color="var(--terracotta)" />}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '4px 6px', fontSize: '0.72rem' }}
+                  onClick={() => setEditingMember(m)}
+                  aria-label={`${m.name} bearbeiten`}
+                >
+                  ✎
+                </button>
+              </div>
+            ))}
           </div>
 
           {editingMember && (
@@ -300,7 +254,7 @@ export function HouseholdHub({
               type="text"
               className="text-input"
               style={{ padding: '9px 12px' }}
-              placeholder="Weitere Person hinzufügen…"
+              placeholder="Name hinzufügen…"
               value={newMemberName}
               onChange={(e) => setNewMemberName(e.target.value)}
             />
@@ -318,43 +272,36 @@ export function HouseholdHub({
           </div>
         </div>
 
-        {/* Card 2: Multi-Phone Real-Time Sync */}
+        {/* Card 2: Invite & Connect Phones */}
         <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <h2 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
               <Cloud size={18} color="var(--sage)" />
-              Echtzeit-Sync (0 €)
+              Handys verbinden
             </h2>
             <span className="sync-pill">
               <span className={`sync-dot ${syncStatus}`} />
               {syncStatus === 'synced'
-                ? 'Live verbunden'
+                ? 'Live synchron'
                 : syncStatus === 'connecting'
                   ? 'Verbindet…'
-                  : syncStatus === 'error'
-                    ? 'Fehler'
-                    : 'Lokal aktiv'}
+                  : 'Lokal'}
             </span>
           </div>
 
-          <p className="muted-note">
-            Teile einfach den Einladungslink mit weiteren Geräten — kein Account-Stress, kein Datei-Upload.
-          </p>
-
           <div className="code-box">
             <div>
-              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--ink-muted)' }}>
+              <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--ink-muted)' }}>
                 HAUSHALTS-CODE
               </div>
               <div className="code-value">{state.household.code}</div>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className="btn btn-secondary btn-icon" onClick={handleCopyCode} aria-label="Code kopieren">
+              <button type="button" className="btn btn-secondary btn-icon" onClick={handleCopyCode} aria-label="Kopieren">
                 <Copy size={16} />
               </button>
               <button type="button" className="btn btn-primary btn-sm" onClick={handleShareInvite}>
-                <Share2 size={15} />
-                Einladen
+                <Share2 size={15} /> Einladen
               </button>
             </div>
           </div>
@@ -364,14 +311,14 @@ export function HouseholdHub({
               type="text"
               className="text-input"
               style={{ padding: '9px 12px', textTransform: 'uppercase' }}
-              placeholder="Anderem Code beitreten (z. B. KORB-482)"
+              placeholder="Code eines Haushalts eingeben…"
               value={joinCode}
               onChange={(e) => setJoinCode(e.target.value)}
             />
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={joinCode.trim().length < 4}
+              disabled={joinCode.trim().length < 8}
               onClick={() => {
                 onJoinHouseholdCode(joinCode.trim().toUpperCase())
                 setJoinCode('')
@@ -383,224 +330,40 @@ export function HouseholdHub({
 
           {syncError && (
             <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--terracotta)' }}>
-              Hinweis: {syncError}
+              {syncError}
             </p>
           )}
-
-          <div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ paddingLeft: 0 }}
-              onClick={() => setShowCloudSetup((v) => !v)}
-            >
-              {showCloudSetup ? '▾ Cloud-Einrichtung ausblenden' : '▸ Kostenlosen Supabase-Sync einrichten / prüfen'}
-            </button>
-
-            {showCloudSetup && (
-              <div
-                style={{
-                  marginTop: 10,
-                  padding: 12,
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--bg-subtle)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                }}
-              >
-                <p className="muted-note">
-                  {existingCfg?.source === 'env'
-                    ? 'Dieser Build ist bereits fest mit Supabase verbunden — alle Geräte synchronisieren automatisch.'
-                    : 'Einmalig kostenlos auf supabase.com ein Projekt erstellen, supabase/schema.sql ausführen und hier Project URL & Anon Key eintragen.'}
-                </p>
-                {existingCfg?.source !== 'env' && (
-                  <>
-                    <input
-                      type="url"
-                      className="text-input"
-                      placeholder="https://xyz.supabase.co"
-                      value={sbUrl}
-                      onChange={(e) => setSbUrl(e.target.value)}
-                    />
-                    <input
-                      type="text"
-                      className="text-input"
-                      placeholder="Supabase Anon Public Key"
-                      value={sbKey}
-                      onChange={(e) => setSbKey(e.target.value)}
-                    />
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <button type="button" className="btn btn-sage btn-sm" onClick={handleSaveCloud}>
-                        Verbinden
-                      </button>
-                      {existingCfg && (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => {
-                            clearLocalSupabaseConfig()
-                            setSbUrl('')
-                            setSbKey('')
-                            onReconnectSync()
-                            onNotifyToast('Cloud-Sync getrennt — läuft lokal.')
-                          }}
-                        >
-                          Trennen
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
         </div>
 
-        {/* Card 3: Shopping Reminders */}
-        <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <h2 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Bell size={18} color="var(--ochre)" />
-              Einkaufs-Reminder
-            </h2>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={handleAddNewReminder}>
-              <Plus size={14} /> Neu
-            </button>
-          </div>
-
-          <p className="muted-note">
-            Erinnert dich z. B. abends auf dem Heimweg daran, kurz die Einkaufsliste zu prüfen.
-          </p>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {state.reminders.map((rem) => (
-              <div
-                key={rem.id}
-                style={{
-                  padding: 12,
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--bg-subtle)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <input
-                    type="text"
-                    className="text-input"
-                    style={{ padding: '6px 10px', fontWeight: 600 }}
-                    value={rem.label}
-                    onChange={(e) => onUpdateReminder(rem.id, { label: e.target.value })}
-                  />
-                  <input
-                    type="time"
-                    className="text-input"
-                    style={{ width: 100, padding: '6px 8px' }}
-                    value={rem.time}
-                    onChange={(e) => onUpdateReminder(rem.id, { time: e.target.value })}
-                  />
-                  <input
-                    type="checkbox"
-                    checked={rem.enabled}
-                    onChange={() => onToggleReminder(rem.id)}
-                    style={{ width: 18, height: 18, accentColor: 'var(--terracotta)' }}
-                    aria-label="Reminder aktivieren"
-                  />
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    {[1, 2, 3, 4, 5, 6, 0].map((d) => {
-                      const active = rem.days.includes(d)
-                      return (
-                        <button
-                          key={d}
-                          type="button"
-                          onClick={() => {
-                            const next = active
-                              ? rem.days.filter((x) => x !== d)
-                              : [...rem.days, d]
-                            onUpdateReminder(rem.id, { days: next })
-                          }}
-                          style={{
-                            width: 30,
-                            height: 28,
-                            borderRadius: 8,
-                            border: 'none',
-                            fontSize: '0.73rem',
-                            fontWeight: 700,
-                            background: active ? 'var(--ink-primary)' : 'var(--bg-surface)',
-                            color: active ? 'var(--bg-canvas)' : 'var(--ink-muted)',
-                          }}
-                        >
-                          {WEEKDAYS_SHORT[d]}
-                        </button>
-                      )
-                    })}
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      style={{ padding: '5px 9px', fontSize: '0.74rem' }}
-                      onClick={() => {
-                        downloadReminderIcs(rem)
-                        onNotifyToast('Kalender-Reminder (.ics) heruntergeladen!')
-                      }}
-                    >
-                      <CalendarPlus size={13} /> Kalender
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-icon"
-                      style={{ width: 30, height: 30 }}
-                      onClick={() => onDeleteReminder(rem.id)}
-                      aria-label="Reminder löschen"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={handleEnableNotifications}
-            >
-              <Bell size={14} />
-              {notifPerm === 'granted' ? 'Test-Benachrichtigung senden' : 'Push-Reminder aktivieren'}
-            </button>
-          </div>
-        </div>
-
-        {/* Card 4: Consumption Tracker & Stats */}
-        <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        {/* Card 3: Isolated Everyday Consumption Analytics */}
+        <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <h2 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
               <TrendingUp size={18} color="var(--terracotta)" />
-              Verbrauchs-Tracker
+              Alltags-Verbrauch (ohne Rezepte)
             </h2>
-            <span className="section-count">{state.purchaseHistory.length} Käufe</span>
+            <span className="section-count">{state.purchaseHistory.length} Einträge</span>
           </div>
 
           <p className="muted-note">
-            Lernt mit jedem abgeschlossenen Einkauf euren Durchschnitt und schlägt leere Basics automatisch auf der Einkaufsliste vor.
+            Analysiert isoliert eure wöchentlichen Basics (Frühstück, Abendbrot, Haushalt) und schlägt Artikel rechtzeitig vor.
           </p>
 
-          {insights.length === 0 ? (
-            <p className="muted-note">
-              Noch keine Auswertung — schließe einfach 2–3 Einkäufe ab oder lade kurz Beispieldaten zum Testen.
-            </p>
+          {stapleInsights.length === 0 ? (
+            <div
+              style={{
+                padding: 12,
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--bg-subtle)',
+                fontSize: '0.84rem',
+                color: 'var(--ink-secondary)',
+              }}
+            >
+              Startet sauber ohne Testdaten — schließe einfach 2–3 Einkäufe ab, dann siehst du hier z. B. <em>Frischkäse: Ø 1,5× / Woche</em>.
+            </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-              {insights.map((ins) => (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {stapleInsights.map((ins) => (
                 <div
                   key={ins.normalizedKey}
                   style={{
@@ -617,7 +380,13 @@ export function HouseholdHub({
                     <span>{ins.icon}</span>
                     <span>{ins.itemName}</span>
                   </span>
-                  <span style={{ fontSize: '0.78rem', fontWeight: 700, color: ins.status === 'overdue' ? 'var(--terracotta)' : 'var(--ink-secondary)' }}>
+                  <span
+                    style={{
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      color: ins.status === 'overdue' ? 'var(--terracotta)' : 'var(--ink-secondary)',
+                    }}
+                  >
                     Ø {formatPerWeek(ins.perWeek)} · vor {Math.round(ins.daysSinceLast)} T.
                   </span>
                 </div>
@@ -626,102 +395,269 @@ export function HouseholdHub({
           )}
 
           {state.spendHistory.length > 0 && (
-            <div className="muted-note">
-              Letzte {Math.min(4, state.spendHistory.length)} Einkäufe gesamt:{' '}
-              <strong>{formatEuro(recentSpendTotal)}</strong>
-            </div>
+            <p className="muted-note">
+              Letzte {Math.min(4, state.spendHistory.length)} Einkäufe: <strong>{formatEuro(recentSpendTotal)}</strong>
+            </p>
           )}
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => onResetTrackerHistory(false)}
-            >
-              <Trash2 size={14} /> Verlauf leeren
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
               onClick={() => onResetTrackerHistory(true)}
             >
-              <RefreshCw size={14} /> Beispieldaten laden
+              <RefreshCw size={14} /> Beispiel-Analyse testen
             </button>
+            {state.purchaseHistory.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onResetTrackerHistory(false)}
+              >
+                <Trash2 size={14} /> Zurücksetzen
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Card 5: Pantry Management */}
-        <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <h2 style={{ margin: 0, fontSize: '1.05rem' }}>🏠 Dauer-Vorrat in der Küche</h2>
-          <p className="muted-note">
-            Grüne Artikel sind als vorhanden markiert und werden beim Planen nicht auf die Einkaufsliste gesetzt.
-          </p>
-          <form
-            style={{ display: 'flex', gap: 8 }}
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (!newPantryItem.trim()) return
-              onTogglePantry(newPantryItem.trim())
-              setNewPantryItem('')
-            }}
-          >
-            <input
-              type="text"
-              className="text-input"
-              style={{ padding: '8px 12px' }}
-              placeholder="Vorrat ergänzen (z. B. Balsamico)…"
-              value={newPantryItem}
-              onChange={(e) => setNewPantryItem(e.target.value)}
-            />
-            <button type="submit" className="btn btn-secondary btn-sm">
-              <Plus size={15} />
-            </button>
-          </form>
-          <div className="pantry-grid">
-            {DEFAULT_PANTRY_STAPLES.map((st) => {
-              const active = pantrySet.has(normalizeKey(st.name))
-              return (
-                <button
-                  key={st.name}
-                  type="button"
-                  className={`pantry-chip ${active ? 'in-stock' : ''}`}
-                  onClick={() => onTogglePantry(st.name)}
-                >
-                  <span>{st.icon}</span>
-                  <span>{st.name}</span>
-                  {active && <Check size={13} />}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* Card 6: Install as App on Smartphone */}
+        {/* Card 4: Install as App */}
         <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <h2 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
             <Smartphone size={18} color="var(--sage)" />
-            Als App aufs Handy holen (0 €)
+            Auf den Home-Bildschirm (0 €)
           </h2>
           <p className="muted-note">
-            Speisekorb funktioniert wie eine echte App — ganz ohne App Store und komplett kostenlos:
+            So fühlt sich Speisekorb auf jedem Handy wie eine normale App an — ohne App Store:
           </p>
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-              fontSize: '0.84rem',
-              color: 'var(--ink-secondary)',
-            }}
-          >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.84rem', color: 'var(--ink-secondary)' }}>
             <div style={{ padding: '10px 12px', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-sm)' }}>
-              <strong>iPhone (Safari):</strong> Unten auf <em>Teilen</em> tippen → <em>„Zum Home-Bildschirm“</em> wählen → fertig!
+              <strong>iPhone (Safari):</strong> Unten auf <em>Teilen</em> → <em>„Zum Home-Bildschirm“</em>.
             </div>
             <div style={{ padding: '10px 12px', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-sm)' }}>
-              <strong>Android (Chrome):</strong> Oben rechts auf die <em>3 Punkte</em> → <em>„App installieren“</em> bzw. <em>„Zum Startbildschirm“</em>.
+              <strong>Android (Chrome):</strong> Oben auf die <em>3 Punkte</em> → <em>„App installieren“</em>.
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Collapsible Admin & Setup Section (hidden from casual family users!) */}
+      <div className="surface-card">
+        <button
+          type="button"
+          id="btn-toggle-admin-setup"
+          style={{
+            width: '100%',
+            border: 'none',
+            background: 'transparent',
+            padding: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontWeight: 700,
+            fontSize: '0.96rem',
+          }}
+          onClick={() => setAdminOpen((v) => !v)}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <Settings2 size={18} color="var(--ink-secondary)" />
+            Einrichtung &amp; Admin (Cloud-Sync, Reminder, KI-Foto)
+          </span>
+          {adminOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+        </button>
+
+        {adminOpen && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20, marginTop: 18 }}>
+            {/* Household Name */}
+            <label className="form-field">
+              <span className="form-label">Haushaltsname</span>
+              <input
+                type="text"
+                className="text-input"
+                value={state.household.name}
+                onChange={(e) => onUpdateHouseholdName(e.target.value)}
+              />
+            </label>
+
+            {/* Supabase 0 EUR Sync */}
+            <div style={{ padding: 14, borderRadius: 'var(--radius-sm)', background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <strong style={{ fontSize: '0.9rem' }}>☁️ Kostenloser Echtzeit-Sync (Supabase Free Tier)</strong>
+              <p className="muted-note">
+                {existingCfg?.source === 'env'
+                  ? 'Bereits fest über die App-Konfiguration verbunden — alle Geräte synchronisieren konfliktfrei.'
+                  : 'Einmalig kostenloses Supabase-Projekt anlegen, supabase/schema.sql ausführen und URL + Anon Key eintragen. Über den Einladungslink erhalten die anderen Geräte alles automatisch.'}
+              </p>
+              {existingCfg?.source !== 'env' && (
+                <>
+                  <input
+                    type="url"
+                    className="text-input"
+                    placeholder="https://xyz.supabase.co"
+                    value={sbUrl}
+                    onChange={(e) => setSbUrl(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    className="text-input"
+                    placeholder="Supabase Anon Public Key"
+                    value={sbKey}
+                    onChange={(e) => setSbKey(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button type="button" className="btn btn-sage btn-sm" onClick={handleSaveCloud}>
+                      Verbinden
+                    </button>
+                    {existingCfg && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => {
+                          clearLocalSupabaseConfig()
+                          setSbUrl('')
+                          setSbKey('')
+                          onReconnectSync()
+                          onNotifyToast('Cloud-Sync getrennt')
+                        }}
+                      >
+                        Trennen
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Optional Gemini Vision Key for Fridge Photos */}
+            <div style={{ padding: 14, borderRadius: 'var(--radius-sm)', background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <strong style={{ fontSize: '0.9rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Sparkles size={15} color="var(--sage)" />
+                Optional: KI-Fotoerkennung für Kühlschrank-Fotos (0 €)
+              </strong>
+              <p className="muted-note">
+                Optionaler kostenloser Google AI Studio API-Key (bleibt lokal auf diesem Gerät). Damit erkennt der Tab <em>Küche</em> Obst, Gemüse &amp; Milchprodukte automatisch auf deinen Kühlschrank-Fotos.
+              </p>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  type="password"
+                  className="text-input"
+                  placeholder="Gemini API-Key (optional)"
+                  value={geminiKey}
+                  onChange={(e) => setGeminiKey(e.target.value)}
+                />
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleSaveGemini}>
+                  Speichern
+                </button>
+              </div>
+            </div>
+
+            {/* Honest Reminders: .ics Calendar Export + iOS Shortcut / Android Routine Tip */}
+            <div style={{ padding: 14, borderRadius: 'var(--radius-sm)', background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <strong style={{ fontSize: '0.9rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Bell size={15} color="var(--ochre)" />
+                  Zuverlässige Einkaufs-Reminder (Kalender &amp; Automation)
+                </strong>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() =>
+                    onAddReminder({
+                      id: `rem-${Date.now()}`,
+                      label: 'Kurz einkaufen prüfen',
+                      days: [1, 3, 5],
+                      time: '18:00',
+                      enabled: true,
+                    })
+                  }
+                >
+                  <Plus size={14} /> Neu
+                </button>
+              </div>
+              <p className="muted-note">
+                Da Browser-Apps im Sperrbildschirm keine lokalen Timer feuern, nutze für 100 % zuverlässige Erinnerungen den 1-Klick-Kalenderexport (<code>.ics</code>) — oder richte auf dem Handy eine Orts-Automation (iOS <em>Kurzbefehle</em> / Android <em>Modi &amp; Routinen</em> → „Beim Verlassen eines Orts: Speisekorb öffnen“) ein.
+              </p>
+
+              {state.reminders.map((rem) => (
+                <div
+                  key={rem.id}
+                  style={{
+                    padding: 10,
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--bg-surface)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input
+                      type="text"
+                      className="text-input"
+                      style={{ padding: '6px 10px' }}
+                      value={rem.label}
+                      onChange={(e) => onUpdateReminder(rem.id, { label: e.target.value })}
+                    />
+                    <input
+                      type="time"
+                      className="text-input"
+                      style={{ width: 96, padding: '6px 8px' }}
+                      value={rem.time}
+                      onChange={(e) => onUpdateReminder(rem.id, { time: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon"
+                      onClick={() => onDeleteReminder(rem.id)}
+                      aria-label="Löschen"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+                        const active = rem.days.includes(d)
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => {
+                              const next = active
+                                ? rem.days.filter((x) => x !== d)
+                                : [...rem.days, d]
+                              onUpdateReminder(rem.id, { days: next })
+                            }}
+                            style={{
+                              width: 28,
+                              height: 26,
+                              borderRadius: 7,
+                              border: 'none',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              background: active ? 'var(--ink-primary)' : 'var(--bg-subtle)',
+                              color: active ? 'var(--bg-canvas)' : 'var(--ink-muted)',
+                            }}
+                          >
+                            {WEEKDAYS_SHORT[d]}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        downloadReminderIcs(rem)
+                        onNotifyToast('Kalender-Reminder (.ics) geladen!')
+                      }}
+                    >
+                      <CalendarPlus size={14} /> In Kalender eintragen
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </section>
   )

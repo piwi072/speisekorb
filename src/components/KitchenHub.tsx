@@ -1,0 +1,568 @@
+import { useMemo, useRef, useState } from 'react'
+import {
+  Camera,
+  Check,
+  ChefHat,
+  Plus,
+  ShoppingBasket,
+  Sparkles,
+  Wand2,
+  X,
+} from 'lucide-react'
+import { DRY_DRAWER_STAPLES, GROCERY_CATALOG } from '../data/catalog'
+import type { CookingGoal, PantryInventory, Recipe } from '../types'
+import {
+  buildDynamicFridgeRecipe,
+  compressImageFile,
+  detectFridgeItemsWithGemini,
+  matchRecipesToKitchen,
+  normalizeKey,
+} from '../utils/ingredients'
+import { loadGeminiApiKey } from '../utils/sync'
+import { DishCover } from './DishCover'
+
+interface KitchenHubProps {
+  pantry: PantryInventory
+  recipes: Recipe[]
+  defaultServings: number
+  onToggleDryStaple: (name: string) => void
+  onToggleFridgeItem: (name: string) => void
+  onAddFridgeItemsBulk: (names: string[]) => void
+  onMarkEmptyAndBuy: (name: string, from: 'dry' | 'fridge') => void
+  onAddMissingToShopping: (names: string[]) => void
+  onOpenRecipeDetail: (recipe: Recipe) => void
+  onSaveDynamicRecipe: (recipe: Recipe) => void
+  onNotifyToast: (msg: string) => void
+}
+
+const GOALS: Array<{ id: CookingGoal; label: string; emoji: string }> = [
+  { id: 'leftovers', label: 'Reste verwerten', emoji: '♻️' },
+  { id: 'protein', label: 'Nach dem Sport / Protein', emoji: '💪' },
+  { id: 'quick', label: 'Schnell (< 20 Min.)', emoji: '⚡' },
+  { id: 'basic', label: 'Günstig (Basic)', emoji: '€' },
+  { id: 'veggie', label: 'Vegetarisch', emoji: '🥦' },
+]
+
+export function KitchenHub({
+  pantry,
+  recipes,
+  defaultServings,
+  onToggleDryStaple,
+  onToggleFridgeItem,
+  onAddFridgeItemsBulk,
+  onMarkEmptyAndBuy,
+  onAddMissingToShopping,
+  onOpenRecipeDetail,
+  onSaveDynamicRecipe,
+  onNotifyToast,
+}: KitchenHubProps) {
+  const [subTab, setSubTab] = useState<'cook' | 'fridge' | 'drawer'>('cook')
+  const [goals, setGoals] = useState<CookingGoal[]>(['leftovers'])
+  const [customFridgeInput, setCustomFridgeInput] = useState('')
+  const [customDryInput, setCustomDryInput] = useState('')
+  const [fridgePhoto, setFridgePhoto] = useState<string | null>(null)
+  const [scanningPhoto, setScanningPhoto] = useState(false)
+  const [scanResultNote, setScanResultNote] = useState<string | null>(null)
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const fridgeSet = useMemo(() => new Set(pantry.fridgeKeys), [pantry.fridgeKeys])
+  const drySet = useMemo(() => new Set(pantry.dryStapleKeys), [pantry.dryStapleKeys])
+
+  const freshGroups = useMemo(() => {
+    const fresh = GROCERY_CATALOG.filter((c) => c.isFresh)
+    return [
+      { id: 'gemuese', title: '🥬 Gemüse & Kräuter', items: fresh.filter((i) => i.fridgeGroup === 'gemuese') },
+      { id: 'obst', title: '🍎 Obst', items: fresh.filter((i) => i.fridgeGroup === 'obst') },
+      { id: 'kuehlung', title: '🧀 Kühlregal & Milchprodukte', items: fresh.filter((i) => i.fridgeGroup === 'kuehlung') },
+      { id: 'protein', title: '💪 Proteine (Fleisch, Fisch, Eier, Skyr)', items: fresh.filter((i) => i.fridgeGroup === 'protein') },
+    ]
+  }, [])
+
+  const drawerGroups = useMemo(
+    () => [
+      { id: 'trocken', title: '🍝 Trockenschublade (Reis, Nudeln, Backen)', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'trocken') },
+      { id: 'gewuerze', title: '🫒 Öle, Saucen & Gewürze', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'gewuerze') },
+      { id: 'konserven', title: '🥫 Konserven & Vorratsgläser', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'konserven') },
+    ],
+    []
+  )
+
+  const matches = useMemo(
+    () => matchRecipesToKitchen(recipes, pantry, goals).slice(0, 6),
+    [recipes, pantry, goals]
+  )
+
+  const dynamicIdea = useMemo(
+    () => buildDynamicFridgeRecipe(pantry, goals, defaultServings),
+    [pantry, goals, defaultServings]
+  )
+
+  const toggleGoal = (id: CookingGoal) => {
+    setGoals((prev) =>
+      prev.includes(id) ? (prev.length > 1 ? prev.filter((g) => g !== id) : prev) : [...prev, id]
+    )
+  }
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setScanResultNote(null)
+    try {
+      const dataUrl = await compressImageFile(file, 720, 0.72)
+      setFridgePhoto(dataUrl)
+
+      const geminiKey = loadGeminiApiKey()
+      if (geminiKey) {
+        setScanningPhoto(true)
+        try {
+          const detected = await detectFridgeItemsWithGemini(dataUrl, geminiKey)
+          if (detected.length > 0) {
+            onAddFridgeItemsBulk(detected)
+            setScanResultNote(`KI hat erkannt & abgehakt: ${detected.join(', ')}`)
+            onNotifyToast(`${detected.length} Kühlschrank-Zutaten erkannt!`)
+          } else {
+            setScanResultNote('Keine eindeutigen Zutaten erkannt — tippe sie unten einfach fix an.')
+          }
+        } catch (err) {
+          setScanResultNote(err instanceof Error ? err.message : 'Erkennung nicht möglich.')
+        } finally {
+          setScanningPhoto(false)
+        }
+      } else {
+        setScanResultNote(
+          'Foto gespeichert! Schau kurz drauf und tippe unten an, was da ist (optional: kostenlose KI-Fotoerkennung unter Haushalt → Admin aktivierbar).'
+        )
+      }
+    } catch {
+      onNotifyToast('Foto konnte nicht geladen werden.')
+    }
+    e.target.value = ''
+  }
+
+  return (
+    <section aria-labelledby="kitchen-heading">
+      <div className="page-head">
+        <div>
+          <h1 id="kitchen-heading" className="page-title">
+            Küche &amp; Was koche ich?
+          </h1>
+          <p className="page-subtitle">
+            Trockenschublade wird vorausgesetzt — ergänze Frisches aus dem Kühlschrank &amp; finde das perfekte Gericht.
+          </p>
+        </div>
+      </div>
+
+      {/* Sub-Tabs */}
+      <div className="segment-group" style={{ marginBottom: 18 }}>
+        <button
+          type="button"
+          className={`segment-btn ${subTab === 'cook' ? 'active' : ''}`}
+          onClick={() => setSubTab('cook')}
+        >
+          🍳 Was koche ich?
+        </button>
+        <button
+          type="button"
+          className={`segment-btn ${subTab === 'fridge' ? 'active' : ''}`}
+          onClick={() => setSubTab('fridge')}
+        >
+          🧊 Kühlschrank ({pantry.fridgeKeys.length})
+        </button>
+        <button
+          type="button"
+          className={`segment-btn ${subTab === 'drawer' ? 'active' : ''}`}
+          onClick={() => setSubTab('drawer')}
+        >
+          🗄️ Schublade ({pantry.dryStapleKeys.length})
+        </button>
+      </div>
+
+      {/* SUBTAB 1: WAS KOCHE ICH JETZT? */}
+      {subTab === 'cook' && (
+        <div>
+          <div className="surface-card" style={{ marginBottom: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+              <span style={{ fontWeight: 700, fontSize: '0.92rem' }}>
+                Worauf willst du gerade achten?
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setSubTab('fridge')}
+              >
+                🧊 Kühlschrank pflegen ({pantry.fridgeKeys.length})
+              </button>
+            </div>
+
+            <div className="goal-row" style={{ marginBottom: 0 }}>
+              {GOALS.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  className={`goal-chip ${goals.includes(g.id) ? 'active' : ''}`}
+                  onClick={() => toggleGoal(g.id)}
+                >
+                  <span>{g.emoji}</span>
+                  <span>{g.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Dynamic custom recipe synthesized directly from your fridge + dry drawer */}
+          {dynamicIdea && (
+            <div className="match-card dynamic-idea" style={{ marginBottom: 18 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                <span
+                  style={{
+                    fontSize: '0.74rem',
+                    fontWeight: 800,
+                    color: 'var(--sage)',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.04em',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                  }}
+                >
+                  <Wand2 size={14} />
+                  Direkt aus deinem Kühlschrank gebaut
+                </span>
+                <span className="tier-tag">
+                  ⚡ {dynamicIdea.prepMinutes} Min. · 💪 ~{dynamicIdea.proteinGrams} g Protein
+                </span>
+              </div>
+
+              <div>
+                <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.2rem' }}>
+                  {dynamicIdea.coverEmoji} {dynamicIdea.title}
+                </h2>
+                <p className="muted-note" style={{ marginTop: 4 }}>
+                  Nutzt: {dynamicIdea.ingredients.map((i) => i.name).join(' · ')}
+                </p>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-sage btn-sm"
+                  onClick={() => onOpenRecipeDetail(dynamicIdea)}
+                >
+                  <ChefHat size={15} />
+                  Jetzt kochen
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onSaveDynamicRecipe(dynamicIdea)}
+                >
+                  <Plus size={15} />
+                  In meine Gerichte speichern
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Top matching recipes from the collection */}
+          <div className="section-heading">
+            <h2>
+              <Sparkles size={17} color="var(--terracotta)" />
+              Passende Gerichte für dich
+            </h2>
+            <span className="section-count">Nach Kühlschrank &amp; Ziel sortiert</span>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {matches.map((m) => (
+              <div key={m.recipe.id} className="match-card">
+                <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                  <div
+                    className="flexible-meal-thumb"
+                    style={{ overflow: 'hidden', cursor: 'pointer' }}
+                    onClick={() => onOpenRecipeDetail(m.recipe)}
+                  >
+                    <DishCover recipe={m.recipe} compact className="flexible-meal-thumb" />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0, cursor: 'pointer' }} onClick={() => onOpenRecipeDetail(m.recipe)}>
+                    <div style={{ fontWeight: 700, fontSize: '0.98rem' }}>{m.recipe.title}</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                      <span
+                        className="tier-tag basic"
+                        style={{ fontSize: '0.72rem' }}
+                      >
+                        ✓ {m.haveCount}/{m.totalCount} Zutaten da
+                      </span>
+                      {m.reasons.map((r) => (
+                        <span key={r} className="tier-tag">
+                          {r}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {m.missingIngredients.length > 0 ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                      paddingTop: 8,
+                      borderTop: '1px solid var(--border-soft)',
+                    }}
+                  >
+                    <span className="muted-note">
+                      Fehlt noch:{' '}
+                      <strong>
+                        {m.missingIngredients
+                          .slice(0, 4)
+                          .map((i) => i.name)
+                          .join(', ')}
+                        {m.missingIngredients.length > 4
+                          ? ` +${m.missingIngredients.length - 4}`
+                          : ''}
+                      </strong>
+                    </span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() =>
+                          onAddMissingToShopping(m.missingIngredients.map((i) => i.name))
+                        }
+                      >
+                        <ShoppingBasket size={14} />
+                        Fehlende auf Liste
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => onOpenRecipeDetail(m.recipe)}
+                      >
+                        Öffnen
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingTop: 8,
+                      borderTop: '1px solid var(--border-soft)',
+                    }}
+                  >
+                    <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--sage)' }}>
+                      ✓ Alles im Kühlschrank &amp; in der Schublade!
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sage btn-sm"
+                      onClick={() => onOpenRecipeDetail(m.recipe)}
+                    >
+                      <ChefHat size={14} />
+                      Jetzt kochen
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 2: FRISCHES IM KÜHLSCHRANK (+ FOTO) */}
+      {subTab === 'fridge' && (
+        <div>
+          <div className="fridge-photo-box">
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>
+                📸 Foto vom Kühlschrank machen
+              </div>
+              <p className="muted-note" style={{ marginTop: 2 }}>
+                Knips kurz rein, damit du direkt siehst, was da ist — mit optionalem Gemini-Key sogar mit automatischer Zutaten-Erkennung.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                style={{ display: 'none' }}
+                onChange={handlePhotoUpload}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={scanningPhoto}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Camera size={15} />
+                {scanningPhoto ? 'Analysiere Foto…' : fridgePhoto ? 'Neues Foto' : 'Foto aufnehmen'}
+              </button>
+              {fridgePhoto && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon"
+                  aria-label="Foto entfernen"
+                  onClick={() => {
+                    setFridgePhoto(null)
+                    setScanResultNote(null)
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              )}
+            </div>
+
+            {fridgePhoto && (
+              <div style={{ width: '100%' }}>
+                <img src={fridgePhoto} alt="Kühlschrank Foto" className="fridge-photo-preview" />
+                {scanResultNote && (
+                  <p className="muted-note" style={{ marginTop: 8, fontWeight: 600 }}>
+                    {scanResultNote}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <form
+            style={{ display: 'flex', gap: 8, marginBottom: 16 }}
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!customFridgeInput.trim()) return
+              onToggleFridgeItem(customFridgeInput.trim())
+              setCustomFridgeInput('')
+            }}
+          >
+            <input
+              type="text"
+              className="text-input"
+              placeholder="Weiteres Obst, Gemüse oder Reste eintragen…"
+              value={customFridgeInput}
+              onChange={(e) => setCustomFridgeInput(e.target.value)}
+            />
+            <button type="submit" className="btn btn-secondary">
+              <Plus size={16} />
+            </button>
+          </form>
+
+          <p className="muted-note" style={{ marginBottom: 14 }}>
+            Grüne Artikel sind <strong>da</strong> (z. B. wenn <strong>Butter</strong> da ist, wird sie für Rezepte nicht unnötig gekauft!). Tippe auf 🛒, wenn etwas leer wird.
+          </p>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {freshGroups.map((grp) => (
+              <div key={grp.id} className="surface-card">
+                <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>{grp.title}</h2>
+                <div className="pantry-grid">
+                  {grp.items.map((item) => {
+                    const active = fridgeSet.has(normalizeKey(item.name))
+                    return (
+                      <div key={item.name} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <button
+                          type="button"
+                          className={`pantry-chip ${active ? 'in-stock' : ''}`}
+                          onClick={() => onToggleFridgeItem(item.name)}
+                        >
+                          <span>{item.icon}</span>
+                          <span>{item.name}</span>
+                          {active && <Check size={13} />}
+                        </button>
+                        {active && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ padding: '4px 6px', fontSize: '0.72rem' }}
+                            title="Leer -> auf Einkaufsliste"
+                            onClick={() => onMarkEmptyAndBuy(item.name, 'fridge')}
+                          >
+                            🛒
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 3: TROCKENVORRAT-SCHUBLADE */}
+      {subTab === 'drawer' && (
+        <div>
+          <div className="surface-card" style={{ marginBottom: 16 }}>
+            <p style={{ margin: '0 0 10px', fontSize: '0.88rem' }}>
+              <strong>Vorausgesetzter Trockenvorrat:</strong> Alles was hier grün ist (Reis, Nudeln, Backpulver, Zucker, Gewürze, Öle) gilt dauerhaft als vorhanden und landet beim Planen <em>nicht</em> auf der Einkaufsliste.
+            </p>
+            <form
+              style={{ display: 'flex', gap: 8 }}
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (!customDryInput.trim()) return
+                onToggleDryStaple(customDryInput.trim())
+                setCustomDryInput('')
+              }}
+            >
+              <input
+                type="text"
+                className="text-input"
+                placeholder="Eigenen Trockenvorrat ergänzen (z. B. Balsamico, Couscous)…"
+                value={customDryInput}
+                onChange={(e) => setCustomDryInput(e.target.value)}
+              />
+              <button type="submit" className="btn btn-secondary">
+                <Plus size={16} />
+              </button>
+            </form>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {drawerGroups.map((grp) => (
+              <div key={grp.id} className="surface-card">
+                <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>{grp.title}</h2>
+                <div className="pantry-grid">
+                  {grp.items.map((item) => {
+                    const active = drySet.has(normalizeKey(item.name))
+                    return (
+                      <div key={item.name} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <button
+                          type="button"
+                          className={`pantry-chip ${active ? 'in-stock' : ''}`}
+                          onClick={() => onToggleDryStaple(item.name)}
+                        >
+                          <span>{item.icon}</span>
+                          <span>{item.name}</span>
+                          {active && <Check size={13} />}
+                        </button>
+                        {active && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ padding: '4px 6px', fontSize: '0.72rem' }}
+                            title="Fast leer -> auf Einkaufsliste"
+                            onClick={() => onMarkEmptyAndBuy(item.name, 'dry')}
+                          >
+                            🛒
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
