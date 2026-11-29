@@ -12,8 +12,13 @@ import {
   applyToggleMealCooked,
 } from '../store/stateActions'
 import type { PlannedMeal, Recipe } from '../types'
-import { buildWeekPlanIcs, formatShoppingListText, resolveAisleOrder } from '../utils/exportShare'
-import { buildSyncedShoppingList, normalizeKey } from '../utils/ingredients'
+import {
+  formatShoppingListText,
+  formatWeekPlanText,
+  getWeekCalendarDays,
+  resolveAisleOrder,
+} from '../utils/exportShare'
+import { buildSyncedShoppingList, inferItemMeta, normalizeKey } from '../utils/ingredients'
 import { mergeAppStates, mergedDiffersFromRemote } from '../utils/merge'
 import { migrateAppState, parseBackupJson, serializeBackup } from '../utils/migrate'
 import { extractRecipeFromJsonLd, parseIngredientLine, parseRecipeFromText } from '../utils/recipeImport'
@@ -22,6 +27,7 @@ import {
   computeConsumptionInsights,
   createSamplePurchaseHistory,
   getRecentUniquePurchases,
+  getWeeklyBasicsRecommendations,
 } from '../utils/tracker'
 
 describe('Speisekorb v2.3 — Smart Shopping & Package Engine', () => {
@@ -332,9 +338,15 @@ describe('Speisekorb v2.3 — Import, Templates, Tracker & Backup', () => {
     const plainText = formatShoppingListText(state.shoppingItems, { mode: 'plain' })
     expect(plainText.split('\n').length).toBeGreaterThan(3)
 
-    const ics = buildWeekPlanIcs(activeMeals, state.recipes, 'Unser Haushalt')
-    expect(ics).toContain('BEGIN:VCALENDAR')
-    expect(ics).toContain('SUMMARY:🍽️')
+    const days = getWeekCalendarDays(7, 0)
+    expect(days).toHaveLength(7)
+    expect(days.some((d) => d.isToday)).toBe(true)
+
+    const planText = formatWeekPlanText(activeMeals, state.recipes, {
+      householdName: 'Unser Haushalt',
+      daysCount: 7,
+    })
+    expect(planText).toContain('Wochenplan Unser Haushalt')
 
     // Backup round-trip + legacy migration
     const backupStr = serializeBackup(state)
@@ -343,7 +355,79 @@ describe('Speisekorb v2.3 — Import, Templates, Tracker & Backup', () => {
     expect(migrateAppState(null)).toBeNull()
   })
 
-  it('isolates everyday staples from recipe items in consumption analytics & recent quick-add', () => {
+  it('parses messy full-page Chefkoch Engelsaugen copy-paste without turning page words into ingredients', () => {
+    const messyChefkochPage = `
+      [Rezepte](https://www.chefkoch.de/rezepte) | [Magazin](https://www.chefkoch.de/magazin) | [Anmelden](https://www.chefkoch.de/login)
+      ![Hero](https://img.chefkoch-cdn.de/engelsaugen.jpg)
+      # Engelsaugen von OmaGerti | Chefkoch
+      4,8 / 5 (412 Bewertungen)
+      Arbeitszeit ca. 30 Minuten
+      Koch-/Backzeit ca. 12 Minuten
+      Schwierigkeitsgrad simpel
+      Drucken
+      Teilen
+      Merken
+      Zutaten
+      für 40 Stück
+      Portionen
+      Für den Teig:
+      250 g
+      Mehl
+      125 g
+      Butter, weich
+      75 g
+      Zucker
+      1 Pck.
+      Vanillezucker
+      1 Prise(n)
+      Salz
+      2
+      Eigelb
+      Für die Füllung:
+      100 g
+      Johannisbeergelee
+      Außerdem:
+      etwas Puderzucker zum Bestäuben
+      Zubereitung
+      Mehl, Butter, Zucker, Vanillezucker, Salz und Eigelb rasch zu einem glatten Mürbeteig verkneten und 1 Stunde kaltstellen.
+      Kleine Kugeln formen, eine Mulde eindrücken, mit Johannisbeergelee füllen und 12 Minuten bei 180 Grad backen.
+      Rezept drucken
+      Nährwerte pro Portion
+      kcal 85
+      Kommentare (124)
+      Super lecker, die besten Plätzchen!
+      Ähnliche Rezepte
+      Butterplätzchen
+      Vanillekipferl
+    `
+
+    const draft = parseRecipeFromText(messyChefkochPage)
+    expect(draft.title).toBe('Engelsaugen')
+    expect(draft.ingredients.map((i) => i.name)).toEqual([
+      'Mehl',
+      'Butter',
+      'Zucker',
+      'Vanillezucker',
+      'Salz',
+      'Eigelb',
+      'Johannisbeergelee',
+      'Puderzucker',
+    ])
+    expect(draft.ingredients[1].note).toBe('weich')
+    expect(draft.steps).toHaveLength(2)
+    expect(draft.steps.join(' ')).not.toContain('Butterplätzchen')
+  })
+
+  it('places Küchenrolle in Supermarkt (not Drogerie) across defaults and catalog', () => {
+    expect(inferItemMeta('Küchenrolle').store).toBe('supermarket')
+    const state = createInitialState('KORB-KR12345')
+    const basicKr = state.weeklyBasics.find((b) => b.id === 'basic-kuechenrolle')
+    const initKr = state.shoppingItems.find((i) => i.normalizedKey === 'kuechenrolle')
+    expect(basicKr?.store).toBe('supermarket')
+    expect(initKr?.store).toBe('supermarket')
+  })
+
+  it('isolates everyday staples and curates Wochen-Basics (suggests adding frequent & removing rare items)', () => {
     let state = createInitialState('KORB-TRACK123')
     // Check off Frischkäse (manual staple) and complete shopping
     const fk = state.shoppingItems.find((i) => i.normalizedKey === 'frischkaese')!
@@ -359,12 +443,21 @@ describe('Speisekorb v2.3 — Import, Templates, Tracker & Backup', () => {
     const recents = getRecentUniquePurchases(state.purchaseHistory, state.shoppingItems)
     expect(recents.some((r) => r.normalizedKey === 'frischkaese')).toBe(true)
 
-    // Sample 30-day staple history produces accurate weekly averages
+    // Sample 30-day staple history produces accurate weekly averages & Wochen-Basics add/remove suggestions
     const demoHistory = createSamplePurchaseHistory()
     const insights = computeConsumptionInsights(demoHistory, { onlyStaples: true })
     const fkInsight = insights.find((i) => i.normalizedKey === 'frischkaese')
     expect(fkInsight).toBeDefined()
     expect(fkInsight!.perWeek).toBeGreaterThanOrEqual(1.3)
+
+    const curation = getWeeklyBasicsRecommendations(demoHistory, state.weeklyBasics)
+    expect(curation.hasEnoughHistory).toBe(true)
+    // Hafermilch & Toastbrot are bought every 1-2 weeks and not on the default board -> suggest adding!
+    expect(curation.toAdd.some((s) => s.normalizedKey === 'hafermilch')).toBe(true)
+    expect(curation.toAdd.some((s) => s.normalizedKey === 'toastbrot')).toBe(true)
+    // Rarely / never bought board items (e.g. Backpapier, Spülmittel) -> suggest removing!
+    expect(curation.toRemove.length).toBeGreaterThan(0)
+    expect(curation.toRemove.some((s) => s.normalizedKey === 'frischkaese')).toBe(false)
 
     // Cryptographic code generator format check
     expect(generateHouseholdCode()).toMatch(/^[A-Z]+-[A-Z2-9]{6}$/)

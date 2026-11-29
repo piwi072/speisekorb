@@ -23,17 +23,38 @@ export function normalizeKey(name: string): string {
 
 export function lookupCatalogItem(name: string): CatalogItem | undefined {
   const clean = name.toLowerCase().trim()
+  if (!clean) return undefined
   const norm = normalizeKey(name)
+
+  // 1. Exact name or exact keyword match
   const exact = GROCERY_CATALOG.find(
-    (c) => normalizeKey(c.name) === norm || c.name.toLowerCase() === clean
+    (c) =>
+      normalizeKey(c.name) === norm ||
+      c.name.toLowerCase() === clean ||
+      c.keywords?.some((kw) => kw === clean || normalizeKey(kw) === norm)
   )
   if (exact) return exact
 
-  return GROCERY_CATALOG.find(
-    (c) =>
-      c.name.toLowerCase().includes(clean) ||
-      clean.includes(c.name.toLowerCase()) ||
-      c.keywords?.some((kw) => clean.includes(kw) || kw.includes(clean))
+  // 2. Clean singular/plural or word-boundary match (never match 1-2 char substrings like "ei" in "reis")
+  if (clean.length < 3) return undefined
+  return GROCERY_CATALOG.find((c) => {
+    const cLower = c.name.toLowerCase()
+    if (clean.length >= 4 && cLower.includes(clean)) return true
+    if (cLower.length >= 4 && clean.includes(cLower)) return true
+    return c.keywords?.some(
+      (kw) => (kw.length >= 4 && clean.includes(kw)) || (clean.length >= 4 && kw.includes(clean))
+    )
+  })
+}
+
+export function isExactCatalogMatch(name: string, catalog?: CatalogItem): boolean {
+  if (!catalog) return false
+  const clean = name.toLowerCase().trim()
+  const norm = normalizeKey(name)
+  return (
+    normalizeKey(catalog.name) === norm ||
+    catalog.name.toLowerCase() === clean ||
+    Boolean(catalog.keywords?.some((kw) => kw === clean || normalizeKey(kw) === norm))
   )
 }
 

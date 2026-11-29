@@ -115,7 +115,7 @@ export function createInitialState(customCode?: string): AppState {
       unit: 'Pack.' as const,
       displayAmount: '1 Pack.',
       category: 'household' as const,
-      store: 'drogerie' as const,
+      store: 'supermarket' as const,
       checked: false,
       sourceRecipes: [],
       sourceType: 'staple' as const,

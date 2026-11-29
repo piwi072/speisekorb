@@ -342,3 +342,200 @@
   background: var(--ink-primary);
   color: var(--bg-canvas);
 }
+
+/* v2.4: In-App Reminder Banner, Simple Week Calendar & Wochen-Basics Curation */
+.reminder-top-banner {
+  background: var(--ochre-soft);
+  border-bottom: 1px solid var(--ochre);
+  color: var(--ink-primary);
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.84rem;
+}
+
+.calendar-nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.calendar-range-label {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  padding: 0 4px;
+}
+
+.calendar-week-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.calendar-day-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-soft);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  transition: all 0.14s ease;
+}
+
+.calendar-day-pill:hover {
+  border-color: var(--terracotta);
+}
+
+.calendar-day-pill.today {
+  border-color: var(--terracotta);
+  background: var(--terracotta-soft);
+}
+
+.calendar-day-pill.selected {
+  background: var(--ink-primary);
+  border-color: var(--ink-primary);
+  color: var(--bg-canvas);
+}
+
+.cal-pill-wd {
+  font-size: 0.68rem;
+  font-weight: 700;
+  opacity: 0.78;
+  text-transform: uppercase;
+}
+
+.cal-pill-num {
+  font-size: 0.96rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-pill-dot {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.cal-pill-dot.has-meals {
+  color: var(--sage);
+}
+
+.calendar-day-pill.selected .cal-pill-dot {
+  color: var(--bg-canvas);
+  opacity: 0.9;
+}
+
+.day-card.today-card {
+  border-color: var(--terracotta);
+  box-shadow: 0 0 0 1px var(--terracotta-soft), var(--shadow-sm);
+}
+
+.today-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--terracotta);
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  vertical-align: 1px;
+}
+
+/* Smart Wochen-Basics Curation Card */
+.basics-curation-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.basics-curation-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.basics-curation-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.basics-curation-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.curation-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+  font-size: 0.8rem;
+}
+
+.curation-pill.add-pill {
+  border-color: rgba(43, 122, 84, 0.35);
+  background: var(--sage-soft);
+}
+
+.curation-pill.remove-pill {
+  border-color: rgba(200, 123, 26, 0.35);
+  background: var(--ochre-soft);
+}
+
+.curation-pill-name {
+  font-weight: 700;
+}
+
+.curation-pill-meta {
+  font-size: 0.73rem;
+  color: var(--ink-secondary);
+}
+
+.curation-action-btn {
+  padding: 3px 9px;
+  font-size: 0.74rem;
+}
+
+.curation-dismiss-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 50%;
+}
+
+.curation-dismiss-btn:hover {
+  color: var(--ink-primary);
+  background: rgba(0, 0, 0, 0.06);
+}

@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react'
 import {
   Bookmark,
-  CalendarPlus,
+  CalendarDays,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Minus,
   Plus,
   Settings2,
+  Share2,
   ShoppingBasket,
   SlidersHorizontal,
   Store,
@@ -15,7 +18,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
-import { PLAN_DAY_NAMES, SUPERMARKETS } from '../data/catalog'
+import { SUPERMARKETS } from '../data/catalog'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import type {
   BudgetTier,
@@ -27,8 +30,9 @@ import type {
   SupermarketId,
   WeekTemplate,
 } from '../types'
-import { downloadWeekPlanIcs } from '../utils/exportShare'
+import { formatWeekPlanText, getWeekCalendarDays } from '../utils/exportShare'
 import { formatEuro } from '../utils/ingredients'
+import { shareTextOrCopy } from '../utils/notifications'
 import { DishCover } from './DishCover'
 
 interface WeekPlannerProps {
@@ -95,6 +99,8 @@ export function WeekPlanner({
   const [pickerSearch, setPickerSearch] = useState('')
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [newTemplateName, setNewTemplateName] = useState('')
+  const [weekOffset, setWeekOffset] = useState(0)
+  const [selectedCalDay, setSelectedCalDay] = useState<number | null>(null)
 
   const closeTopModal = () => {
     if (pickerTarget) setPickerTarget(null)
@@ -107,6 +113,19 @@ export function WeekPlanner({
   const cookedMeals = useMemo(() => plannedMeals.filter((m) => m.cooked), [plannedMeals])
 
   const [nowMs] = useState(() => Date.now())
+
+  const calendarDays = useMemo(
+    () => getWeekCalendarDays(settings.daysCount, weekOffset, new Date(nowMs)),
+    [settings.daysCount, weekOffset, nowMs]
+  )
+
+  const visibleCalendarDays = useMemo(
+    () =>
+      selectedCalDay === null
+        ? calendarDays
+        : calendarDays.filter((d) => d.dayIndex === selectedCalDay),
+    [calendarDays, selectedCalDay]
+  )
 
   const weekSpend = useMemo(() => {
     const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000
@@ -128,9 +147,17 @@ export function WeekPlanner({
     })
   }, [recipes, pickerSearch, pickerTarget])
 
-  const handleExportCalendar = () => {
-    downloadWeekPlanIcs(openMeals, recipes, householdName)
-    onNotifyToast('Wochenplan als Kalenderdatei (.ics) geladen!')
+  const handleShareWeekPlan = async () => {
+    const text = formatWeekPlanText(openMeals, recipes, {
+      householdName,
+      daysCount: settings.daysCount,
+      weekOffset,
+      baseDate: new Date(nowMs),
+    })
+    const res = await shareTextOrCopy(`Wochenplan ${householdName}`, text)
+    onNotifyToast(
+      res === 'shared' ? 'Wochenplan geteilt!' : 'Wochenplan als Text kopiert!'
+    )
   }
 
   return (
@@ -141,7 +168,7 @@ export function WeekPlanner({
             Diese Woche
           </h1>
           <p className="page-subtitle">
-            Gerichte abhaken, sobald gekocht — oder entspannt auf feste Wochentage verteilen.
+            Gerichte abhaken, sobald gekocht — oder im Kalender direkt auf Wochentage legen.
           </p>
         </div>
 
@@ -199,14 +226,16 @@ export function WeekPlanner({
               className={`segment-btn ${settings.planLayout === 'flexible' ? 'active' : ''}`}
               onClick={() => onUpdateSettings({ planLayout: 'flexible' })}
             >
-              Flexibel
+              Liste
             </button>
             <button
               type="button"
+              id="btn-plan-calendar-view"
               className={`segment-btn ${settings.planLayout === 'days' ? 'active' : ''}`}
               onClick={() => onUpdateSettings({ planLayout: 'days' })}
             >
-              Mo–So
+              <CalendarDays size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+              Kalender
             </button>
           </div>
           <button
@@ -276,7 +305,10 @@ export function WeekPlanner({
                     key={d}
                     type="button"
                     className={`segment-btn ${settings.daysCount === d ? 'active' : ''}`}
-                    onClick={() => onUpdateSettings({ daysCount: d })}
+                    onClick={() => {
+                      setSelectedCalDay(null)
+                      onUpdateSettings({ daysCount: d })
+                    }}
                   >
                     {d} Tage
                   </button>
@@ -436,7 +468,7 @@ export function WeekPlanner({
         </div>
       )}
 
-      {/* MODE A: FLEXIBLE "DIESE WOCHE" */}
+      {/* MODE A: FLEXIBLE "LISTE" */}
       {settings.planLayout === 'flexible' ? (
         <div>
           <div className="section-heading" style={{ marginTop: 6, flexWrap: 'wrap' }}>
@@ -446,10 +478,9 @@ export function WeekPlanner({
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={handleExportCalendar}
-                  title="Wochenplan in Smartphone-Kalender eintragen"
+                  onClick={handleShareWeekPlan}
                 >
-                  <CalendarPlus size={14} /> Kalender
+                  <Share2 size={14} /> Teilen
                 </button>
               )}
               {plannedMeals.length > 0 && (
@@ -622,34 +653,123 @@ export function WeekPlanner({
           )}
         </div>
       ) : (
-        /* MODE B: CLASSIC DAY-BY-DAY MO-SO GRID */
+        /* MODE B: SIMPLER IN-APP WOCHENKALENDER */
         <div>
-          {openMeals.length > 0 && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 10 }}>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={handleExportCalendar}>
-                <CalendarPlus size={14} /> In Kalender (.ics)
+          <div className="calendar-nav-bar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-icon"
+                style={{ width: 32, height: 32 }}
+                aria-label="Vorherige Woche"
+                onClick={() => setWeekOffset((w) => w - 1)}
+              >
+                <ChevronLeft size={16} />
               </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onClearWeek}>
-                <Trash2 size={14} /> Woche leeren
+              <span className="calendar-range-label">
+                {weekOffset === 0
+                  ? 'Diese Woche'
+                  : weekOffset === 1
+                    ? 'Nächste Woche'
+                    : weekOffset === -1
+                      ? 'Letzte Woche'
+                      : `Woche ${weekOffset > 0 ? `+${weekOffset}` : weekOffset}`}{' '}
+                · {calendarDays[0]?.dateLabel} – {calendarDays[calendarDays.length - 1]?.dateLabel}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-icon"
+                style={{ width: 32, height: 32 }}
+                aria-label="Nächste Woche"
+                onClick={() => setWeekOffset((w) => w + 1)}
+              >
+                <ChevronRight size={16} />
+              </button>
+              {weekOffset !== 0 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setWeekOffset(0)}
+                >
+                  Heute
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: 6 }}>
+              {openMeals.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleShareWeekPlan}
+                >
+                  <Share2 size={14} /> Plan teilen
+                </button>
+              )}
+              {plannedMeals.length > 0 && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={onClearWeek}>
+                  <Trash2 size={14} /> Leeren
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Compact 7-day visual calendar strip */}
+          <div className="calendar-week-strip" role="tablist" aria-label="Wochentage">
+            {calendarDays.map((day) => {
+              const count = plannedMeals.filter((m) => m.dayIndex === day.dayIndex && !m.cooked).length
+              const selected = selectedCalDay === day.dayIndex
+              return (
+                <button
+                  key={day.dayIndex}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  className={`calendar-day-pill ${day.isToday ? 'today' : ''} ${selected ? 'selected' : ''}`}
+                  onClick={() =>
+                    setSelectedCalDay((prev) => (prev === day.dayIndex ? null : day.dayIndex))
+                  }
+                >
+                  <span className="cal-pill-wd">{day.weekdayShort}</span>
+                  <span className="cal-pill-num">{day.dayNumber}</span>
+                  <span className={`cal-pill-dot ${count > 0 ? 'has-meals' : ''}`}>
+                    {count > 0 ? `${count}×` : '·'}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          {selectedCalDay !== null && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setSelectedCalDay(null)}
+              >
+                Alle {settings.daysCount} Tage anzeigen
               </button>
             </div>
           )}
 
           <div className="days-list" style={{ marginBottom: 18 }}>
-            {Array.from({ length: settings.daysCount }, (_, dayIndex) => {
-              const dayMeals = plannedMeals.filter((m) => m.dayIndex === dayIndex)
+            {visibleCalendarDays.map((day) => {
+              const dayMeals = plannedMeals.filter((m) => m.dayIndex === day.dayIndex)
               const slotsToShow =
                 settings.mealMode === 'single'
                   ? [{ id: 'main' as MealSlot, label: 'Hauptgericht' }]
                   : SLOTS_THREE
 
               return (
-                <div key={dayIndex} className="day-card">
+                <div key={day.dayIndex} className={`day-card ${day.isToday ? 'today-card' : ''}`}>
                   <div className="day-head">
                     <span className="day-title">
-                      {dayIndex < 7 ? PLAN_DAY_NAMES[dayIndex] : `Tag ${dayIndex + 1}`}
+                      {day.weekdayLong}, {day.dateLabel}
+                      {day.isToday && <span className="today-badge">Heute</span>}
                     </span>
-                    <span className="section-count">Tag {dayIndex + 1}</span>
+                    <span className="section-count">
+                      {dayMeals.length === 0 ? 'Frei' : `${dayMeals.length} geplant`}
+                    </span>
                   </div>
 
                   {slotsToShow.map((slotObj) => {
@@ -724,7 +844,7 @@ export function WeekPlanner({
                           className="empty-slot-btn"
                           onClick={() => {
                             setPickerSearch('')
-                            setPickerTarget({ dayIndex, slot: slotObj.id })
+                            setPickerTarget({ dayIndex: day.dayIndex, slot: slotObj.id })
                           }}
                         >
                           <Plus size={14} />

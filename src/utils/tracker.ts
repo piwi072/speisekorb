@@ -1,4 +1,5 @@
-import type { PantryInventory, PurchaseRecord, ShoppingItem } from '../types'
+import type { BasicBoardItem, PantryInventory, PurchaseRecord, ShoppingItem } from '../types'
+import { normalizeKey } from './ingredients'
 
 export interface ConsumptionInsight {
   normalizedKey: string
@@ -183,6 +184,139 @@ export function getRecentUniquePurchases(
   return result
 }
 
+export interface BasicAddSuggestion {
+  normalizedKey: string
+  itemName: string
+  category: PurchaseRecord['category']
+  icon: string
+  unit?: PurchaseRecord['unit']
+  perWeek: number
+  avgIntervalDays: number
+  totalPurchases: number
+}
+
+export interface BasicRemoveSuggestion {
+  basicId: string
+  name: string
+  normalizedKey: string
+  icon: string
+  perWeek: number
+  totalPurchases: number
+  reason: string
+}
+
+export interface WeeklyBasicsCuration {
+  toAdd: BasicAddSuggestion[]
+  toRemove: BasicRemoveSuggestion[]
+  hasEnoughHistory: boolean
+  trackedWeeks: number
+}
+
+/**
+ * Curates "Wochen-Basics & Alltag" (everything bought every 1–2 weeks, isolated from recipes):
+ * - Suggests adding frequently bought everyday staples (bought >= 2× and >= 0.5× / week -> every 1–2 weeks)
+ *   that are not yet on the Wochen-Basics board.
+ * - Once >= 14 days and >= 3 shopping trips are tracked, suggests removing rarely bought basics
+ *   (bought < 0.45× / week or never bought in that period) so the board stays clean and relevant.
+ */
+export function getWeeklyBasicsRecommendations(
+  history: PurchaseRecord[],
+  weeklyBasics: BasicBoardItem[],
+  options: { now?: Date } = {}
+): WeeklyBasicsCuration {
+  const { now = new Date() } = options
+  const stapleHistory = history.filter((r) => r.sourceType === 'staple')
+  if (stapleHistory.length === 0) {
+    return { toAdd: [], toRemove: [], hasEnoughHistory: false, trackedWeeks: 0 }
+  }
+
+  const timestamps = stapleHistory
+    .map((r) => new Date(r.purchasedAt).getTime())
+    .filter((t) => Number.isFinite(t))
+  const earliest = Math.min(...timestamps)
+  const spanDays = Math.max(1, (now.getTime() - earliest) / MS_PER_DAY)
+  const trackedWeeks = Math.max(1, Math.round(spanDays / 7))
+  const distinctDays = new Set(stapleHistory.map((r) => r.purchasedAt.slice(0, 10))).size
+  const hasEnoughHistory = spanDays >= 14 && distinctDays >= 3
+
+  const insights = computeConsumptionInsights(stapleHistory, { onlyStaples: true, now })
+  const insightByKey = new Map(insights.map((i) => [i.normalizedKey, i]))
+
+  const liveBasics = weeklyBasics.filter((b) => !b.deletedAt)
+  const basicKeys = new Set(liveBasics.map((b) => normalizeKey(b.name)))
+
+  // 1. Frequently bought everyday staples (every 1–2 weeks) missing from Wochen-Basics
+  const toAdd: BasicAddSuggestion[] = insights
+    .filter(
+      (ins) =>
+        !basicKeys.has(ins.normalizedKey) &&
+        ins.totalPurchases >= 2 &&
+        ins.perWeek >= 0.5 &&
+        ins.avgIntervalDays <= 16
+    )
+    .sort((a, b) => b.perWeek - a.perWeek)
+    .slice(0, 6)
+    .map((ins) => {
+      const latestRec = stapleHistory
+        .filter((r) => r.normalizedKey === ins.normalizedKey)
+        .sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt))[0]
+      return {
+        normalizedKey: ins.normalizedKey,
+        itemName: ins.itemName,
+        category: ins.category,
+        icon: ins.icon,
+        unit: latestRec?.unit,
+        perWeek: ins.perWeek,
+        avgIntervalDays: ins.avgIntervalDays,
+        totalPurchases: ins.totalPurchases,
+      }
+    })
+
+  // 2. Rarely bought basics (> 2 weeks interval or never purchased during tracked period)
+  const toRemove: BasicRemoveSuggestion[] = []
+  if (hasEnoughHistory) {
+    const countByKey = new Map<string, number>()
+    for (const rec of stapleHistory) {
+      countByKey.set(rec.normalizedKey, (countByKey.get(rec.normalizedKey) ?? 0) + 1)
+    }
+
+    for (const basic of liveBasics) {
+      const key = normalizeKey(basic.name)
+      const ins = insightByKey.get(key)
+      const rawCount = countByKey.get(key) ?? 0
+      const effectivePerWeek = ins
+        ? ins.perWeek
+        : Math.round((rawCount / Math.max(2, spanDays / 7)) * 10) / 10
+
+      if (effectivePerWeek < 0.45) {
+        const reason =
+          rawCount === 0
+            ? `In ${trackedWeeks} Wo. nicht gekauft`
+            : rawCount === 1
+              ? `Nur 1× in ${trackedWeeks} Wo.`
+              : `Nur ca. alle ${Math.round(ins?.avgIntervalDays ?? 21)} Tage`
+
+        toRemove.push({
+          basicId: basic.id,
+          name: basic.name,
+          normalizedKey: key,
+          icon: basic.icon,
+          perWeek: effectivePerWeek,
+          totalPurchases: rawCount,
+          reason,
+        })
+      }
+    }
+  }
+
+  return {
+    toAdd,
+    toRemove: toRemove.slice(0, 6),
+    hasEnoughHistory,
+    trackedWeeks,
+  }
+}
+
 /**
  * Optional 30-day sample data (isolated everyday staples) for users who want to test the analytics right away.
  */
@@ -205,6 +339,8 @@ export function createSamplePurchaseHistory(now = new Date()): PurchaseRecord[] 
     { name: 'Brot', key: 'brot', cat: 'bakery', icon: '🍞', days: [28, 23, 18, 13, 9, 4], qty: 1, unit: 'Stk' },
     { name: 'Bananen', key: 'bananen', cat: 'produce', icon: '🍌', days: [25, 18, 11, 5], qty: 1, unit: 'Bund' },
     { name: 'Küchenrolle', key: 'kuechenrolle', cat: 'household', icon: '🧻', days: [30, 15], qty: 1, unit: 'Pack.' },
+    { name: 'Hafermilch', key: 'hafermilch', cat: 'dairy', icon: '🥛', days: [27, 20, 13, 6], qty: 1, unit: 'l' },
+    { name: 'Toastbrot', key: 'toastbrot', cat: 'bakery', icon: '🍞', days: [26, 17, 8], qty: 1, unit: 'Pack.' },
   ]
 
   const records: PurchaseRecord[] = []

@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import {
   Bell,
-  CalendarPlus,
   Check,
   ChevronDown,
   ChevronUp,
@@ -27,7 +26,7 @@ import type { AppState, HouseholdMember, ReminderSetting } from '../types'
 import { downloadBackupFile } from '../utils/exportShare'
 import { createId } from '../utils/id'
 import { formatEuro } from '../utils/ingredients'
-import { downloadReminderIcs, shareTextOrCopy } from '../utils/notifications'
+import { shareTextOrCopy } from '../utils/notifications'
 import {
   buildInviteLink,
   clearLocalSupabaseConfig,
@@ -162,7 +161,7 @@ export function HouseholdHub({
         </div>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <span className="tier-tag">v2.3</span>
+          <span className="tier-tag">v2.4</span>
           <button
             type="button"
             id="btn-theme-toggle"
@@ -582,7 +581,7 @@ export function HouseholdHub({
                 </button>
               </div>
               <p className="muted-note">
-                Nutze für 100 % zuverlässige Sperrbildschirm-Erinnerungen den 1-Klick-Kalenderexport (<code>.ics</code>) — oder richte auf dem Handy eine Orts-Automation (iOS <em>Kurzbefehle</em> / Android <em>Modi &amp; Routinen</em>) ein.
+                Zur eingestellten Uhrzeit zeigt Speisekorb automatisch ein Erinnerungs-Banner mit deinen offenen Artikeln an (für Sperrbildschirm-Hinweise zusätzlich einfach eine Handy-Routine wie iOS <em>Kurzbefehle</em> / Android <em>Modi &amp; Routinen</em> nutzen).
               </p>
 
               {state.reminders.map((rem) => (
@@ -634,13 +633,10 @@ export function HouseholdHub({
                     </div>
                     <button
                       type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        downloadReminderIcs(rem)
-                        onNotifyToast('Kalender-Reminder (.ics) geladen!')
-                      }}
+                      className={`btn btn-sm ${rem.enabled ? 'btn-sage' : 'btn-secondary'}`}
+                      onClick={() => onUpdateReminder(rem.id, { enabled: !rem.enabled })}
                     >
-                      <CalendarPlus size={14} /> In Kalender eintragen
+                      {rem.enabled ? '✓ Aktiv' : 'Aus'}
                     </button>
                   </div>
                 </div>

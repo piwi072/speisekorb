@@ -1,21 +1,33 @@
 import type { IngredientSpec, Unit } from '../types'
-import { inferItemMeta } from './ingredients'
+import { inferItemMeta, isExactCatalogMatch, lookupCatalogItem } from './ingredients'
 
 const UNIT_ALIASES: Array<[RegExp, Unit]> = [
-  [/^(kg|kilogramm|kilo)\b/i, 'kg'],
-  [/^(g|gr|gramm)\b/i, 'g'],
-  [/^(ml|milliliter)\b/i, 'ml'],
-  [/^(l|liter)\b/i, 'l'],
-  [/^(el|esslöffel|essloeffel)\b/i, 'EL'],
-  [/^(tl|teelöffel|teeloeffel)\b/i, 'TL'],
-  [/^(dose|dosen)\b/i, 'Dose'],
-  [/^(pack\.?|packung|packungen|pck\.?|päckchen|paeckchen)\b/i, 'Pack.'],
-  [/^(bund|bünde|buende)\b/i, 'Bund'],
-  [/^(becher)\b/i, 'Becher'],
-  [/^(scheibe|scheiben)\b/i, 'Scheiben'],
-  [/^(prise|prisen)\b/i, 'Prise'],
-  [/^(stk\.?|stück|stueck|st\.?)\b/i, 'Stk'],
+  [/^(kg|kilogramm|kilo)\b\.?/i, 'kg'],
+  [/^(g|gr|gramm)\b\.?/i, 'g'],
+  [/^(ml|milliliter)\b\.?/i, 'ml'],
+  [/^(l|liter)\b\.?/i, 'l'],
+  [/^(el|esslöffel|essloeffel|eßlöffel)\b\.?/i, 'EL'],
+  [/^(tl|teelöffel|teeloeffel)\b\.?/i, 'TL'],
+  [/^(msp\.?|messerspitze[n]?|prise(?:\(n\))?|prisen)\b\.?/i, 'Prise'],
+  [/^(dose(?:\(n\))?|dosen)\b\.?/i, 'Dose'],
+  [/^(pack\.?|packung(?:en)?|pck\.?|päckchen|paeckchen|pkt\.?|tüte(?:\(n\))?|tüten)\b\.?/i, 'Pack.'],
+  [/^(bund|bünde|buende|bd\.?)\b\.?/i, 'Bund'],
+  [/^(becher|bch\.?)\b\.?/i, 'Becher'],
+  [/^(scheibe(?:\(n\))?|scheiben)\b\.?/i, 'Scheiben'],
+  [/^(stk\.?|stück(?:\(e\))?|stueck|st\.?|zehe(?:\(n\))?|zehen|stange(?:\(n\))?|glas|gläser|tasse(?:\(n\))?|tassen|kopf|köpfe|handvoll)\b\.?/i, 'Stk'],
 ]
+
+const SOFT_QUANTITY_PREFIX =
+  /^(etwas|ein\s+wenig|ein\s+schuss|eine\s+prise|n\.\s*b\.|nach\s+bedarf|nach\s+geschmack|evtl\.?|optional)\s+/i
+
+const INGREDIENT_SUBHEADING_RE =
+  /^(für\s+(den|die|das)\s+.+|außerdem|ausserdem|zum\s+(bestäuben|bestaeuben|verzieren|garnieren|anbraten|braten|backen|servieren|wälzen|waelzen|beträufeln|tränken)|dazu|topping|glasur|guss|füllung|fuellung|teig|sauce|soße|sosse|dressing|marinade|beilage)\s*:?$/i
+
+const STOP_SECTION_RE =
+  /^(#+\s*)?(kommentare|bewertungen|nährwerte|naehrwerte|ähnliche\s+rezepte|aehnliche\s+rezepte|weitere\s+rezepte|beliebte\s+rezepte|das\s+könnte\s+dir|mehr\s+zum\s+thema|rezept[\s-]kategorien|rezept[\s-]tags|empfohlene\s+rezepte|chefkoch\s+plus|community|drucken|rezept\s+drucken|rezept\s+teilen|rezept\s+bewerten|über\s+den\s+autor|mehr\s+von)\b/i
+
+const NOISE_LINE_RE =
+  /^(chefkoch|rezepte?|magazin|video|videos|community|anmelden|registrieren|login|menü|menu|suche|suchen|drucken|teilen|merken|speichern|bewerten|kommentieren|umrechnen|portionen\s*(anpassen|umrechnen)?|einkaufsliste|auf\s+die\s+einkaufsliste|zur\s+einkaufsliste|schwierigkeitsgrad|arbeitszeit|koch-\/?backzeit|ruhezeit|gesamtzeit|kalorien|kcal|eiweiß|fett|kohlenhydrate|werbung|anzeige|datenschutz|impressum|cookies?|agb|newsletter|abonnieren|folgen|pdf|whatsapp|pinterest|facebook|instagram|copy|kopieren|zurück|weiter|mehr\s+anzeigen|alle\s+anzeigen|zutaten\s+bestellen|rewe|edeka|bring!?|amazon|plus|minus|simpel|normal|pfiffig)\b/i
 
 function decodeHtmlEntities(input: string): string {
   return input
@@ -37,11 +49,38 @@ function decodeHtmlEntities(input: string): string {
     .trim()
 }
 
+function stripMarkdownNoise(rawLine: string): { text: string; wasLinkOnly: boolean } {
+  const trimmed = rawLine.trim()
+  // Pure Markdown image or pure URL
+  if (/^!\[[^\]]*\]\([^)]+\)$/.test(trimmed)) return { text: '', wasLinkOnly: true }
+  if (/^https?:\/\/\S+$/i.test(trimmed)) return { text: '', wasLinkOnly: true }
+  if (/^[-*_=\s]{3,}$/.test(trimmed)) return { text: '', wasLinkOnly: true }
+
+  // Line consisting ONLY of markdown links (typical website navigation bar)
+  const withoutLinks = trimmed
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '')
+    .replace(/[|•·»›/\\\-*\s]+/g, '')
+  const wasLinkOnly = /\[[^\]]+\]\([^)]+\)/.test(trimmed) && withoutLinks.length === 0
+
+  const text = trimmed
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_`~]/g, '')
+    .replace(/\t+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  return { text, wasLinkOnly }
+}
+
 function parseFractionOrNumber(raw: string): number {
-  const cleaned = raw.trim().replace(',', '.')
+  const cleaned = raw.trim().replace(',', '.').replace(/[–-].*$/, '')
   if (cleaned === '½') return 0.5
   if (cleaned === '¼') return 0.25
   if (cleaned === '¾') return 0.75
+  if (cleaned === '⅓') return 0.33
+  if (cleaned === '⅔') return 0.67
   if (cleaned.includes('/')) {
     const [a, b] = cleaned.split('/').map(Number)
     if (a && b) return Math.round((a / b) * 100) / 100
@@ -50,33 +89,84 @@ function parseFractionOrNumber(raw: string): number {
   return Number.isFinite(n) && n > 0 ? n : 1
 }
 
-export function parseIngredientLine(line: string): IngredientSpec | null {
-  const decoded = decodeHtmlEntities(line)
+/**
+ * Checks whether a standalone line is ONLY a quantity/unit (common when copy-pasting
+ * two-column Chefkoch ingredient tables where "250 g" and "Mehl" land on consecutive lines).
+ */
+function isStandaloneQuantityLine(line: string): boolean {
+  const s = line.trim().replace(/^ca\.?\s+/i, '')
+  if (!s || s.length > 22) return false
+  if (/^(etwas|n\.\s*b\.|nach\s+bedarf|ein\s+wenig)$/i.test(s)) return true
+  const m = s.match(/^(\d+(?:[.,]\d+)?(?:\s*[–-]\s*\d+(?:[.,]\d+)?)?|\d+\/\d+|[½¼¾⅓⅔])\s*(.*)$/)
+  if (!m) return false
+  const rest = m[2].trim()
+  if (!rest) return true
+  return UNIT_ALIASES.some(([re]) => {
+    const u = rest.match(re)
+    return Boolean(u && u[0].length === rest.length)
+  })
+}
+
+function isLikelyNoiseLine(line: string): boolean {
+  const lower = line.toLowerCase().trim()
+  if (!lower || lower.length < 2) return true
+  if (NOISE_LINE_RE.test(lower)) return true
+  if (STOP_SECTION_RE.test(lower)) return true
+  if (/https?:\/\/|www\.|\.de\b|\.com\b/i.test(lower)) return true
+  if (/^\d+[.,]\d+\s*\/\s*5\b|bewertung|sterne|★|☆/.test(lower)) return true
+  if (/^(für\s+)?\d+\s*(personen|portionen|pers\.?|stück|stueck|stk\.?|plätzchen|blech)/i.test(lower)) return true
+  if (/^\d+\s*(kcal|kj)\b/i.test(lower)) return true
+  if (/^[+\-×x=÷\d\s.,/]+$/.test(lower)) return true
+  return false
+}
+
+export function parseIngredientLine(
+  line: string,
+  options: { requireSignal?: boolean } = {}
+): IngredientSpec | null {
+  const { requireSignal = false } = options
+  const decoded = decodeHtmlEntities(line).replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim()
   const cleaned = decoded
-    .replace(/^[-•*·\d.)\s]+(?=[0-9½¼¾]|[a-zA-ZäöüÄÖÜ])/, (m) =>
+    .replace(/^[-•*·\d.)\s]+(?=[0-9½¼¾⅓⅔]|[a-zA-ZäöüÄÖÜ])/, (m) =>
       /^[-•*·\s]+$|^\d+[.)]\s+$/.test(m) ? '' : m
     )
+    .replace(/^ca\.?\s+/i, '')
     .trim()
-  if (!cleaned || cleaned.length < 2) return null
+
+  if (!cleaned || cleaned.length < 2 || cleaned.length > 95) return null
+  if (INGREDIENT_SUBHEADING_RE.test(cleaned)) return null
+  if (isLikelyNoiseLine(cleaned)) return null
+  if (/[?!]$/.test(cleaned)) return null
 
   let amount = 1
   let unit: Unit = 'Stk'
   let rest = cleaned
+  let hasQuantitySignal = false
 
-  const qtyMatch = rest.match(/^(\d+(?:[.,]\d+)?|\d+\/\d+|[½¼¾])\s*(.*)$/)
-  if (qtyMatch) {
-    amount = parseFractionOrNumber(qtyMatch[1])
-    rest = qtyMatch[2].trim()
-    for (const [regex, mappedUnit] of UNIT_ALIASES) {
-      const uMatch = rest.match(regex)
-      if (uMatch) {
-        unit = mappedUnit
-        rest = rest.slice(uMatch[0].length).replace(/^[.,:\s]+/, '').trim()
-        break
+  if (SOFT_QUANTITY_PREFIX.test(rest)) {
+    hasQuantitySignal = true
+    unit = 'Prise'
+    rest = rest.replace(SOFT_QUANTITY_PREFIX, '').trim()
+  } else {
+    const qtyMatch = rest.match(
+      /^(\d+(?:[.,]\d+)?(?:\s*[–-]\s*\d+(?:[.,]\d+)?)?|\d+\/\d+|[½¼¾⅓⅔])\s*(.*)$/
+    )
+    if (qtyMatch) {
+      hasQuantitySignal = true
+      amount = parseFractionOrNumber(qtyMatch[1])
+      rest = qtyMatch[2].trim()
+      for (const [regex, mappedUnit] of UNIT_ALIASES) {
+        const uMatch = rest.match(regex)
+        if (uMatch) {
+          unit = mappedUnit
+          rest = rest.slice(uMatch[0].length).replace(/^[.,:\s]+/, '').trim()
+          break
+        }
       }
     }
   }
 
+  // Extract parenthetical notes like "(Type 405)" or "(weich)"
   let note: string | undefined
   const noteMatch = rest.match(/\(([^)]+)\)/)
   if (noteMatch) {
@@ -84,12 +174,46 @@ export function parseIngredientLine(line: string): IngredientSpec | null {
     rest = rest.replace(noteMatch[0], '').trim()
   }
 
+  // Extract Chefkoch comma-notes like "Butter, weich" or "Zucker, zum Wälzen"
+  const commaIdx = rest.indexOf(',')
+  if (commaIdx > 1) {
+    const afterComma = rest.slice(commaIdx + 1).trim()
+    const beforeComma = rest.slice(0, commaIdx).trim()
+    if (beforeComma.length >= 2 && afterComma.length > 0 && afterComma.length <= 42) {
+      note = note ? `${note}, ${afterComma}` : afterComma
+      rest = beforeComma
+    }
+  }
+
+  // Remove trailing "zum Bestäuben" / "für die Form" preparation hints into note
+  const prepHintMatch = rest.match(/\s+(zum\s+\S+(?:\s+\S+)?|für\s+d(?:ie|en|as)\s+\S+)$/i)
+  if (prepHintMatch) {
+    const hint = prepHintMatch[1].trim()
+    note = note ? `${note}, ${hint}` : hint
+    rest = rest.slice(0, prepHintMatch.index).trim()
+  }
+
   const name = rest.replace(/^[,\-–:\s]+|[,\-–:\s]+$/g, '').trim()
-  if (!name) return null
+  if (!name || name.length < 2) return null
+  if (/^\d+$/.test(name)) return null
+  if (isLikelyNoiseLine(name)) return null
+  if (name.split(/\s+/).length > 6) return null
+
+  const catalogMatch = lookupCatalogItem(name)
+  if (requireSignal && !hasQuantitySignal) {
+    // In strict auto-mode without a "Zutaten" header, only accept short recognized food names
+    if (!catalogMatch || name.split(/\s+/).length > 3) return null
+  }
 
   const meta = inferItemMeta(name)
+  // Preserve specific ingredient names like "Vanillezucker" or "Puderzucker" instead of collapsing to "Zucker"
+  const displayName =
+    meta.catalog && isExactCatalogMatch(name, meta.catalog)
+      ? meta.catalog.name
+      : name.charAt(0).toUpperCase() + name.slice(1)
+
   return {
-    name: meta.catalog?.name ?? name.charAt(0).toUpperCase() + name.slice(1),
+    name: displayName,
     amount,
     unit,
     category: meta.category,
@@ -107,13 +231,31 @@ export interface ImportedRecipeDraft {
   sourceUrl?: string
 }
 
-export function parseRecipeFromText(rawText: string): ImportedRecipeDraft {
-  const lines = rawText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
+function cleanRecipeTitle(raw: string): string {
+  return raw
+    .replace(/^#+\s*/, '')
+    .replace(/^Title:\s*/i, '')
+    .replace(/\s*[|–-]\s*(chefkoch(\.de)?|eatsmarter|simply\s*yummy|backen\.de|lecker\.de|rezept.*)$/i, '')
+    .replace(/\s+von\s+\S+\s*$/i, '')
+    .trim()
+}
 
-  if (lines.length === 0) {
+export function parseRecipeFromText(rawText: string): ImportedRecipeDraft {
+  const rawLines = rawText.split(/\r?\n/)
+  const cleanedLines: Array<{ text: string; isHeading: boolean; wasLinkOnly: boolean }> = []
+
+  for (const raw of rawLines) {
+    const isHeading = /^#{1,3}\s+/.test(raw.trim())
+    const { text, wasLinkOnly } = stripMarkdownNoise(raw)
+    if (!text) continue
+    cleanedLines.push({
+      text: decodeHtmlEntities(text.replace(/^#+\s*/, '')),
+      isHeading,
+      wasLinkOnly,
+    })
+  }
+
+  if (cleanedLines.length === 0) {
     return {
       title: 'Neues Gericht',
       subtitle: 'Importiertes Rezept',
@@ -124,58 +266,164 @@ export function parseRecipeFromText(rawText: string): ImportedRecipeDraft {
     }
   }
 
+  const hasExplicitIngredientsHeader = cleanedLines.some(
+    (l) => !l.wasLinkOnly && /^(zutaten|einkaufsliste|ingredients)\b[:\s]*$/i.test(l.text)
+  )
+
   let title = 'Importiertes Gericht'
+  let titleFound = false
   let defaultServings = 4
   let prepMinutes = 25
   const ingredients: IngredientSpec[] = []
   const steps: string[] = []
-  let mode: 'auto' | 'ingredients' | 'steps' = 'auto'
+  let mode: 'header' | 'auto' | 'ingredients' | 'steps' = hasExplicitIngredientsHeader
+    ? 'header'
+    : 'auto'
 
-  lines.forEach((line, idx) => {
+  // Pick a clean title from the top lines (prefer markdown H1 or first clean non-nav line)
+  const headingCandidate = cleanedLines.find(
+    (l) =>
+      l.isHeading &&
+      !l.wasLinkOnly &&
+      !isLikelyNoiseLine(l.text) &&
+      !/^(zutaten|zubereitung|anleitung|ingredients|instructions)\b/i.test(l.text) &&
+      l.text.length >= 3 &&
+      l.text.length <= 75
+  )
+  if (headingCandidate) {
+    title = cleanRecipeTitle(headingCandidate.text)
+    titleFound = true
+  }
+
+  for (let i = 0; i < cleanedLines.length; i++) {
+    const entry = cleanedLines[i]
+    const line = entry.text
     const lower = line.toLowerCase()
-    if (/^(#+\s*)?(zutaten|einkaufsliste|ingredients)\b[:\s]*$/i.test(lower)) {
+
+    // Section transitions
+    if (/^(zutaten|ingredients)(\s+für\s+.+)?\s*:?$/i.test(lower) && !entry.wasLinkOnly) {
+      const inlineServ = lower.match(/(\d+)\s*(personen|portionen|pers\.?|servings)/)
+      if (inlineServ) {
+        defaultServings = Math.max(1, Math.min(12, Number(inlineServ[1])))
+      }
       mode = 'ingredients'
-      return
+      continue
     }
-    if (/^(#+\s*)?(zubereitung|anleitung|schritte|instructions|so geht)/i.test(lower)) {
+
+    if (/^(zubereitung|anleitung|schritte|instructions|so\s+geht'?s?)\s*:?$/i.test(lower) && !entry.wasLinkOnly) {
       mode = 'steps'
-      return
+      continue
     }
 
-    const servMatch = lower.match(/(\d+)\s*(personen|portionen|pers\.?|servings)/)
-    const timeMatch = lower.match(/(\d+)\s*(min\.?|minuten)/)
-    if (servMatch) {
-      defaultServings = Math.max(1, Math.min(12, Number(servMatch[1])))
-    }
-    if (timeMatch && line.length < 40) {
-      prepMinutes = Math.max(5, Math.min(180, Number(timeMatch[1])))
-    }
-    if ((servMatch && line.length < 36) || (timeMatch && line.length < 40)) {
-      return
+    if ((mode === 'ingredients' || mode === 'steps') && STOP_SECTION_RE.test(lower)) {
+      if (ingredients.length > 0 || steps.length > 0) {
+        break
+      }
+      continue
     }
 
-    if (idx === 0 && !/^\d/.test(line) && line.length <= 80) {
-      title = line.replace(/^#+\s*/, '').replace(/^Title:\s*/i, '').trim()
-      return
+    // Extract servings & prep time anywhere before steps
+    if (mode !== 'steps') {
+      const servMatch = lower.match(/(\d+)\s*(personen|portionen|pers\.?|servings)/)
+      const timeMatch = lower.match(/(?:arbeitszeit|gesamtzeit|zeit)?\s*(?:ca\.?\s*)?(\d+)\s*(min\.?|minuten)/)
+      if (servMatch) {
+        defaultServings = Math.max(1, Math.min(12, Number(servMatch[1])))
+      }
+      if (timeMatch && line.length < 48) {
+        prepMinutes = Math.max(5, Math.min(180, Number(timeMatch[1])))
+      }
+      if ((servMatch && line.length < 40) || (timeMatch && line.length < 48)) {
+        continue
+      }
+    }
+
+    if (entry.wasLinkOnly) continue
+
+    // Fallback title detection from first clean line before Zutaten
+    if (
+      !titleFound &&
+      (mode === 'header' || (mode === 'auto' && i <= 3)) &&
+      !/^\d/.test(line) &&
+      !isLikelyNoiseLine(line) &&
+      !INGREDIENT_SUBHEADING_RE.test(line) &&
+      line.length >= 3 &&
+      line.length <= 75 &&
+      !/[.!?]$/.test(line)
+    ) {
+      const cleanedTitle = cleanRecipeTitle(line)
+      if (cleanedTitle.length >= 3) {
+        title = cleanedTitle
+        titleFound = true
+        continue
+      }
+    }
+
+    // In header mode (we know a "Zutaten" heading comes later), NEVER parse pre-header text as ingredients!
+    if (mode === 'header') {
+      continue
     }
 
     if (mode === 'steps') {
-      const cleanStep = line.replace(/^[-*]\s*|\d+[.)]\s*/, '').trim()
-      if (cleanStep) steps.push(cleanStep)
-      return
-    }
-    if (mode === 'ingredients') {
-      const parsed = parseIngredientLine(line)
-      if (parsed) ingredients.push(parsed)
-      return
+      if (isLikelyNoiseLine(line)) continue
+      const cleanStep = line.replace(/^[-•*]\s*|\d+[.)]\s*/, '').trim()
+      if (cleanStep.length >= 12) {
+        steps.push(cleanStep)
+      }
+      continue
     }
 
-    if (line.length > 75 && /[.!?]$/.test(line)) {
-      steps.push(line.replace(/^\d+[.)]\s*/, ''))
-    } else {
+    if (mode === 'ingredients') {
+      if (INGREDIENT_SUBHEADING_RE.test(line)) continue
+
+      // Handle Chefkoch 2-line split: line i = "250 g", line i+1 = "Mehl"
+      if (isStandaloneQuantityLine(line) && i + 1 < cleanedLines.length) {
+        const nextLine = cleanedLines[i + 1].text
+        if (
+          !cleanedLines[i + 1].wasLinkOnly &&
+          !INGREDIENT_SUBHEADING_RE.test(nextLine) &&
+          !STOP_SECTION_RE.test(nextLine.toLowerCase()) &&
+          !/^(zubereitung|anleitung)\b/i.test(nextLine)
+        ) {
+          const combined = parseIngredientLine(`${line} ${nextLine}`)
+          if (combined) {
+            ingredients.push(combined)
+            i++
+            continue
+          }
+        }
+      }
+
       const parsed = parseIngredientLine(line)
       if (parsed) ingredients.push(parsed)
+      continue
     }
+
+    // Auto mode (no explicit "Zutaten" heading in pasted text): be strict!
+    if (line.length > 75 && /[.!?]$/.test(line)) {
+      if (!isLikelyNoiseLine(line)) {
+        steps.push(line.replace(/^\d+[.)]\s*/, ''))
+      }
+    } else if (isStandaloneQuantityLine(line) && i + 1 < cleanedLines.length) {
+      const combined = parseIngredientLine(`${line} ${cleanedLines[i + 1].text}`, {
+        requireSignal: true,
+      })
+      if (combined) {
+        ingredients.push(combined)
+        i++
+      }
+    } else {
+      const parsed = parseIngredientLine(line, { requireSignal: true })
+      if (parsed) ingredients.push(parsed)
+    }
+  }
+
+  // Deduplicate identical consecutive noise or exact duplicates
+  const seenKeys = new Set<string>()
+  const uniqueIngredients = ingredients.filter((ing) => {
+    const sig = `${ing.name.toLowerCase()}|${ing.amount}|${ing.unit}`
+    if (seenKeys.has(sig)) return false
+    seenKeys.add(sig)
+    return true
   })
 
   return {
@@ -183,7 +431,7 @@ export function parseRecipeFromText(rawText: string): ImportedRecipeDraft {
     subtitle: 'Aus Text importiert — frei anpassbar',
     prepMinutes,
     defaultServings,
-    ingredients,
+    ingredients: uniqueIngredients,
     steps: steps.length > 0 ? steps : ['Zutaten vorbereiten und nach Geschmack zubereiten.'],
   }
 }
@@ -202,7 +450,7 @@ function collectInstructionSteps(rawInstructions: unknown, out: string[]): void 
     const parts = decodeHtmlEntities(rawInstructions.replace(/<[^>]+>/g, '\n'))
       .split(/\r?\n/)
       .map((s) => s.trim())
-      .filter(Boolean)
+      .filter((s) => s.length >= 6)
     out.push(...parts)
     return
   }
@@ -255,14 +503,19 @@ export function extractRecipeFromJsonLd(html: string, url: string): ImportedReci
       const recipeObj = findRecipeObject(parsed)
       if (!recipeObj) continue
 
-      const title = decodeHtmlEntities(String(recipeObj.name ?? 'Importiertes Rezept'))
+      const title = cleanRecipeTitle(decodeHtmlEntities(String(recipeObj.name ?? 'Importiertes Rezept')))
       const description = decodeHtmlEntities(
         String(recipeObj.description ?? 'Aus dem Internet importiert')
       ).slice(0, 95)
       const rawYield = Array.isArray(recipeObj.recipeYield)
         ? recipeObj.recipeYield[0]
         : recipeObj.recipeYield
-      const yieldNum = Number(String(rawYield ?? '4').match(/\d+/)?.[0] ?? 4)
+      const yieldStr = String(rawYield ?? '4')
+      const yieldNum = Number(yieldStr.match(/\d+/)?.[0] ?? 4)
+      const sensibleServings = /stück|stueck|plätzchen|kekse/i.test(yieldStr) && yieldNum > 12
+        ? 4
+        : Math.max(1, Math.min(12, yieldNum))
+
       const prepMinutes = parseIsoDurationMinutes(
         String(recipeObj.totalTime ?? recipeObj.cookTime ?? recipeObj.prepTime ?? '')
       )
@@ -270,7 +523,7 @@ export function extractRecipeFromJsonLd(html: string, url: string): ImportedReci
         ? recipeObj.recipeIngredient.map(String)
         : []
       const ingredients = rawIngredients
-        .map(parseIngredientLine)
+        .map((line) => parseIngredientLine(line))
         .filter((x): x is IngredientSpec => Boolean(x))
 
       const steps: string[] = []
@@ -280,7 +533,7 @@ export function extractRecipeFromJsonLd(html: string, url: string): ImportedReci
         title,
         subtitle: description || 'Aus dem Internet importiert',
         prepMinutes,
-        defaultServings: Math.max(1, Math.min(12, yieldNum)),
+        defaultServings: sensibleServings,
         ingredients,
         steps: steps.length > 0 ? steps : ['Zutaten nach Anleitung zubereiten.'],
         sourceUrl: url,
@@ -335,13 +588,13 @@ export async function importRecipeFromUrl(url: string): Promise<ImportedRecipeDr
     // Proceed to text-reader fallback
   }
 
-  // 3. Markdown reader fallback for pages without JSON-LD
+  // 3. Markdown reader fallback with strict Zutaten/Zubereitung anchoring
   try {
     const readerRes = await fetchWithTimeout(`https://r.jina.ai/${cleanUrl}`, 6500)
     if (readerRes.ok) {
       const text = await readerRes.text()
       const draft = parseRecipeFromText(text)
-      if (draft.ingredients.length >= 2) {
+      if (draft.ingredients.length >= 2 && draft.ingredients.length <= 40) {
         return { ...draft, sourceUrl: cleanUrl }
       }
     }
@@ -350,6 +603,6 @@ export async function importRecipeFromUrl(url: string): Promise<ImportedRecipeDr
   }
 
   throw new Error(
-    'Diese Seite blockiert den automatischen Abruf. Kopiere einfach Zutaten & Text kurz in den Tab „Text-Import“ — das klappt bei jedem Rezept sofort!'
+    'Diese Seite blockiert den automatischen Abruf. Markiere auf der Seite einfach Zutaten + Zubereitung und füge sie im Tab „Text-Import“ ein — Navigations-Müll wird automatisch herausgefiltert!'
   )
 }

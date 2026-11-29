@@ -13,6 +13,7 @@ import {
   ShoppingCart,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react'
 import {
   CATEGORIES,
@@ -41,6 +42,7 @@ import {
   formatPerWeek,
   getRecentUniquePurchases,
   getSmartRestockSuggestions,
+  getWeeklyBasicsRecommendations,
 } from '../utils/tracker'
 import { ItemIcon } from './ItemIcon'
 import {
@@ -185,6 +187,18 @@ export function ShoppingList({
     () => getRecentUniquePurchases(purchaseHistory, items, 10),
     [purchaseHistory, items]
   )
+
+  const [dismissedCurationKeys, setDismissedCurationKeys] = useState<string[]>([])
+
+  const basicsCuration = useMemo(() => {
+    const raw = getWeeklyBasicsRecommendations(purchaseHistory, weeklyBasics)
+    const dismissed = new Set(dismissedCurationKeys)
+    return {
+      ...raw,
+      toAdd: raw.toAdd.filter((s) => !dismissed.has(`add:${s.normalizedKey}`)),
+      toRemove: raw.toRemove.filter((s) => !dismissed.has(`rem:${s.basicId}`)),
+    }
+  }, [purchaseHistory, weeklyBasics, dismissedCurationKeys])
 
   const openKeys = useMemo(
     () => new Set(items.filter((i) => !i.checked).map((i) => i.normalizedKey)),
@@ -738,8 +752,95 @@ export function ShoppingList({
       <p className="muted-note" style={{ marginTop: -4, marginBottom: 12 }}>
         {editBasicsMode
           ? 'Tippe eine Kachel an, um Name, Menge, Laden oder Details zu bearbeiten oder zu löschen.'
-          : 'Frühstück, Abendbrot & Haushalt (isoliert von Rezepten) — 1 Tipp setzt den Artikel direkt auf die Liste.'}
+          : 'Alles, was ihr alle 1–2 Wochen unabhängig von Gerichten kauft — 1 Tipp setzt es auf die Liste.'}
       </p>
+
+      {/* Smart Wochen-Basics Curation (Add frequent 1-2 week staples / Remove rarely bought ones) */}
+      {(basicsCuration.toAdd.length > 0 || basicsCuration.toRemove.length > 0) && (
+        <div className="basics-curation-card">
+          {basicsCuration.toAdd.length > 0 && (
+            <div className="basics-curation-group">
+              <div className="basics-curation-title">
+                <Sparkles size={14} color="var(--sage)" />
+                <span>Häufig gekauft (alle 1–2 Wo.) — zu Wochen-Basics hinzufügen?</span>
+              </div>
+              <div className="basics-curation-list">
+                {basicsCuration.toAdd.map((s) => (
+                  <div key={s.normalizedKey} className="curation-pill add-pill">
+                    <ItemIcon name={s.itemName} fallback={s.icon} size={18} />
+                    <span className="curation-pill-name">{s.itemName}</span>
+                    <span className="curation-pill-meta">Ø {formatPerWeek(s.perWeek)}</span>
+                    <button
+                      type="button"
+                      className="btn btn-sage btn-sm curation-action-btn"
+                      onClick={() => {
+                        const meta = inferItemMeta(s.itemName, s.category)
+                        onSaveBasicItem({
+                          id: createId(`basic-${s.normalizedKey}`),
+                          name: s.itemName,
+                          amount: meta.catalog?.defaultAmount ?? 1,
+                          unit: s.unit ?? meta.catalog?.defaultUnit ?? 'Stk',
+                          category: s.category,
+                          store: meta.store,
+                          icon: meta.icon,
+                        })
+                      }}
+                    >
+                      <Plus size={12} /> Aufnehmen
+                    </button>
+                    <button
+                      type="button"
+                      className="curation-dismiss-btn"
+                      aria-label={`${s.itemName} Vorschlag ausblenden`}
+                      onClick={() =>
+                        setDismissedCurationKeys((prev) => [...prev, `add:${s.normalizedKey}`])
+                      }
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {basicsCuration.toRemove.length > 0 && (
+            <div className="basics-curation-group">
+              <div className="basics-curation-title">
+                <Trash2 size={14} color="var(--ochre)" />
+                <span>Selten gekauft (&gt; 2 Wo.) — aus Wochen-Basics aufräumen?</span>
+              </div>
+              <div className="basics-curation-list">
+                {basicsCuration.toRemove.map((s) => (
+                  <div key={s.basicId} className="curation-pill remove-pill">
+                    <ItemIcon name={s.name} fallback={s.icon} size={18} />
+                    <span className="curation-pill-name">{s.name}</span>
+                    <span className="curation-pill-meta">{s.reason}</span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm curation-action-btn"
+                      onClick={() => onDeleteBasicItem(s.basicId)}
+                    >
+                      Entfernen
+                    </button>
+                    <button
+                      type="button"
+                      className="curation-dismiss-btn"
+                      title="Behalten"
+                      aria-label={`${s.name} behalten`}
+                      onClick={() =>
+                        setDismissedCurationKeys((prev) => [...prev, `rem:${s.basicId}`])
+                      }
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="tile-grid" style={{ marginBottom: 18 }}>
         {weeklyBasics.map((entry) => {

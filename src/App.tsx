@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import {
+  Bell,
   CalendarDays,
   RefreshCw,
   Refrigerator,
   ShoppingBasket,
   Users,
   UtensilsCrossed,
+  X,
 } from 'lucide-react'
 import { DishDetailSheet } from './components/DishDetailSheet'
 import { DishOverview } from './components/DishOverview'
@@ -17,6 +19,7 @@ import { ShoppingList } from './components/ShoppingList'
 import { WeekPlanner } from './components/WeekPlanner'
 import { useSpeisekorbStore } from './store/useSpeisekorbStore'
 import type { MealSlot, PlannedMeal, Recipe, TabId } from './types'
+import { getActiveReminderNow } from './utils/notifications'
 import { getJoinParamsFromUrl } from './utils/sync'
 
 export function App() {
@@ -65,6 +68,7 @@ export function App() {
   })
 
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null)
+  const [dismissedReminderId, setDismissedReminderId] = useState<string | null>(null)
 
   useEffect(() => {
     const onSwUpdate = (e: Event) => {
@@ -76,6 +80,11 @@ export function App() {
   }, [])
 
   const openShoppingCount = store.liveShoppingItems.filter((i) => !i.checked).length
+  const activeReminder =
+    openShoppingCount > 0 ? getActiveReminderNow(store.state.reminders) : null
+  const showReminderBanner = Boolean(
+    activeReminder && activeReminder.id !== dismissedReminderId && activeTab !== 'shopping'
+  )
 
   return (
     <div className="app-shell">
@@ -90,6 +99,36 @@ export function App() {
           >
             <RefreshCw size={13} /> Aktualisieren
           </button>
+        </div>
+      )}
+
+      {/* Active In-App Shopping Reminder Banner */}
+      {showReminderBanner && activeReminder && (
+        <div className="reminder-top-banner" role="status">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <Bell size={15} color="var(--ochre)" />
+            <span>
+              <strong>{activeReminder.label}</strong> · {openShoppingCount} Artikel offen
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => setActiveTab('shopping')}
+            >
+              Zur Liste
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              style={{ width: 28, height: 28 }}
+              aria-label="Erinnerung ausblenden"
+              onClick={() => setDismissedReminderId(activeReminder.id)}
+            >
+              <X size={14} />
+            </button>
+          </div>
         </div>
       )}
 

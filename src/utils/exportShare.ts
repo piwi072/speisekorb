@@ -1,4 +1,4 @@
-import { CATEGORIES, SUPERMARKETS } from '../data/catalog'
+import { CATEGORIES, PLAN_DAY_NAMES, SUPERMARKETS } from '../data/catalog'
 import type {
   AppState,
   CategoryId,
@@ -84,86 +84,99 @@ export function formatShoppingListText(
   return lines.join('\n')
 }
 
-function formatIcsDateLocal(date: Date, hhmm: string): string {
-  const y = date.getFullYear()
-  const m = String(date.getMonth() + 1).padStart(2, '0')
-  const d = String(date.getDate()).padStart(2, '0')
-  const [hh, mm] = hhmm.split(':').map((x) => x.padStart(2, '0'))
-  return `${y}${m}${d}T${hh}${mm}00`
+export interface CalendarDayInfo {
+  dayIndex: number
+  weekdayShort: string
+  weekdayLong: string
+  dayNumber: number
+  dateLabel: string
+  isToday: boolean
 }
 
-export function buildWeekPlanIcs(
+const SHORT_MON_FIRST = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
+
+/**
+ * Generates simple, real calendar days (Monday-first) for the in-app week calendar.
+ */
+export function getWeekCalendarDays(
+  daysCount: number,
+  weekOffset = 0,
+  baseDate = new Date()
+): CalendarDayInfo[] {
+  const today = new Date(baseDate)
+  today.setHours(0, 0, 0, 0)
+  const dayOfWeek = today.getDay() // 0=Sun..6=Sat
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
+
+  const monday = new Date(today)
+  monday.setDate(today.getDate() + diffToMonday + weekOffset * 7)
+
+  const count = Math.max(1, Math.min(14, daysCount))
+  const result: CalendarDayInfo[] = []
+
+  for (let i = 0; i < count; i++) {
+    const d = new Date(monday)
+    d.setDate(monday.getDate() + i)
+    const dd = String(d.getDate()).padStart(2, '0')
+    const mm = String(d.getMonth() + 1).padStart(2, '0')
+    result.push({
+      dayIndex: i,
+      weekdayShort: SHORT_MON_FIRST[i % 7],
+      weekdayLong: i < 7 ? PLAN_DAY_NAMES[i] : `${PLAN_DAY_NAMES[i % 7]} (W2)`,
+      dayNumber: d.getDate(),
+      dateLabel: `${dd}.${mm}.`,
+      isToday: d.getTime() === today.getTime(),
+    })
+  }
+  return result
+}
+
+/**
+ * Formats the current meal plan as clean, readable text for WhatsApp / family chat.
+ */
+export function formatWeekPlanText(
   plannedMeals: PlannedMeal[],
   recipes: Recipe[],
-  householdName = 'Speisekorb',
-  baseDate = new Date()
+  options: {
+    householdName?: string
+    daysCount?: number
+    weekOffset?: number
+    baseDate?: Date
+  } = {}
 ): string {
+  const {
+    householdName = 'Speisekorb',
+    daysCount = 7,
+    weekOffset = 0,
+    baseDate = new Date(),
+  } = options
+
   const recipeMap = new Map(recipes.filter((r) => !r.deletedAt).map((r) => [r.id, r]))
   const active = plannedMeals.filter((m) => !m.deletedAt && !m.cooked)
+  if (active.length === 0) return `📅 Wochenplan (${householdName}): noch keine Gerichte geplant.`
 
-  // Align dayIndex 0 to Monday of current week (or today if flexible)
-  const dayOfWeek = baseDate.getDay() // 0=Sun..6=Sat
-  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
-  const monday = new Date(baseDate)
-  monday.setHours(0, 0, 0, 0)
-  monday.setDate(baseDate.getDate() + diffToMonday)
+  const days = getWeekCalendarDays(daysCount, weekOffset, baseDate)
+  const rangeLabel = `${days[0].dateLabel} – ${days[days.length - 1].dateLabel}`
+  const lines: string[] = [`📅 Wochenplan ${householdName} (${rangeLabel})`]
 
-  const lines = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//Speisekorb//Wochenplan//DE',
-    'CALSCALE:GREGORIAN',
-  ]
+  for (const day of days) {
+    const dayMeals = active.filter((m) => m.dayIndex === day.dayIndex)
+    if (dayMeals.length === 0) continue
+    const items = dayMeals
+      .map((m) => {
+        const r = recipeMap.get(m.recipeId)
+        if (!r) return null
+        return m.isLeftover
+          ? `🍱 Reste: ${r.title}`
+          : `${r.title} (${m.servings} Pers.)`
+      })
+      .filter(Boolean)
+    if (items.length > 0) {
+      lines.push(`• ${day.weekdayShort} ${day.dateLabel}: ${items.join(' · ')}`)
+    }
+  }
 
-  active.forEach((meal, idx) => {
-    const recipe = recipeMap.get(meal.recipeId)
-    if (!recipe) return
-    const eventDay = new Date(monday)
-    eventDay.setDate(monday.getDate() + (meal.dayIndex ?? idx))
-
-    const startHhMm =
-      meal.slot === 'breakfast' ? '08:30' : meal.slot === 'lunch' ? '12:30' : '18:30'
-    const endHhMm =
-      meal.slot === 'breakfast' ? '09:15' : meal.slot === 'lunch' ? '13:15' : '19:30'
-
-    const prefix = meal.isLeftover ? '🍱 Reste: ' : '🍽️ '
-    const summary = `${prefix}${recipe.title} (${meal.servings} Pers.)`
-    const descParts = [
-      `${householdName} · ${meal.isLeftover ? 'Reste vom Vortag (0 Min.)' : `${recipe.prepMinutes} Min.`}`,
-      meal.note ? `Notiz: ${meal.note}` : '',
-      meal.isLeftover
-        ? ''
-        : `Zutaten: ${recipe.ingredients.map((i) => i.name).join(', ')}`,
-    ].filter(Boolean)
-
-    lines.push(
-      'BEGIN:VEVENT',
-      `UID:speisekorb-meal-${meal.id}@speisekorb.app`,
-      `DTSTART:${formatIcsDateLocal(eventDay, startHhMm)}`,
-      `DTEND:${formatIcsDateLocal(eventDay, endHhMm)}`,
-      `SUMMARY:${summary.replace(/[,;]/g, ' ')}`,
-      `DESCRIPTION:${descParts.join('\\n').replace(/[,;]/g, ' ')}`,
-      'END:VEVENT'
-    )
-  })
-
-  lines.push('END:VCALENDAR')
-  return lines.join('\r\n')
-}
-
-export function downloadWeekPlanIcs(
-  plannedMeals: PlannedMeal[],
-  recipes: Recipe[],
-  householdName?: string
-): void {
-  const ics = buildWeekPlanIcs(plannedMeals, recipes, householdName)
-  const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = 'speisekorb-wochenplan.ics'
-  a.click()
-  URL.revokeObjectURL(url)
+  return lines.join('\n')
 }
 
 export function downloadBackupFile(state: AppState): void {

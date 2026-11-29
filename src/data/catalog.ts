@@ -357,7 +357,7 @@ export const GROCERY_CATALOG: CatalogItem[] = [
   // Haushalt & Utensilien (Drogerie / dm)
   { name: 'Spülmittel', category: 'household', store: 'drogerie', icon: '🧴', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['spüli'] },
   { name: 'Spülmaschinen-Tabs', category: 'household', store: 'drogerie', icon: '🫧', defaultUnit: 'Pack.', defaultAmount: 1, keywords: ['tabs'] },
-  { name: 'Küchenrolle', category: 'household', store: 'drogerie', icon: '🧻', defaultUnit: 'Pack.', defaultAmount: 1 },
+  { name: 'Küchenrolle', category: 'household', store: 'supermarket', icon: '🧻', defaultUnit: 'Pack.', defaultAmount: 1 },
   { name: 'Toilettenpapier', category: 'household', store: 'drogerie', icon: '🧻', defaultUnit: 'Pack.', defaultAmount: 1, keywords: ['klopapier'] },
   { name: 'Müllbeutel', category: 'household', store: 'drogerie', icon: '🗑️', defaultUnit: 'Pack.', defaultAmount: 1 },
   { name: 'Backpapier', category: 'household', store: 'drogerie', icon: '📜', defaultUnit: 'Pack.', defaultAmount: 1 },
@@ -415,7 +415,7 @@ export const WEEKLY_BASICS_BOARD: BasicBoardItem[] = [
   { id: 'basic-gurke', name: 'Gurke', amount: 1, unit: 'Stk', category: 'produce', store: 'supermarket', icon: '🥒' },
   { id: 'basic-tomaten', name: 'Tomaten', amount: 500, unit: 'g', category: 'produce', store: 'supermarket', icon: '🍅' },
   { id: 'basic-spueli', name: 'Spülmittel', amount: 1, unit: 'Stk', category: 'household', store: 'drogerie', icon: '🧴' },
-  { id: 'basic-kuechenrolle', name: 'Küchenrolle', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '🧻' },
+  { id: 'basic-kuechenrolle', name: 'Küchenrolle', amount: 1, unit: 'Pack.', category: 'household', store: 'supermarket', icon: '🧻' },
   { id: 'basic-klopapier', name: 'Toilettenpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '🧻' },
   { id: 'basic-backpapier', name: 'Backpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '📜' },
 ]
@@ -443,7 +443,7 @@ export const DEFAULT_BASIC_COLLECTIONS: BasicCollection[] = [
     emoji: '🧽',
     items: [
       { name: 'Spülmittel', amount: 1, unit: 'Stk', category: 'household', store: 'drogerie', icon: '🧴' },
-      { name: 'Küchenrolle', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '🧻' },
+      { name: 'Küchenrolle', amount: 1, unit: 'Pack.', category: 'household', store: 'supermarket', icon: '🧻' },
       { name: 'Toilettenpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '🧻' },
       { name: 'Backpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '📜' },
       { name: 'Müllbeutel', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '🗑️' },

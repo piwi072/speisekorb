@@ -71,20 +71,42 @@ export function migrateAppState(raw: unknown): AppState | null {
   const dismissedAutoKeys = Array.isArray(obj.dismissedAutoKeys) ? obj.dismissedAutoKeys : []
   const rawShopping = Array.isArray(obj.shoppingItems) ? obj.shoppingItems : []
 
-  const shoppingItems =
+  const shoppingItems = (
     obj.version === 2
       ? rawShopping
       : buildSyncedShoppingList(plannedMeals, recipes, pantry, rawShopping, dismissedAutoKeys)
+  ).map((item) =>
+    item.id === 'manual-init-2' && item.store === 'drogerie'
+      ? { ...item, store: 'supermarket' as const }
+      : item
+  )
 
-  const weeklyBasics =
+  const weeklyBasics = (
     Array.isArray(obj.weeklyBasics) && obj.weeklyBasics.length > 0
       ? obj.weeklyBasics
       : WEEKLY_BASICS_BOARD
+  ).map((b) =>
+    b.id === 'basic-kuechenrolle' && !b.updatedAt && b.store === 'drogerie'
+      ? { ...b, store: 'supermarket' as const }
+      : b
+  )
 
-  const basicCollections =
+  const basicCollections = (
     Array.isArray(obj.basicCollections) && obj.basicCollections.length > 0
       ? obj.basicCollections
       : DEFAULT_BASIC_COLLECTIONS
+  ).map((col) =>
+    col.id === 'col-household' && !col.updatedAt
+      ? {
+          ...col,
+          items: col.items.map((it) =>
+            it.name === 'Küchenrolle' && it.store === 'drogerie'
+              ? { ...it, store: 'supermarket' as const }
+              : it
+          ),
+        }
+      : col
+  )
 
   const weekTemplates =
     Array.isArray(obj.weekTemplates) && obj.weekTemplates.length > 0
