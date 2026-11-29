@@ -7,6 +7,7 @@ import type {
   Recipe,
   Unit,
 } from '../types'
+import { callGeminiJson } from './gemini'
 import { createId } from './id'
 import { normalizeKey } from './ingredients'
 
@@ -293,42 +294,12 @@ export async function detectFridgeItemsWithGemini(
   const mimeType = mimeMatch?.[1] ?? 'image/jpeg'
 
   const knownNames = GROCERY_CATALOG.filter((c) => c.isFresh).map((c) => c.name)
-  const prompt = `Erkenne sichtbare Lebensmittel (Obst, Gemüse, Milchprodukte, Fleisch, Eier) auf diesem Foto. Antworte NUR als JSON-Array mit deutschen Namen aus dieser Liste (oder kurzen deutschen Namen falls nicht enthalten): ${knownNames.join(', ')}`
+  const prompt = `Erkenne sichtbare Lebensmittel (Obst, Gemüse, Milchprodukte, Fleisch, Eier, Vorräte) auf diesem Foto. Antworte NUR als JSON-Array mit kurzen deutschen Namen (bevorzugt aus dieser Liste): ${knownNames.join(', ')}`
 
-  const res = await fetch(
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey.trim(),
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: mimeType, data: base64 } },
-            ],
-          },
-        ],
-      }),
-    }
-  )
-
-  if (!res.ok) {
-    throw new Error(
-      'KI-Erkennung fehlgeschlagen — prüfe deinen Gemini API-Key oder tippe Zutaten einfach manuell an.'
-    )
-  }
-
-  const json = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
-  }
-  const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? ''
-  const arrMatch = text.match(/\[[\s\S]*\]/)
-  if (!arrMatch) return []
-  const parsed = JSON.parse(arrMatch[0]) as unknown
-  if (!Array.isArray(parsed)) return []
-  return parsed.map(String).filter(Boolean)
+  const { data } = await callGeminiJson<unknown>(apiKey, [
+    { text: prompt },
+    { inline_data: { mime_type: mimeType, data: base64 } },
+  ])
+  if (!Array.isArray(data)) return []
+  return data.map((x) => String(x).trim()).filter(Boolean)
 }

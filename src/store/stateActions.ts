@@ -129,6 +129,12 @@ export function applySavePlanFromDetail(
   return { ...prev, pantry, plannedMeals, shoppingItems, dismissedAutoKeys }
 }
 
+function toBaseAmount(amount: number, unit: Unit): { baseAmount: number; baseUnit: Unit } {
+  if (unit === 'kg') return { baseAmount: amount * 1000, baseUnit: 'g' }
+  if (unit === 'l') return { baseAmount: amount * 1000, baseUnit: 'ml' }
+  return { baseAmount: amount, baseUnit: unit }
+}
+
 export function applyToggleMealCooked(
   prev: AppState,
   mealId: string,
@@ -150,15 +156,39 @@ export function applyToggleMealCooked(
       const openOnList = new Set(
         prev.shoppingItems.filter((i) => !i.deletedAt && !i.checked).map((i) => i.normalizedKey)
       )
+      const factor = targetMeal.servings / Math.max(1, recipe.defaultServings)
       const learnedSpices: string[] = []
+      const consumedFridgeKeys: string[] = []
+
       for (const ing of recipe.ingredients) {
         const k = normalizeKey(ing.name)
-        if (isLongLastingIngredient(ing.name, ing.category) && !openOnList.has(k)) {
-          learnedSpices.push(k)
+        if (isLongLastingIngredient(ing.name, ing.category)) {
+          if (!openOnList.has(k)) learnedSpices.push(k)
+          continue
+        }
+
+        // Remove consumed ingredients from Kitchen pantry when the meal is cooked
+        if (!targetMeal.isLeftover && prev.pantry.fridgeKeys.includes(k)) {
+          const meta = inferItemMeta(ing.name, ing.category)
+          const pack = meta.catalog?.pack
+          const scaled = toBaseAmount(ing.amount * factor, ing.unit)
+          const isSmallMultiUseAmount = Boolean(
+            pack?.pantryCoversUpTo &&
+              scaled.baseUnit === pack.baseUnit &&
+              scaled.baseAmount <= pack.pantryCoversUpTo
+          )
+          if (!isSmallMultiUseAmount) {
+            consumedFridgeKeys.push(k)
+          }
         }
       }
-      if (learnedSpices.length > 0) {
-        pantry = updatePantryWithTimestamps(prev.pantry, { addDry: learnedSpices }, now)
+
+      if (learnedSpices.length > 0 || consumedFridgeKeys.length > 0) {
+        pantry = updatePantryWithTimestamps(
+          prev.pantry,
+          { addDry: learnedSpices, removeFridge: consumedFridgeKeys },
+          now
+        )
       }
 
       if (!targetMeal.isLeftover) {
@@ -389,9 +419,13 @@ export function applyAddShoppingItem(
   let alreadyOnListNotice = false
 
   const dismissedAutoKeys = prev.dismissedAutoKeys.filter((k) => k !== key)
+
+  // Putting an item on the shopping list means it's needed/empty -> sync out of Kitchen pantry!
+  const removeDry = longLasting && prev.pantry.dryStapleKeys.includes(key) ? [key] : []
+  const removeFridge = prev.pantry.fridgeKeys.includes(key) ? [key] : []
   const pantry =
-    longLasting && prev.pantry.dryStapleKeys.includes(key)
-      ? updatePantryWithTimestamps(prev.pantry, { removeDry: [key] }, now)
+    removeDry.length > 0 || removeFridge.length > 0
+      ? updatePantryWithTimestamps(prev.pantry, { removeDry, removeFridge }, now)
       : prev.pantry
 
   const existingIdx = prev.shoppingItems.findIndex(
@@ -493,11 +527,8 @@ export function applyCompleteShopping(
   for (const item of checked) {
     if (isLongLastingIngredient(item.name, item.category)) {
       addDry.push(item.normalizedKey)
-    } else if (
-      item.category === 'produce' ||
-      item.category === 'dairy' ||
-      item.category === 'meat'
-    ) {
+    } else if (item.category !== 'household' && item.category !== 'drinks') {
+      // All bought edible foods (produce, dairy, meat, bakery, canned, frozen, pantry) appear as "Da" in Kitchen!
       addFridge.push(item.normalizedKey)
     }
   }

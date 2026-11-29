@@ -248,7 +248,7 @@ export function useSpeisekorbStore() {
   const toggleMealCooked = useCallback(
     (mealId: string) => {
       commit((prev) => applyToggleMealCooked(prev, mealId), { undoable: true })
-      showToast('Als gekocht markiert — Gewürze gemerkt!', true)
+      showToast('Als gekocht markiert — Küche & Gewürze aktualisiert!', true)
     },
     [commit, showToast]
   )
@@ -615,10 +615,12 @@ export function useSpeisekorbStore() {
           prev.shoppingItems.filter((i) => !i.deletedAt && !i.checked).map((i) => i.normalizedKey)
         )
         const additions: ShoppingItem[] = []
+        const addedKeys: string[] = []
         for (const entry of col.items) {
           const key = normalizeKey(entry.name)
           if (openKeys.has(key)) continue
           added++
+          addedKeys.push(key)
           const amt = entry.amount ?? 1
           const unit = entry.unit ?? 'Stk'
           additions.push({
@@ -640,14 +642,20 @@ export function useSpeisekorbStore() {
             updatedAt: now,
           })
         }
+        const removeFridge = addedKeys.filter((k) => prev.pantry.fridgeKeys.includes(k))
+        const removeDry = addedKeys.filter((k) => prev.pantry.dryStapleKeys.includes(k))
+        const pantry =
+          removeFridge.length > 0 || removeDry.length > 0
+            ? updatePantryWithTimestamps(prev.pantry, { removeFridge, removeDry }, now)
+            : prev.pantry
         const merged = buildSyncedShoppingList(
           prev.plannedMeals,
           prev.recipes,
-          prev.pantry,
+          pantry,
           [...additions, ...prev.shoppingItems],
           prev.dismissedAutoKeys
         )
-        return { ...prev, shoppingItems: merged }
+        return { ...prev, pantry, shoppingItems: merged }
       })
       if (added > 0) showToast(`${col.name}: ${added} Artikel ergänzt`)
     },

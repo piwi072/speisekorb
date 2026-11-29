@@ -423,6 +423,8 @@ export {
   type KitchenRecipeMatch,
 } from './kitchenMatcher'
 export {
+  importRecipeFromImage,
+  importRecipeFromTextSmart,
   importRecipeFromUrl,
   parseIngredientLine,
   parseRecipeFromText,

@@ -1,4 +1,5 @@
-import type { IngredientSpec, Unit } from '../types'
+import type { BudgetTier, IngredientSpec, Unit } from '../types'
+import { extractRecipeWithGemini } from './gemini'
 import { inferItemMeta, isExactCatalogMatch, lookupCatalogItem } from './ingredients'
 
 const UNIT_ALIASES: Array<[RegExp, Unit]> = [
@@ -226,9 +227,13 @@ export interface ImportedRecipeDraft {
   subtitle: string
   prepMinutes: number
   defaultServings: number
+  proteinGrams?: number
+  tier?: BudgetTier
+  tags?: string[]
   ingredients: IngredientSpec[]
   steps: string[]
   sourceUrl?: string
+  usedAi?: boolean
 }
 
 function cleanRecipeTitle(raw: string): string {
@@ -555,11 +560,28 @@ async function fetchWithTimeout(url: string, timeoutMs = 6500): Promise<Response
   }
 }
 
-export async function importRecipeFromUrl(url: string): Promise<ImportedRecipeDraft> {
+function htmlToReadableText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, '\n')
+    .replace(/<style[\s\S]*?<\/style>/gi, '\n')
+    .replace(/<nav[\s\S]*?<\/nav>/gi, '\n')
+    .replace(/<footer[\s\S]*?<\/footer>/gi, '\n')
+    .replace(/<[^>]+>/g, '\n')
+    .replace(/\n{2,}/g, '\n')
+    .trim()
+}
+
+export async function importRecipeFromUrl(
+  url: string,
+  options: { apiKey?: string } = {}
+): Promise<ImportedRecipeDraft> {
   const cleanUrl = url.trim()
   if (!/^https?:\/\//i.test(cleanUrl)) {
     throw new Error('Bitte gib eine gültige URL ein (beginnend mit https://).')
   }
+
+  const apiKey = options.apiKey?.trim() || ''
+  let fallbackHtml = ''
 
   // 1. Direct browser fetch (works for CORS-enabled sites)
   try {
@@ -568,41 +590,104 @@ export async function importRecipeFromUrl(url: string): Promise<ImportedRecipeDr
       const html = await res.text()
       const extracted = extractRecipeFromJsonLd(html, cleanUrl)
       if (extracted && extracted.ingredients.length > 0) return extracted
+      fallbackHtml = html
     }
   } catch {
-    // Expected for CORS-restricted recipe sites — proceed to CORS-friendly reader
+    // Expected for CORS-restricted recipe sites — proceed to CORS-friendly readers
   }
 
-  // 2. Public CORS-safe JSON-LD HTML wrapper (works for Chefkoch, EatSmarter, WP Recipe blogs, etc.)
-  try {
-    const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(cleanUrl)}`
-    const res = await fetchWithTimeout(proxyUrl, 6500)
-    if (res.ok) {
-      const payload = (await res.json()) as { contents?: string }
-      if (payload.contents) {
-        const extracted = extractRecipeFromJsonLd(payload.contents, cleanUrl)
+  // 2. Public CORS-safe HTML proxies for Schema.org JSON-LD (Chefkoch, EatSmarter, food blogs, etc.)
+  const htmlProxies = [
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(cleanUrl)}`,
+    `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(cleanUrl)}`,
+  ]
+  for (const proxyUrl of htmlProxies) {
+    try {
+      const res = await fetchWithTimeout(proxyUrl, 7000)
+      if (res.ok) {
+        const html = await res.text()
+        const extracted = extractRecipeFromJsonLd(html, cleanUrl)
         if (extracted && extracted.ingredients.length > 0) return extracted
+        if (!fallbackHtml && html.length > 500) fallbackHtml = html
       }
+    } catch {
+      // Try next proxy
     }
-  } catch {
-    // Proceed to text-reader fallback
   }
 
-  // 3. Markdown reader fallback with strict Zutaten/Zubereitung anchoring
+  // 3. Clean Markdown reader (works even on JS-rendered pages, Instagram/blogs, etc.)
+  let pageText = ''
   try {
-    const readerRes = await fetchWithTimeout(`https://r.jina.ai/${cleanUrl}`, 6500)
+    const readerRes = await fetchWithTimeout(`https://r.jina.ai/${cleanUrl}`, 8500)
     if (readerRes.ok) {
-      const text = await readerRes.text()
-      const draft = parseRecipeFromText(text)
-      if (draft.ingredients.length >= 2 && draft.ingredients.length <= 40) {
-        return { ...draft, sourceUrl: cleanUrl }
-      }
+      pageText = await readerRes.text()
     }
   } catch {
-    // Fall through to helpful user guidance
+    // Fall back to stripped HTML if captured above
+  }
+
+  if (!pageText && fallbackHtml) {
+    pageText = htmlToReadableText(fallbackHtml)
+  }
+
+  // 4. If user has Gemini API key configured, let Gemini extract the exact clean German recipe!
+  if (apiKey && pageText.length >= 80) {
+    try {
+      const aiDraft = await extractRecipeWithGemini(apiKey, {
+        text: pageText,
+        sourceUrl: cleanUrl,
+      })
+      if (aiDraft.ingredients.length > 0) {
+        return { ...aiDraft, usedAi: true }
+      }
+    } catch {
+      // Fall through to strict local parser
+    }
+  }
+
+  // 5. Strict local parser fallback
+  if (pageText.length >= 40) {
+    const draft = parseRecipeFromText(pageText)
+    if (draft.ingredients.length >= 2 && draft.ingredients.length <= 40) {
+      return { ...draft, sourceUrl: cleanUrl }
+    }
   }
 
   throw new Error(
-    'Diese Seite blockiert den automatischen Abruf. Markiere auf der Seite einfach Zutaten + Zubereitung und füge sie im Tab „Text-Import“ ein — Navigations-Müll wird automatisch herausgefiltert!'
+    apiKey
+      ? 'Diese Website blockiert den Abruf komplett. Tipp: Mach einfach einen Screenshot vom Rezept und nutze „Foto / Screenshot“ oder kopiere den Text in „Text-Import“!'
+      : 'Diese Seite blockiert den automatischen Abruf. Markiere einfach Zutaten + Zubereitung im Tab „Text-Import“ (oder aktiviere den kostenlosen Gemini-Key unter Haushalt → Admin).'
   )
+}
+
+export async function importRecipeFromTextSmart(
+  rawText: string,
+  apiKey?: string
+): Promise<ImportedRecipeDraft> {
+  const cleanKey = apiKey?.trim() || ''
+  if (cleanKey && rawText.trim().length >= 20) {
+    try {
+      const aiDraft = await extractRecipeWithGemini(cleanKey, { text: rawText })
+      if (aiDraft.ingredients.length > 0) {
+        return { ...aiDraft, usedAi: true }
+      }
+    } catch {
+      // Seamless fallback to instant local parser
+    }
+  }
+  return parseRecipeFromText(rawText)
+}
+
+export async function importRecipeFromImage(
+  imageDataUrl: string,
+  apiKey: string
+): Promise<ImportedRecipeDraft> {
+  const cleanKey = apiKey.trim()
+  if (!cleanKey) {
+    throw new Error(
+      'Für den Foto-/Screenshot-Import bitte einmal den kostenlosen Google AI Studio API-Key unter Haushalt → Einrichtung & Admin eintragen.'
+    )
+  }
+  const aiDraft = await extractRecipeWithGemini(cleanKey, { imageDataUrl })
+  return { ...aiDraft, usedAi: true }
 }

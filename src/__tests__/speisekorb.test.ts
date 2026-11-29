@@ -18,6 +18,7 @@ import {
   getWeekCalendarDays,
   resolveAisleOrder,
 } from '../utils/exportShare'
+import { sanitizeGeminiRecipe } from '../utils/gemini'
 import { buildSyncedShoppingList, inferItemMeta, normalizeKey } from '../utils/ingredients'
 import { mergeAppStates, mergedDiffersFromRemote } from '../utils/merge'
 import { migrateAppState, parseBackupJson, serializeBackup } from '../utils/migrate'
@@ -461,5 +462,72 @@ describe('Speisekorb v2.3 — Import, Templates, Tracker & Backup', () => {
 
     // Cryptographic code generator format check
     expect(generateHouseholdCode()).toMatch(/^[A-Z]+-[A-Z2-9]{6}$/)
+  })
+
+  it('automatically syncs Kitchen pantry with Shopping List additions, completed buys, and cooked meals', () => {
+    let state = createInitialState('KORB-KITCH99')
+    // Butter starts in fridgeKeys
+    expect(state.pantry.fridgeKeys).toContain('butter')
+
+    // 1. Putting Butter on the shopping list removes it from Kitchen (it's empty / needed!)
+    state = applyAddShoppingItem(state, { name: 'Butter', sourceType: 'staple' }, 'Person 1').nextState
+    expect(state.pantry.fridgeKeys).not.toContain('butter')
+
+    // 2. Buying Spaghetti, Hackfleisch, Butter & Küchenrolle -> foods enter Kitchen, Küchenrolle does not
+    const toBuyKeys = new Set(['spaghetti', 'hackfleisch', 'butter', 'kuechenrolle'])
+    state = {
+      ...state,
+      shoppingItems: state.shoppingItems.map((i) =>
+        toBuyKeys.has(i.normalizedKey) ? { ...i, checked: true } : i
+      ),
+    }
+    state = applyCompleteShopping(state, 'Person 1')
+    expect(state.pantry.fridgeKeys).toContain('spaghetti')
+    expect(state.pantry.fridgeKeys).toContain('hackfleisch')
+    expect(state.pantry.fridgeKeys).toContain('butter')
+    expect(state.pantry.fridgeKeys).not.toContain('kuechenrolle')
+
+    // 3. Marking Spaghetti Bolognese as cooked removes consumed Spaghetti & Hackfleisch from Kitchen!
+    const boloMeal = state.plannedMeals.find((m) => m.recipeId === 'spaghetti-bolognese')!
+    state = applyToggleMealCooked(state, boloMeal.id)
+    expect(state.pantry.fridgeKeys).not.toContain('spaghetti')
+    expect(state.pantry.fridgeKeys).not.toContain('hackfleisch')
+
+    // 4. Cooking Pfannkuchen (only 60 g Butter <= 125 g multi-use threshold) keeps Butter in Kitchen!
+    state = applySavePlanFromDetail(
+      state,
+      { recipeId: 'klassische-pfannkuchen', servings: 4, dayIndex: 0, slot: 'main', note: '' },
+      'Person 1'
+    )
+    const pancakeMeal = state.plannedMeals.find((m) => m.recipeId === 'klassische-pfannkuchen')!
+    state = applyToggleMealCooked(state, pancakeMeal.id)
+    expect(state.pantry.fridgeKeys).toContain('butter')
+  })
+
+  it('sanitizes structured Gemini AI recipe responses safely', () => {
+    const draft = sanitizeGeminiRecipe(
+      {
+        title: 'Engelsaugen',
+        subtitle: 'Mürbeteig-Plätzchen mit Gelee',
+        prepMinutes: 30,
+        defaultServings: 4,
+        proteinGrams: 7,
+        tier: 'basic',
+        tags: ['Klassiker', 'UngültigerTag'],
+        ingredients: [
+          { name: 'Mehl', amount: 250, unit: 'gramm', category: 'pantry' },
+          { name: 'Vanillezucker', amount: 1, unit: 'Pck.', category: 'pantry' },
+          { name: 'Butter', amount: 125, unit: 'g', category: 'dairy', note: 'weich' },
+        ],
+        steps: ['Teig kneten und kühlen.', 'Kugeln formen, füllen und backen.'],
+      },
+      'https://www.chefkoch.de/rezepte/engelsaugen'
+    )
+    expect(draft.title).toBe('Engelsaugen')
+    expect(draft.tags).toEqual(['Klassiker'])
+    expect(draft.ingredients[0].unit).toBe('g')
+    expect(draft.ingredients[1].name).toBe('Vanillezucker')
+    expect(draft.ingredients[1].unit).toBe('Pack.')
+    expect(draft.ingredients[2].note).toBe('weich')
   })
 })

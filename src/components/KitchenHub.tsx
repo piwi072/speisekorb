@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import { DRY_DRAWER_STAPLES, GROCERY_CATALOG } from '../data/catalog'
-import type { CookingGoal, PantryInventory, Recipe } from '../types'
+import type { CookingGoal, PantryInventory, Recipe, ShoppingItem } from '../types'
 import {
   buildDynamicFridgeRecipe,
   compressImageFile,
@@ -26,6 +26,7 @@ import { ItemIcon } from './ItemIcon'
 interface KitchenHubProps {
   pantry: PantryInventory
   recipes: Recipe[]
+  openShoppingItems: ShoppingItem[]
   defaultServings: number
   onToggleDryStaple: (name: string) => void
   onToggleFridgeItem: (name: string) => void
@@ -64,6 +65,7 @@ function prettyLabelForKey(key: string): { name: string; icon: string } {
 export function KitchenHub({
   pantry,
   recipes,
+  openShoppingItems,
   defaultServings,
   onToggleDryStaple,
   onToggleFridgeItem,
@@ -86,6 +88,10 @@ export function KitchenHub({
 
   const fridgeSet = useMemo(() => new Set(pantry.fridgeKeys), [pantry.fridgeKeys])
   const drySet = useMemo(() => new Set(pantry.dryStapleKeys), [pantry.dryStapleKeys])
+  const onListSet = useMemo(
+    () => new Set(openShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)),
+    [openShoppingItems]
+  )
 
   const freshGroups = useMemo(() => {
     const fresh = GROCERY_CATALOG.filter((c) => c.isFresh)
@@ -484,14 +490,14 @@ export function KitchenHub({
           </form>
 
           <p className="muted-note" style={{ marginBottom: 14 }}>
-            Grüne Artikel sind <strong>da</strong> (z. B. wenn <strong>Butter</strong> da ist, wird sie für Rezepte nicht unnötig gekauft!). Tippe auf 🛒, wenn etwas leer wird.
+            <strong>Live synchronisiert:</strong> Eingekaufte Lebensmittel erscheinen hier automatisch als <strong>da</strong> — und verschwinden wieder, sobald ihr sie kocht oder auf die Einkaufsliste setzt. Du kannst jederzeit manuell ergänzen oder 🛒 antippen.
           </p>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {extraFridgeItems.length > 0 && (
               <div className="surface-card">
                 <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>
-                  ✨ Eigene &amp; weitere Vorräte zu Hause
+                  📦 Gekaufte &amp; weitere Vorräte zu Hause
                 </h2>
                 <div className="pantry-grid">
                   {extraFridgeItems.map((item) => (
@@ -525,17 +531,20 @@ export function KitchenHub({
                 <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>{grp.title}</h2>
                 <div className="pantry-grid">
                   {grp.items.map((item) => {
-                    const active = fridgeSet.has(normalizeKey(item.name))
+                    const key = normalizeKey(item.name)
+                    const active = fridgeSet.has(key)
+                    const onList = onListSet.has(key)
                     if (!active) {
                       return (
                         <button
                           key={item.name}
                           type="button"
-                          className="pantry-chip"
+                          className={`pantry-chip ${onList ? 'on-list-chip' : ''}`}
                           onClick={() => onToggleFridgeItem(item.name)}
                         >
                           <ItemIcon name={item.name} fallback={item.icon} size={18} />
                           <span>{item.name}</span>
+                          {onList && <span style={{ fontSize: '0.7rem' }}>· 🛒</span>}
                         </button>
                       )
                     }

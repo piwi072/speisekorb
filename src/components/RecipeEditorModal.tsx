@@ -1,15 +1,18 @@
 import { useRef, useState } from 'react'
-import { Camera, Download, FileText, Globe, Plus, Trash2, X } from 'lucide-react'
+import { Camera, Download, FileText, Globe, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { CATEGORIES } from '../data/catalog'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import type { BudgetTier, CategoryId, IngredientSpec, Recipe, Unit } from '../types'
 import { createId } from '../utils/id'
 import {
   compressImageFile,
+  importRecipeFromImage,
+  importRecipeFromTextSmart,
   importRecipeFromUrl,
   inferItemMeta,
-  parseRecipeFromText,
+  type ImportedRecipeDraft,
 } from '../utils/ingredients'
+import { loadGeminiApiKey } from '../utils/sync'
 
 export interface SharedRecipePayload {
   title?: string
@@ -87,8 +90,10 @@ export function RecipeEditorModal({
   onSave,
 }: RecipeEditorModalProps) {
   useEscapeClose(onClose)
+  const geminiKey = loadGeminiApiKey()
+  const hasGemini = Boolean(geminiKey)
   const shareInit = extractSharedUrlAndText(initialShareDraft)
-  const [tab, setTab] = useState<'edit' | 'text' | 'url'>(
+  const [tab, setTab] = useState<'edit' | 'text' | 'url' | 'photo'>(
     initialRecipe ? 'edit' : shareInit.mode
   )
   const [importUrl, setImportUrl] = useState(shareInit.url)
@@ -114,6 +119,30 @@ export function RecipeEditorModal({
   const [stepsText, setStepsText] = useState(initialRecipe?.steps.join('\n') ?? '')
 
   const photoInputRef = useRef<HTMLInputElement | null>(null)
+  const scanPhotoInputRef = useRef<HTMLInputElement | null>(null)
+
+  const applyImportedDraft = (draft: ImportedRecipeDraft, fallbackUrl?: string) => {
+    setTitle(draft.title)
+    setSubtitle(draft.subtitle)
+    setPrepMinutes(draft.prepMinutes)
+    setDefaultServings(draft.defaultServings)
+    if (draft.proteinGrams !== undefined) setProteinGrams(draft.proteinGrams)
+    if (draft.tier) setTier(draft.tier)
+    if (draft.tags && draft.tags.length > 0) setTags(draft.tags)
+    setIngredients(
+      draft.ingredients.length > 0
+        ? draft.ingredients
+        : [{ name: '', amount: 1, unit: 'Stk', category: 'produce' }]
+    )
+    setStepsText(draft.steps.join('\n'))
+    if (draft.sourceUrl || fallbackUrl) {
+      setSourceUrl(draft.sourceUrl ?? fallbackUrl ?? '')
+    }
+    setImportSuccess(
+      `${draft.usedAi ? '✨ KI hat ' : ''}„${draft.title}“ mit ${draft.ingredients.length} Zutaten ausgelesen — prüfe kurz alles & speichere ab!`
+    )
+    setTab('edit')
+  }
 
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -127,21 +156,40 @@ export function RecipeEditorModal({
     e.target.value = ''
   }
 
-  const handleTextImport = () => {
+  const handleRecipeScanPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
     setImportError(null)
-    const draft = parseRecipeFromText(importText)
-    if (draft.ingredients.length === 0) {
-      setImportError('Bitte füge mindestens eine Zutat oder einen Rezepttext ein.')
-      return
+    setImportSuccess(null)
+    setImportLoading(true)
+    try {
+      const compressed = await compressImageFile(file, 960, 0.78)
+      const draft = await importRecipeFromImage(compressed, geminiKey)
+      applyImportedDraft(draft)
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Foto-Import fehlgeschlagen.')
+    } finally {
+      setImportLoading(false)
+      e.target.value = ''
     }
-    setTitle(draft.title)
-    setSubtitle(draft.subtitle)
-    setPrepMinutes(draft.prepMinutes)
-    setDefaultServings(draft.defaultServings)
-    setIngredients(draft.ingredients)
-    setStepsText(draft.steps.join('\n'))
-    setImportSuccess(`${draft.ingredients.length} Zutaten erkannt — prüfe kurz alles & speichere ab.`)
-    setTab('edit')
+  }
+
+  const handleTextImport = async () => {
+    setImportError(null)
+    setImportSuccess(null)
+    setImportLoading(true)
+    try {
+      const draft = await importRecipeFromTextSmart(importText, geminiKey)
+      if (draft.ingredients.length === 0) {
+        setImportError('Bitte füge mindestens eine Zutat oder einen Rezepttext ein.')
+        return
+      }
+      applyImportedDraft(draft)
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Text-Import fehlgeschlagen.')
+    } finally {
+      setImportLoading(false)
+    }
   }
 
   const handleUrlImport = async () => {
@@ -149,20 +197,8 @@ export function RecipeEditorModal({
     setImportSuccess(null)
     setImportLoading(true)
     try {
-      const draft = await importRecipeFromUrl(importUrl)
-      setTitle(draft.title)
-      setSubtitle(draft.subtitle)
-      setPrepMinutes(draft.prepMinutes)
-      setDefaultServings(draft.defaultServings)
-      setIngredients(
-        draft.ingredients.length > 0
-          ? draft.ingredients
-          : [{ name: '', amount: 1, unit: 'Stk', category: 'produce' }]
-      )
-      setStepsText(draft.steps.join('\n'))
-      setSourceUrl(draft.sourceUrl ?? importUrl)
-      setImportSuccess(`„${draft.title}“ mit ${draft.ingredients.length} Zutaten geladen!`)
-      setTab('edit')
+      const draft = await importRecipeFromUrl(importUrl, { apiKey: geminiKey })
+      applyImportedDraft(draft, importUrl)
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Import fehlgeschlagen.')
     } finally {
@@ -251,25 +287,40 @@ export function RecipeEditorModal({
                 className={`segment-btn ${tab === 'edit' ? 'active' : ''}`}
                 onClick={() => setTab('edit')}
               >
-                <Plus size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+                <Plus size={14} style={{ verticalAlign: '-2px', marginRight: 3 }} />
                 Editor
-              </button>
-              <button
-                type="button"
-                className={`segment-btn ${tab === 'text' ? 'active' : ''}`}
-                onClick={() => setTab('text')}
-              >
-                <FileText size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />
-                Text-Import
               </button>
               <button
                 type="button"
                 className={`segment-btn ${tab === 'url' ? 'active' : ''}`}
                 onClick={() => setTab('url')}
               >
-                <Globe size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+                <Globe size={14} style={{ verticalAlign: '-2px', marginRight: 3 }} />
                 Link
               </button>
+              <button
+                type="button"
+                className={`segment-btn ${tab === 'text' ? 'active' : ''}`}
+                onClick={() => setTab('text')}
+              >
+                <FileText size={14} style={{ verticalAlign: '-2px', marginRight: 3 }} />
+                Text
+              </button>
+              <button
+                type="button"
+                className={`segment-btn ${tab === 'photo' ? 'active' : ''}`}
+                onClick={() => setTab('photo')}
+              >
+                <Camera size={14} style={{ verticalAlign: '-2px', marginRight: 3 }} />
+                Foto
+              </button>
+            </div>
+          )}
+
+          {!initialRecipe && tab !== 'edit' && hasGemini && (
+            <div className="ai-active-badge">
+              <Sparkles size={13} />
+              <span>Gemini KI aktiv — liest Rezepte, Mengen &amp; Schritte automatisch sauber aus</span>
             </div>
           )}
 
@@ -306,7 +357,7 @@ export function RecipeEditorModal({
           {tab === 'text' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <p className="muted-note">
-                Der schnellste Weg für 100 % aller Rezepte (Chefkoch, Instagram, WhatsApp, Kochbuch): Text reinkopieren, Mengen & Abteilungen werden automatisch erkannt und lassen sich direkt überarbeiten.
+                Kopiere Text von Chefkoch, Instagram, WhatsApp oder aus einem Kochbuch hier rein — {hasGemini ? 'Gemini KI liest daraus ein sauberes Gericht ohne Webseiten-Müll.' : 'Mengen & Abteilungen werden automatisch erkannt (Webseiten-Müll wird gefiltert).'}
               </p>
               <textarea
                 rows={9}
@@ -318,11 +369,15 @@ export function RecipeEditorModal({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={!importText.trim()}
+                disabled={importLoading || !importText.trim()}
                 onClick={handleTextImport}
               >
-                <FileText size={16} />
-                Zutaten erkennen &amp; überarbeiten
+                {hasGemini ? <Sparkles size={16} /> : <FileText size={16} />}
+                {importLoading
+                  ? 'KI liest Rezept aus…'
+                  : hasGemini
+                    ? 'Mit KI auslesen & überarbeiten'
+                    : 'Zutaten erkennen & überarbeiten'}
               </button>
             </div>
           )}
@@ -330,14 +385,14 @@ export function RecipeEditorModal({
           {tab === 'url' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <p className="muted-note">
-                Liest Rezeptdaten (Schema.org / Rezepttext) automatisch aus Chefkoch, Food-Blogs &amp; Co. aus — oder teile Rezepte auf dem Handy direkt über <em>„Teilen → Speisekorb“</em>.
+                Liest Rezepte von Chefkoch, Food-Blogs &amp; Co. per Schema.org {hasGemini ? '+ Gemini KI ' : ''}aus — oder teile sie am Handy direkt über <em>„Teilen → Speisekorb“</em>.
               </p>
               <label className="form-field">
                 <span className="form-label">Rezept-URL</span>
                 <input
                   type="url"
                   className="text-input"
-                  placeholder="https://..."
+                  placeholder="https://www.chefkoch.de/rezepte/..."
                   value={importUrl}
                   onChange={(e) => setImportUrl(e.target.value)}
                 />
@@ -348,9 +403,38 @@ export function RecipeEditorModal({
                 disabled={importLoading || !importUrl.trim()}
                 onClick={handleUrlImport}
               >
-                <Download size={16} />
-                {importLoading ? 'Lese Seite…' : 'Link laden & überarbeiten'}
+                {hasGemini ? <Sparkles size={16} /> : <Download size={16} />}
+                {importLoading ? 'Lese Rezeptseite…' : 'Link laden & überarbeiten'}
               </button>
+            </div>
+          )}
+
+          {tab === 'photo' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <p className="muted-note">
+                Fotografiere eine Kochbuchseite oder wähle einen Screenshot (z. B. von Instagram, TikTok oder Chefkoch) — Gemini KI baut daraus direkt das komplette Gericht mit Zutaten &amp; Schritten!
+              </p>
+              <input
+                ref={scanPhotoInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={handleRecipeScanPhoto}
+              />
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={importLoading}
+                onClick={() => scanPhotoInputRef.current?.click()}
+              >
+                <Camera size={16} />
+                {importLoading ? 'KI liest Foto aus…' : 'Rezept-Foto oder Screenshot wählen'}
+              </button>
+              {!hasGemini && (
+                <p className="muted-note">
+                  Hinweis: Hinterlege dafür einmal deinen kostenlosen Google AI Studio API-Key unter <strong>Haushalt → Einrichtung &amp; Admin</strong>.
+                </p>
+              )}
             </div>
           )}
 

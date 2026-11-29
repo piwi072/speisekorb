@@ -283,6 +283,7 @@ export function App() {
           <KitchenHub
             pantry={store.state.pantry}
             recipes={store.liveRecipes}
+            openShoppingItems={store.liveShoppingItems}
             defaultServings={store.state.settings.peopleCount}
             onToggleDryStaple={store.toggleDryStaple}
             onToggleFridgeItem={store.toggleFridgeItem}

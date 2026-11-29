@@ -24,6 +24,7 @@ import {
 import { WEEKDAYS_SHORT } from '../data/catalog'
 import type { AppState, HouseholdMember, ReminderSetting } from '../types'
 import { downloadBackupFile } from '../utils/exportShare'
+import { testGeminiApiKey } from '../utils/gemini'
 import { createId } from '../utils/id'
 import { formatEuro } from '../utils/ingredients'
 import { shareTextOrCopy } from '../utils/notifications'
@@ -93,6 +94,11 @@ export function HouseholdHub({
   const [sbUrl, setSbUrl] = useState(existingCfg?.url ?? '')
   const [sbKey, setSbKey] = useState(existingCfg?.anonKey ?? '')
   const [geminiKey, setGeminiKey] = useState(() => loadGeminiApiKey())
+  const [geminiTesting, setGeminiTesting] = useState(false)
+  const [geminiTestStatus, setGeminiTestStatus] = useState<{
+    ok: boolean
+    message: string
+  } | null>(null)
   const backupFileRef = useRef<HTMLInputElement | null>(null)
 
   const stapleInsights = useMemo(
@@ -129,11 +135,34 @@ export function HouseholdHub({
 
   const handleSaveGemini = () => {
     saveGeminiApiKey(geminiKey)
+    setGeminiTestStatus(null)
     onNotifyToast(
       geminiKey.trim()
-        ? 'KI-Fotoerkennung für Kühlschrank-Fotos aktiviert!'
-        : 'KI-Key entfernt (Foto-Ansicht bleibt aktiv).'
+        ? 'Gemini KI aktiviert (Kühlschrank-Foto + Rezept-Import)!'
+        : 'KI-Key entfernt.'
     )
+  }
+
+  const handleTestGemini = async () => {
+    if (!geminiKey.trim()) return
+    saveGeminiApiKey(geminiKey)
+    setGeminiTesting(true)
+    setGeminiTestStatus(null)
+    try {
+      const res = await testGeminiApiKey(geminiKey)
+      setGeminiTestStatus({
+        ok: true,
+        message: `✓ Verbunden (${res.model}) — Foto- & Rezept-KI bereit!`,
+      })
+      onNotifyToast('Gemini KI erfolgreich getestet!')
+    } catch (err) {
+      setGeminiTestStatus({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Verbindung fehlgeschlagen.',
+      })
+    } finally {
+      setGeminiTesting(false)
+    }
   }
 
   const handleBackupImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -161,7 +190,7 @@ export function HouseholdHub({
         </div>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <span className="tier-tag">v2.4</span>
+          <span className="tier-tag">v2.5</span>
           <button
             type="button"
             id="btn-theme-toggle"
@@ -539,23 +568,44 @@ export function HouseholdHub({
             <div className="admin-box">
               <strong style={{ fontSize: '0.9rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Sparkles size={15} color="var(--sage)" />
-                Optional: KI-Fotoerkennung für Kühlschrank-Fotos (0 €)
+                Gemini KI (Kühlschrank-Foto + Rezept-Import, 0 €)
               </strong>
               <p className="muted-note">
-                Optionaler kostenloser Google AI Studio API-Key (bleibt lokal auf diesem Gerät). Damit erkennt der Tab <em>Küche</em> Obst, Gemüse &amp; Milchprodukte automatisch auf deinen Kühlschrank-Fotos.
+                Die kostenlose Stufe von Google AI Studio reicht völlig aus (bleibt lokal auf diesem Gerät). Aktiviert automatische <strong>Kühlschrank-Fotoerkennung</strong> sowie <strong>KI-Rezept-Import</strong> per Link, Text oder Kochbuch-/Screenshot-Foto.
               </p>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <input
                   type="password"
                   className="text-input"
-                  placeholder="Gemini API-Key (optional)"
+                  style={{ flex: 1, minWidth: 180 }}
+                  placeholder="Google AI Studio API-Key"
                   value={geminiKey}
                   onChange={(e) => setGeminiKey(e.target.value)}
                 />
                 <button type="button" className="btn btn-secondary btn-sm" onClick={handleSaveGemini}>
                   Speichern
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-sage btn-sm"
+                  disabled={geminiTesting || !geminiKey.trim()}
+                  onClick={handleTestGemini}
+                >
+                  {geminiTesting ? 'Prüfe…' : 'KI testen'}
+                </button>
               </div>
+              {geminiTestStatus && (
+                <p
+                  style={{
+                    margin: 0,
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    color: geminiTestStatus.ok ? 'var(--sage)' : 'var(--terracotta)',
+                  }}
+                >
+                  {geminiTestStatus.message}
+                </p>
+              )}
             </div>
 
             <div className="admin-box">
