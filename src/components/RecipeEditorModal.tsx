@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Camera, Download, FileText, Globe, Plus, Trash2, X } from 'lucide-react'
 import { CATEGORIES } from '../data/catalog'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import type { BudgetTier, CategoryId, IngredientSpec, Recipe, Unit } from '../types'
 import {
   compressImageFile,
@@ -52,6 +53,7 @@ const TAG_SUGGESTIONS = [
 ]
 
 export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEditorModalProps) {
+  useEscapeClose(onClose)
   const [tab, setTab] = useState<'edit' | 'text' | 'url'>('edit')
   const [importUrl, setImportUrl] = useState('')
   const [importText, setImportText] = useState('')

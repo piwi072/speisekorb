@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { PLAN_DAY_NAMES } from '../data/catalog'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import type {
   MealMode,
   MealSlot,
@@ -23,8 +24,9 @@ import type {
   Recipe,
   ShoppingItem,
 } from '../types'
-import { formatAmount, isLongLastingIngredient, normalizeKey } from '../utils/ingredients'
+import { formatAmount, inferItemMeta, isLongLastingIngredient, normalizeKey } from '../utils/ingredients'
 import { DishCover } from './DishCover'
+import { ItemIcon } from './ItemIcon'
 
 interface DishDetailSheetProps {
   recipe: Recipe
@@ -44,9 +46,9 @@ interface DishDetailSheetProps {
     slot: MealSlot
     note: string
     ownedIngredientKeys?: string[]
+    fridgeKeysToRemove?: string[]
   }) => void
   onRemovePlan: (mealId: string) => void
-  onToggleFridgeItem: (ingredientName: string) => void
   onToggleDryStaple: (ingredientName: string) => void
   onToggleFavorite: (recipeId: string) => void
   onEditRecipe: (recipe: Recipe) => void
@@ -77,6 +79,7 @@ export function DishDetailSheet({
   onEditRecipe,
   onDeleteRecipe,
 }: DishDetailSheetProps) {
+  useEscapeClose(onClose)
   const [servings, setServings] = useState(existingPlan?.servings ?? defaultServings)
   const [dayIndex, setDayIndex] = useState(existingPlan?.dayIndex ?? 0)
   const [slot, setSlot] = useState<MealSlot>(
@@ -88,16 +91,23 @@ export function DishDetailSheet({
           : 'dinner')
   )
   const [note, setNote] = useState(existingPlan?.note ?? '')
-  const [ownedKeys, setOwnedKeys] = useState<string[]>(existingPlan?.ownedIngredientKeys ?? [])
-  const [viewMode, setViewMode] = useState<'plan' | 'cook'>('plan')
-  const [doneSteps, setDoneSteps] = useState<number[]>([])
-
   const drySet = useMemo(() => new Set(pantry.dryStapleKeys), [pantry.dryStapleKeys])
   const fridgeSet = useMemo(() => new Set(pantry.fridgeKeys), [pantry.fridgeKeys])
   const onListSet = useMemo(
     () => new Set(openShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)),
     [openShoppingItems]
   )
+  const [ownedKeys, setOwnedKeys] = useState<string[]>(() => {
+    const initial = new Set(existingPlan?.ownedIngredientKeys ?? [])
+    for (const ing of recipe.ingredients) {
+      if (isLongLastingIngredient(ing.name, ing.category)) continue
+      const k = normalizeKey(ing.name)
+      if (fridgeSet.has(k) && !onListSet.has(k)) initial.add(k)
+    }
+    return Array.from(initial)
+  })
+  const [viewMode, setViewMode] = useState<'plan' | 'cook'>('plan')
+  const [doneSteps, setDoneSteps] = useState<number[]>([])
   const factor = servings / Math.max(1, recipe.defaultServings)
 
   const toggleStep = (idx: number) => {
@@ -288,10 +298,10 @@ export function DishDetailSheet({
                     const key = normalizeKey(ing.name)
                     const isSpice = isLongLastingIngredient(ing.name, ing.category)
                     const inDry = drySet.has(key)
-                    const inFridge = fridgeSet.has(key)
                     const ownedThisMeal = ownedKeys.includes(key)
                     const onList = onListSet.has(key)
-                    const have = isSpice ? inDry : ownedThisMeal || inFridge
+                    const have = isSpice ? inDry : ownedThisMeal
+                    const iconFallback = inferItemMeta(ing.name, ing.category).icon
 
                     return (
                       <button
@@ -313,7 +323,8 @@ export function DishDetailSheet({
                           textAlign: 'left',
                         }}
                       >
-                        <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <ItemIcon name={ing.name} fallback={iconFallback} size={20} />
                           <span
                             style={{
                               fontWeight: 600,
@@ -324,12 +335,12 @@ export function DishDetailSheet({
                             {ing.name}
                           </span>
                           {ing.note && (
-                            <span className="muted-note" style={{ marginLeft: 6 }}>
+                            <span className="muted-note">
                               ({ing.note})
                             </span>
                           )}
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                           <span
                             style={{
                               fontSize: '0.84rem',
@@ -356,17 +367,15 @@ export function DishDetailSheet({
                           >
                             {isSpice
                               ? inDry
-                                ? '🧂 Da'
+                                ? '✓ Da'
                                 : onList
-                                  ? '🛒 Auf Liste'
+                                  ? 'Auf Liste'
                                   : 'Kaufen'
                               : ownedThisMeal
-                                ? '✓ Hab ich noch'
-                                : inFridge
-                                  ? '🧊 Kühlschrank'
-                                  : onList
-                                    ? '🛒 Auf Liste'
-                                    : 'Kaufen'}
+                                ? '✓ Hab ich da'
+                                : onList
+                                  ? 'Auf Liste'
+                                  : 'Kaufen'}
                           </span>
                         </div>
                       </button>
@@ -451,6 +460,11 @@ export function DishDetailSheet({
             id="btn-save-dish-plan"
             className="btn btn-primary"
             onClick={() => {
+              const fridgeKeysToRemove = recipe.ingredients
+                .filter((i) => !isLongLastingIngredient(i.name, i.category))
+                .map((i) => normalizeKey(i.name))
+                .filter((k) => fridgeSet.has(k) && !ownedKeys.includes(k))
+
               onSavePlan({
                 mealId: existingPlan?.id,
                 recipeId: recipe.id,
@@ -459,6 +473,7 @@ export function DishDetailSheet({
                 slot: mealMode === 'single' ? 'main' : slot,
                 note: note.trim(),
                 ownedIngredientKeys: ownedKeys,
+                fridgeKeysToRemove,
               })
               onClose()
             }}

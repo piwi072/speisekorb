@@ -34,6 +34,7 @@ import {
   type SyncStatus,
 } from '../utils/sync'
 import { computeConsumptionInsights, formatPerWeek } from '../utils/tracker'
+import { ItemIcon } from './ItemIcon'
 
 interface HouseholdHubProps {
   state: AppState
@@ -377,7 +378,7 @@ export function HouseholdHub({
                   }}
                 >
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                    <span>{ins.icon}</span>
+                    <ItemIcon name={ins.itemName} fallback={ins.icon} size={22} />
                     <span>{ins.itemName}</span>
                   </span>
                   <span

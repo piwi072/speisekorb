@@ -106,6 +106,17 @@ export interface ShoppingItem {
   deletedAt?: string
 }
 
+export interface BasicBoardItem {
+  id: string
+  name: string
+  amount: number
+  unit: Unit
+  category: CategoryId
+  store: StoreType
+  icon: string
+  specification?: string
+}
+
 export interface BasicCollectionItem {
   name: string
   amount?: number
@@ -185,8 +196,8 @@ export interface HouseholdInfo {
 }
 
 export interface PantryInventory {
-  dryStapleKeys: string[] // Trockenschublade (Reis, Nudeln, Backpulver, Zucker, Gewürze) — vorausgesetzt!
-  fridgeKeys: string[] // Frisches im Kühlschrank (Gemüse, Obst, Butter, Milch, Eier, Käse...)
+  dryStapleKeys: string[] // Gelerntes Gewürz- & Dauer-Basis-Regal
+  fridgeKeys: string[] // Frisches & Vorräte zu Hause (Gemüse, Obst, Butter, Milch, Eier, Käse...)
   updatedAt: string
 }
 
@@ -201,6 +212,7 @@ export interface AppState {
   dismissedAutoKeys: string[] // Synced & persisted! Prevents bought recipe items from reappearing
   pantry: PantryInventory
   votes: Record<string, string[]> // recipeId -> array of memberIds who want this dish this week
+  weeklyBasics: BasicBoardItem[] // Fully customizable Bring-style quick-add everyday basics!
   basicCollections: BasicCollection[]
   purchaseHistory: PurchaseRecord[]
   spendHistory: SpendRecord[]

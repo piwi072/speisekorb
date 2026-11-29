@@ -15,7 +15,7 @@ import { RecipeEditorModal } from './components/RecipeEditorModal'
 import { ShoppingList } from './components/ShoppingList'
 import { WeekPlanner } from './components/WeekPlanner'
 import { useSpeisekorbStore } from './store/useSpeisekorbStore'
-import type { PlannedMeal, Recipe, TabId } from './types'
+import type { MealSlot, PlannedMeal, Recipe, TabId } from './types'
 import { getJoinParamsFromUrl } from './utils/sync'
 
 export function App() {
@@ -38,7 +38,11 @@ export function App() {
   const [detailTarget, setDetailTarget] = useState<{ recipe: Recipe; meal?: PlannedMeal } | null>(
     null
   )
-  const [quickCheckRecipe, setQuickCheckRecipe] = useState<Recipe | null>(null)
+  const [quickCheckTarget, setQuickCheckTarget] = useState<{
+    recipe: Recipe
+    dayIndex?: number
+    slot?: MealSlot
+  } | null>(null)
   const [editorTarget, setEditorTarget] = useState<{ open: boolean; recipe: Recipe | null }>({
     open: false,
     recipe: null,
@@ -154,7 +158,7 @@ export function App() {
               )
               setDetailTarget({ recipe, meal: existing })
             }}
-            onQuickPlan={(recipe) => setQuickCheckRecipe(recipe)}
+            onQuickPlan={(recipe) => setQuickCheckTarget({ recipe })}
             onChangePlannedServings={store.changePlannedServings}
             onRemovePlanned={store.removePlannedMeal}
             onToggleVote={store.toggleVote}
@@ -175,7 +179,9 @@ export function App() {
             onUpdateSettings={store.updateSettings}
             onApplyPeopleToAll={store.applyPeopleToAll}
             onOpenDishDetail={(recipe, meal) => setDetailTarget({ recipe, meal })}
-            onAddMealToSlot={store.addMealToSlot}
+            onSelectRecipeForCheck={(recipe, dayIndex, slot) =>
+              setQuickCheckTarget({ recipe, dayIndex, slot })
+            }
             onToggleMealCooked={store.toggleMealCooked}
             onChangeMealServings={store.changePlannedServings}
             onRemoveMeal={store.removePlannedMeal}
@@ -209,6 +215,7 @@ export function App() {
           <ShoppingList
             items={store.liveShoppingItems}
             supermarket={store.state.settings.supermarket}
+            weeklyBasics={store.state.weeklyBasics}
             basicCollections={store.state.basicCollections}
             purchaseHistory={store.state.purchaseHistory}
             pantry={store.state.pantry}
@@ -219,8 +226,11 @@ export function App() {
             onAddManualItem={store.addShoppingItem}
             onUpdateItem={store.updateShoppingItem}
             onDeleteItem={store.deleteShoppingItem}
+            onSaveBasicItem={store.saveBasicBoardItem}
+            onDeleteBasicItem={store.deleteBasicBoardItem}
             onAddEntireCollection={store.addEntireCollection}
             onSaveCustomCollection={store.saveCustomCollection}
+            onDeleteCollection={store.deleteBasicCollection}
             onCompleteShopping={store.completeShopping}
             onToggleShoppingNow={store.toggleShoppingNow}
             onNotifyToast={(msg) => store.showToast(msg)}
@@ -297,15 +307,19 @@ export function App() {
       </nav>
 
       {/* 3-Second "Was habe ich schon?" Quick-Check Modal */}
-      {quickCheckRecipe && (
+      {quickCheckTarget && (
         <PlanQuickCheckModal
-          recipe={quickCheckRecipe}
+          recipe={quickCheckTarget.recipe}
           defaultServings={store.state.settings.peopleCount}
-          defaultDayIndex={store.livePlannedMeals.filter((m) => !m.cooked).length % store.state.settings.daysCount}
+          defaultDayIndex={
+            quickCheckTarget.dayIndex ??
+            store.livePlannedMeals.filter((m) => !m.cooked).length % store.state.settings.daysCount
+          }
+          defaultSlot={quickCheckTarget.slot}
           mealMode={store.state.settings.mealMode}
           pantry={store.state.pantry}
           openShoppingItems={store.liveShoppingItems}
-          onClose={() => setQuickCheckRecipe(null)}
+          onClose={() => setQuickCheckTarget(null)}
           onConfirm={(payload) => store.savePlanFromDetail(payload)}
         />
       )}
@@ -326,7 +340,6 @@ export function App() {
           onClose={() => setDetailTarget(null)}
           onSavePlan={store.savePlanFromDetail}
           onRemovePlan={store.removePlannedMeal}
-          onToggleFridgeItem={store.toggleFridgeItem}
           onToggleDryStaple={store.toggleDryStaple}
           onToggleFavorite={store.toggleFavorite}
           onEditRecipe={(r) => {

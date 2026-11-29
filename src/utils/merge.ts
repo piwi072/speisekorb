@@ -88,6 +88,9 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     dismissedAutoKeys: mergedDismissed,
     pantry: mergedPantry,
     votes: mergedVotes,
+    weeklyBasics: remoteIsNewer
+      ? (remote.weeklyBasics ?? local.weeklyBasics)
+      : (local.weeklyBasics ?? remote.weeklyBasics),
     basicCollections: remoteIsNewer ? remote.basicCollections : local.basicCollections,
     purchaseHistory: mergedHistory,
     spendHistory: mergedSpend,

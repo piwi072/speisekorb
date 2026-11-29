@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { PLAN_DAY_NAMES, SUPERMARKETS } from '../data/catalog'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import type {
   BudgetTier,
   MealSlot,
@@ -37,7 +38,7 @@ interface WeekPlannerProps {
   onUpdateSettings: (patch: Partial<PlannerSettings>) => void
   onApplyPeopleToAll: (count: number) => void
   onOpenDishDetail: (recipe: Recipe, meal?: PlannedMeal) => void
-  onAddMealToSlot: (recipeId: string, dayIndex: number, slot: MealSlot) => void
+  onSelectRecipeForCheck: (recipe: Recipe, dayIndex: number, slot: MealSlot) => void
   onToggleMealCooked: (mealId: string) => void
   onChangeMealServings: (mealId: string, servings: number) => void
   onRemoveMeal: (mealId: string) => void
@@ -64,7 +65,7 @@ export function WeekPlanner({
   onUpdateSettings,
   onApplyPeopleToAll,
   onOpenDishDetail,
-  onAddMealToSlot,
+  onSelectRecipeForCheck,
   onToggleMealCooked,
   onChangeMealServings,
   onRemoveMeal,
@@ -76,6 +77,8 @@ export function WeekPlanner({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [pickerTarget, setPickerTarget] = useState<{ dayIndex: number; slot: MealSlot } | null>(null)
   const [pickerSearch, setPickerSearch] = useState('')
+
+  useEscapeClose(() => setPickerTarget(null), Boolean(pickerTarget))
 
   const recipeMap = useMemo(() => new Map(recipes.map((r) => [r.id, r])), [recipes])
   const openMeals = useMemo(() => plannedMeals.filter((m) => !m.cooked), [plannedMeals])
@@ -669,10 +672,10 @@ export function WeekPlanner({
       >
         <div>
           <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
-            🧊 Kühlschrank ({fridgeCount}) &amp; 🧂 Gewürzregal ({dryCount})
+            🥬 Frisches &amp; Vorrat ({fridgeCount}) &amp; 🧂 Gewürzregal ({dryCount})
           </div>
           <p className="muted-note" style={{ marginTop: 2 }}>
-            Gelernte Gewürze &amp; Kühlschrank-Vorräte werden automatisch abgezogen — Nudeln &amp; Reis kommen normal auf die Liste.
+            Gelernte Gewürze &amp; vorhandene Vorräte werden automatisch abgezogen — Nudeln &amp; Reis kommen normal auf die Liste.
           </p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onJumpToKitchen}>
@@ -720,8 +723,9 @@ export function WeekPlanner({
                       textAlign: 'left',
                     }}
                     onClick={() => {
-                      onAddMealToSlot(r.id, pickerTarget.dayIndex, pickerTarget.slot)
+                      const target = pickerTarget
                       setPickerTarget(null)
+                      onSelectRecipeForCheck(r, target.dayIndex, target.slot)
                     }}
                   >
                     <div className="planned-meal-thumb" style={{ overflow: 'hidden' }}>

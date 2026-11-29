@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createInitialState } from '../data/defaultState'
 import type {
   AppState,
+  BasicBoardItem,
   BasicCollection,
   CategoryId,
   MealSlot,
-  PlannedMeal,
   PlannerSettings,
   PurchaseRecord,
   Recipe,
@@ -180,59 +180,6 @@ export function useSpeisekorbStore() {
   )
 
   // --- Dish & Week Actions ---
-  const quickPlanRecipe = useCallback(
-    (recipe: Recipe) => {
-      const now = new Date().toISOString()
-      commit(
-        (prev) => {
-          const active = prev.plannedMeals.filter((m) => !m.deletedAt)
-          const usedDays = new Set(active.map((m) => m.dayIndex))
-          let targetDay = 0
-          for (let d = 0; d < prev.settings.daysCount; d++) {
-            if (!usedDays.has(d)) {
-              targetDay = d
-              break
-            }
-          }
-          const slot: MealSlot =
-            prev.settings.mealMode === 'single'
-              ? 'main'
-              : recipe.mealTypes.includes('breakfast') && !recipe.mealTypes.includes('dinner')
-                ? 'breakfast'
-                : 'dinner'
-
-          const newMeal: PlannedMeal = {
-            id: `plan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            recipeId: recipe.id,
-            dayIndex: targetDay,
-            slot,
-            servings: prev.settings.peopleCount,
-            addedBy: currentMember.name,
-            cooked: false,
-            updatedAt: now,
-          }
-
-          // Re-enable any previously dismissed ingredients needed by this new recipe
-          const ingKeys = new Set(recipe.ingredients.map((i) => normalizeKey(i.name)))
-          const dismissedAutoKeys = prev.dismissedAutoKeys.filter((k) => !ingKeys.has(k))
-
-          const plannedMeals = [...prev.plannedMeals, newMeal]
-          const shoppingItems = buildSyncedShoppingList(
-            plannedMeals,
-            prev.recipes,
-            prev.pantry,
-            prev.shoppingItems,
-            dismissedAutoKeys
-          )
-          return { ...prev, plannedMeals, shoppingItems, dismissedAutoKeys }
-        },
-        { undoable: true }
-      )
-      showToast(`${recipe.title} (${stateRef.current.settings.peopleCount} Pers.) eingeplant`, true)
-    },
-    [commit, currentMember.name, showToast]
-  )
-
   const savePlanFromDetail = useCallback(
     (payload: {
       mealId?: string
@@ -244,6 +191,7 @@ export function useSpeisekorbStore() {
       ownedIngredientKeys?: string[]
       learnedSpicesToAdd?: string[]
       spicesToBuy?: string[]
+      fridgeKeysToRemove?: string[]
     }) => {
       const now = new Date().toISOString()
       commit(
@@ -252,15 +200,18 @@ export function useSpeisekorbStore() {
           const ingKeys = new Set(recipe?.ingredients.map((i) => normalizeKey(i.name)) ?? [])
           const dismissedAutoKeys = prev.dismissedAutoKeys.filter((k) => !ingKeys.has(k))
 
-          // Update learned spice rack based on user's check:
-          // - Spices marked as "Hab ich da" -> remembered permanently in dryStapleKeys
-          // - Spices marked as "Kaufen (leer)" -> removed from dryStapleKeys until purchased!
+          // Update learned spice rack & clear fridge items explicitly marked as "+ Kaufen":
           const nextDry = new Set(prev.pantry.dryStapleKeys)
           for (const k of payload.learnedSpicesToAdd ?? []) nextDry.add(k)
           for (const k of payload.spicesToBuy ?? []) nextDry.delete(k)
+
+          const nextFridge = new Set(prev.pantry.fridgeKeys)
+          for (const k of payload.fridgeKeysToRemove ?? []) nextFridge.delete(k)
+
           const pantry = {
             ...prev.pantry,
             dryStapleKeys: Array.from(nextDry),
+            fridgeKeys: Array.from(nextFridge),
             updatedAt: now,
           }
 
@@ -401,40 +352,6 @@ export function useSpeisekorbStore() {
       showToast('Aus dem Plan entfernt', true)
     },
     [commit, showToast]
-  )
-
-  const addMealToSlot = useCallback(
-    (recipeId: string, dayIndex: number, slot: MealSlot) => {
-      const now = new Date().toISOString()
-      commit((prev) => {
-        const recipe = prev.recipes.find((r) => r.id === recipeId)
-        const ingKeys = new Set(recipe?.ingredients.map((i) => normalizeKey(i.name)) ?? [])
-        const dismissedAutoKeys = prev.dismissedAutoKeys.filter((k) => !ingKeys.has(k))
-        const plannedMeals: PlannedMeal[] = [
-          ...prev.plannedMeals,
-          {
-            id: `plan-${Date.now()}`,
-            recipeId,
-            dayIndex,
-            slot,
-            servings: prev.settings.peopleCount,
-            addedBy: currentMember.name,
-            cooked: false,
-            updatedAt: now,
-          },
-        ]
-        const shoppingItems = buildSyncedShoppingList(
-          plannedMeals,
-          prev.recipes,
-          prev.pantry,
-          prev.shoppingItems,
-          dismissedAutoKeys
-        )
-        return { ...prev, plannedMeals, shoppingItems, dismissedAutoKeys }
-      })
-      showToast('Gericht hinzugefügt — Zutaten ergänzt')
-    },
-    [commit, currentMember.name, showToast]
   )
 
   const autoFillWeek = useCallback(() => {
@@ -935,7 +852,13 @@ export function useSpeisekorbStore() {
 
   const saveCustomCollection = useCallback(
     (col: BasicCollection) => {
-      commit((prev) => ({ ...prev, basicCollections: [col, ...prev.basicCollections] }))
+      commit((prev) => {
+        const exists = prev.basicCollections.some((c) => c.id === col.id)
+        const basicCollections = exists
+          ? prev.basicCollections.map((c) => (c.id === col.id ? col : c))
+          : [col, ...prev.basicCollections]
+        return { ...prev, basicCollections }
+      })
       showToast(`„${col.name}“ gespeichert`)
     },
     [commit, showToast]
@@ -1145,6 +1068,48 @@ export function useSpeisekorbStore() {
     [commit, showToast]
   )
 
+  const saveBasicBoardItem = useCallback(
+    (item: BasicBoardItem) => {
+      commit((prev) => {
+        const exists = prev.weeklyBasics.some((b) => b.id === item.id)
+        const weeklyBasics = exists
+          ? prev.weeklyBasics.map((b) => (b.id === item.id ? item : b))
+          : [item, ...prev.weeklyBasics]
+        return { ...prev, weeklyBasics }
+      })
+      showToast(`Basic „${item.name}“ gespeichert`)
+    },
+    [commit, showToast]
+  )
+
+  const deleteBasicBoardItem = useCallback(
+    (id: string) => {
+      commit(
+        (prev) => ({
+          ...prev,
+          weeklyBasics: prev.weeklyBasics.filter((b) => b.id !== id),
+        }),
+        { undoable: true }
+      )
+      showToast('Aus Wochen-Basics entfernt', true)
+    },
+    [commit, showToast]
+  )
+
+  const deleteBasicCollection = useCallback(
+    (id: string) => {
+      commit(
+        (prev) => ({
+          ...prev,
+          basicCollections: prev.basicCollections.filter((c) => c.id !== id),
+        }),
+        { undoable: true }
+      )
+      showToast('Sammlung entfernt', true)
+    },
+    [commit, showToast]
+  )
+
   const toggleTheme = useCallback(() => {
     setTheme((t) => (t === 'light' ? 'dark' : 'light'))
   }, [])
@@ -1160,12 +1125,10 @@ export function useSpeisekorbStore() {
     toast,
     showToast,
     handleUndo,
-    quickPlanRecipe,
     savePlanFromDetail,
     changePlannedServings,
     toggleMealCooked,
     removePlannedMeal,
-    addMealToSlot,
     autoFillWeek,
     clearWeek,
     toggleVote,
@@ -1182,8 +1145,11 @@ export function useSpeisekorbStore() {
     toggleShoppingItem,
     updateShoppingItem,
     deleteShoppingItem,
+    saveBasicBoardItem,
+    deleteBasicBoardItem,
     addEntireCollection,
     saveCustomCollection,
+    deleteBasicCollection,
     completeShopping,
     toggleShoppingNow,
     selectMember,

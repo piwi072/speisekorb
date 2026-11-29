@@ -1777,10 +1777,93 @@ img {
   background: var(--terracotta-soft);
 }
 
+.bring-tile.basic-board .tile-qty {
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+}
+
 .bring-tile.basic-board.on-list {
   background: var(--terracotta-soft);
   border-color: var(--terracotta);
   color: var(--terracotta-deep);
+}
+
+.bring-tile.basic-board.on-list .tile-qty {
+  background: rgba(216, 82, 58, 0.14);
+  color: var(--terracotta-deep);
+}
+
+.bring-tile.basic-board.editing {
+  border: 1.5px dashed var(--terracotta);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+}
+
+.bring-tile.basic-board.editing:hover {
+  background: var(--terracotta-soft);
+}
+
+/* Unified Pantry Chip + Quick-Buy Group (no misaligned floating buttons) */
+.pantry-pill-group {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--sage);
+  background: var(--sage-soft);
+  overflow: hidden;
+  transition: box-shadow 0.14s ease;
+}
+
+.pantry-pill-group:hover {
+  box-shadow: var(--shadow-sm);
+}
+
+.pantry-pill-main {
+  border: none;
+  background: transparent;
+  color: var(--sage);
+  padding: 6px 10px 6px 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pantry-pill-buy {
+  border: none;
+  border-left: 1px solid rgba(43, 122, 84, 0.22);
+  background: transparent;
+  padding: 0 9px;
+  font-size: 0.78rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease;
+}
+
+.pantry-pill-buy:hover {
+  background: rgba(43, 122, 84, 0.14);
+}
+
+/* Small-screen readability polish */
+@media (max-width: 480px) {
+  .hide-xs {
+    display: none;
+  }
+
+  .page-head {
+    gap: 10px;
+  }
+
+  .page-title {
+    font-size: 1.48rem;
+  }
+
+  .bring-tile {
+    padding: 10px 6px 8px;
+    min-height: 104px;
+  }
 }
 
 .tile-member-badge {

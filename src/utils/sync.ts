@@ -1,4 +1,5 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
+import { WEEKLY_BASICS_BOARD } from '../data/catalog'
 import type { AppState } from '../types'
 import { mergeAppStates } from './merge'
 
@@ -21,7 +22,15 @@ export function loadLocalState(): AppState | null {
     const raw = localStorage.getItem(STORAGE_STATE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as AppState
-    if (parsed.version === 2 && parsed.pantry) return parsed
+    if (parsed.version === 2 && parsed.pantry) {
+      return {
+        ...parsed,
+        weeklyBasics:
+          Array.isArray(parsed.weeklyBasics) && parsed.weeklyBasics.length > 0
+            ? parsed.weeklyBasics
+            : WEEKLY_BASICS_BOARD,
+      }
+    }
     return null
   } catch {
     return null

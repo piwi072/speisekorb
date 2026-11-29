@@ -1,4 +1,4 @@
-import { DEFAULT_BASIC_COLLECTIONS } from './catalog'
+import { DEFAULT_BASIC_COLLECTIONS, WEEKLY_BASICS_BOARD } from './catalog'
 import { STARTER_RECIPES } from './recipes'
 import type { AppState } from '../types'
 import { buildSyncedShoppingList, normalizeKey } from '../utils/ingredients'
@@ -134,6 +134,7 @@ export function createInitialState(customCode?: string): AppState {
       'haehnchen-gemuese-curry': ['m1', 'm3'],
       'wraps-selbstbelegen': ['m2'],
     },
+    weeklyBasics: WEEKLY_BASICS_BOARD,
     basicCollections: DEFAULT_BASIC_COLLECTIONS,
     // Start clean (no misleading fake purchase history on Day 1 — demo can be toggled in Household)
     purchaseHistory: [],

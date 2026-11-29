@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react'
 import { Check, Minus, Plus, ShoppingBasket, Sparkles, Users, X } from 'lucide-react'
+import { useEscapeClose } from '../hooks/useEscapeClose'
 import type { MealMode, MealSlot, PantryInventory, Recipe, ShoppingItem } from '../types'
-import { formatAmount, isLongLastingIngredient, normalizeKey } from '../utils/ingredients'
+import { formatAmount, inferItemMeta, isLongLastingIngredient, normalizeKey } from '../utils/ingredients'
+import { ItemIcon } from './ItemIcon'
 
 interface PlanQuickCheckModalProps {
   recipe: Recipe
   defaultServings: number
   defaultDayIndex: number
+  defaultSlot?: MealSlot
   mealMode: MealMode
   pantry: PantryInventory
   openShoppingItems: ShoppingItem[]
@@ -20,6 +23,7 @@ interface PlanQuickCheckModalProps {
     ownedIngredientKeys: string[]
     learnedSpicesToAdd: string[]
     spicesToBuy: string[]
+    fridgeKeysToRemove: string[]
   }) => void
 }
 
@@ -27,12 +31,14 @@ export function PlanQuickCheckModal({
   recipe,
   defaultServings,
   defaultDayIndex,
+  defaultSlot,
   mealMode,
   pantry,
   openShoppingItems,
   onClose,
   onConfirm,
 }: PlanQuickCheckModalProps) {
+  useEscapeClose(onClose)
   const [servings, setServings] = useState(defaultServings)
   const [note, setNote] = useState('')
 
@@ -43,9 +49,6 @@ export function PlanQuickCheckModal({
     [openShoppingItems]
   )
 
-  // Split recipe ingredients into:
-  // 1) Normal consumables (Nudeln, Reis, Fleisch, Gemüse, Käse -> buy by default unless already in fridge)
-  // 2) Long-lasting spices / oils / baking basics (assumed stocked if learned, or flagged if already on list!)
   const { consumables, longLastingItems } = useMemo(() => {
     const cons: typeof recipe.ingredients = []
     const durable: typeof recipe.ingredients = []
@@ -59,15 +62,12 @@ export function PlanQuickCheckModal({
     return { consumables: cons, longLastingItems: durable }
   }, [recipe])
 
-  // Consumables the user already has at home for THIS meal (pre-ticked if currently in Kühlschrank)
   const [ownedKeys, setOwnedKeys] = useState<string[]>(() =>
     consumables
       .map((i) => normalizeKey(i.name))
       .filter((k) => fridgeSet.has(k) && !onListSet.has(k))
   )
 
-  // Long-lasting spices the user wants to BUY (default: buy ONLY if not learned AND not already on list;
-  // if already on list, we show "Steht schon auf der Liste" and don't duplicate!)
   const [buySpiceKeys, setBuySpiceKeys] = useState<string[]>(() =>
     longLastingItems
       .map((i) => normalizeKey(i.name))
@@ -98,16 +98,20 @@ export function PlanQuickCheckModal({
 
   const handleConfirm = () => {
     const slot: MealSlot =
-      mealMode === 'single'
+      defaultSlot ??
+      (mealMode === 'single'
         ? 'main'
         : recipe.mealTypes.includes('breakfast') && !recipe.mealTypes.includes('dinner')
           ? 'breakfast'
-          : 'dinner'
+          : 'dinner')
 
-    // Any long-lasting spice NOT marked to buy and NOT already on the shopping list is learned as "in stock"!
     const learnedSpicesToAdd = longLastingItems
       .map((i) => normalizeKey(i.name))
       .filter((k) => !buySpiceKeys.includes(k) && !onListSet.has(k))
+
+    const fridgeKeysToRemove = consumables
+      .map((i) => normalizeKey(i.name))
+      .filter((k) => fridgeSet.has(k) && !ownedKeys.includes(k))
 
     onConfirm({
       recipeId: recipe.id,
@@ -118,6 +122,7 @@ export function PlanQuickCheckModal({
       ownedIngredientKeys: ownedKeys,
       learnedSpicesToAdd,
       spicesToBuy: buySpiceKeys,
+      fridgeKeysToRemove,
     })
     onClose()
   }
@@ -137,7 +142,7 @@ export function PlanQuickCheckModal({
               {recipe.title}
             </h2>
             <p className="muted-note" style={{ marginTop: 2 }}>
-              Kurz-Check: Tippe ab, was du schon zu Hause hast!
+              Kurz-Check: Tippe ab, was du schon zu Hause hast.
             </p>
           </div>
           <button
@@ -151,7 +156,6 @@ export function PlanQuickCheckModal({
         </div>
 
         <div className="modal-body">
-          {/* Compact Servings & Note Bar */}
           <div
             style={{
               display: 'flex',
@@ -195,14 +199,13 @@ export function PlanQuickCheckModal({
             />
           </div>
 
-          {/* Section 1: Normal Consumables (Nudeln, Reis, Fleisch, Gemüse...) */}
           <div>
             <div className="section-heading" style={{ marginTop: 2, marginBottom: 8 }}>
               <h2>
                 <ShoppingBasket size={16} color="var(--terracotta)" />
-                Zutaten (Nudeln, Reis, Frisches)
+                Zutaten
               </h2>
-              <span className="section-count">Antippen = hab ich noch</span>
+              <span className="section-count">Antippen = habe ich da</span>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -210,7 +213,7 @@ export function PlanQuickCheckModal({
                 const key = normalizeKey(ing.name)
                 const alreadyOwned = ownedKeys.includes(key)
                 const alreadyOnList = onListSet.has(key)
-                const inFridge = fridgeSet.has(key)
+                const iconFallback = inferItemMeta(ing.name, ing.category).icon
 
                 return (
                   <button
@@ -229,7 +232,8 @@ export function PlanQuickCheckModal({
                       textAlign: 'left',
                     }}
                   >
-                    <div style={{ minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      <ItemIcon name={ing.name} fallback={iconFallback} size={20} />
                       <span
                         style={{
                           fontWeight: 600,
@@ -239,7 +243,7 @@ export function PlanQuickCheckModal({
                       >
                         {ing.name}
                       </span>
-                      <span className="muted-note" style={{ marginLeft: 8 }}>
+                      <span className="muted-note">
                         {formatAmount(ing.amount * factor, ing.unit)}
                       </span>
                     </div>
@@ -264,11 +268,9 @@ export function PlanQuickCheckModal({
                       }}
                     >
                       {alreadyOwned
-                        ? inFridge
-                          ? '🧊 Hab ich da'
-                          : '✓ Hab ich noch'
+                        ? '✓ Hab ich da'
                         : alreadyOnList
-                          ? '🛒 Schon auf Liste'
+                          ? 'Schon auf Liste'
                           : '+ Kaufen'}
                     </span>
                   </button>

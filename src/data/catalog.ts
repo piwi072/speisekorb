@@ -1,4 +1,4 @@
-import type { BasicCollection, CategoryId, StoreType, SupermarketId, Unit } from '../types'
+import type { BasicBoardItem, BasicCollection, CategoryId, StoreType, SupermarketId, Unit } from '../types'
 
 export interface CategoryMeta {
   id: CategoryId
@@ -285,7 +285,7 @@ export const GROCERY_CATALOG: CatalogItem[] = [
   { name: 'Schinkenwürfel', category: 'meat', icon: '🥓', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 125, baseUnit: 'g', packUnit: 'Pack.' }, keywords: ['speck'] },
   { name: 'Wiener Würstchen', category: 'meat', icon: '🌭', defaultUnit: 'Pack.', defaultAmount: 1, keywords: ['würstchen'] },
   { name: 'Schnitzel', category: 'meat', icon: '🥩', defaultUnit: 'Stk', defaultAmount: 4, isProtein: true },
-  { name: 'Tofu', category: 'meat', icon: '🧊', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 200, baseUnit: 'g', packUnit: 'Pack.' }, isProtein: true, isFresh: true, fridgeGroup: 'protein' },
+  { name: 'Tofu', category: 'meat', icon: '⬜', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 200, baseUnit: 'g', packUnit: 'Pack.' }, isProtein: true, isFresh: true, fridgeGroup: 'protein' },
 
   // Trockenvorrat (Schublade)
   { name: 'Spaghetti', category: 'pantry', icon: '🍝', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.' }, keywords: ['nudeln', 'pasta'] },
@@ -394,32 +394,25 @@ export const DRY_DRAWER_STAPLES: Array<{ name: string; icon: string; group: 'gew
 /**
  * Bring!-typisches Schnell-Brett für Alltags-Basics (Frühstück, Abendbrot, Haushalt — isoliert von Rezepten)
  */
-export const WEEKLY_BASICS_BOARD: Array<{
-  name: string
-  amount: number
-  unit: Unit
-  category: CategoryId
-  store: StoreType
-  icon: string
-}> = [
-  { name: 'Butter', amount: 1, unit: 'Pack.', category: 'dairy', store: 'supermarket', icon: '🧈' },
-  { name: 'Frischkäse', amount: 1, unit: 'Becher', category: 'dairy', store: 'supermarket', icon: '🧀' },
-  { name: 'Gouda', amount: 1, unit: 'Pack.', category: 'dairy', store: 'supermarket', icon: '🧀' },
-  { name: 'Aufschnitt / Wurst', amount: 1, unit: 'Pack.', category: 'meat', store: 'supermarket', icon: '🥓' },
-  { name: 'Milch', amount: 1, unit: 'l', category: 'dairy', store: 'supermarket', icon: '🥛' },
-  { name: 'Eier', amount: 1, unit: 'Pack.', category: 'dairy', store: 'supermarket', icon: '🥚' },
-  { name: 'Brot', amount: 1, unit: 'Stk', category: 'bakery', store: 'bakery', icon: '🍞' },
-  { name: 'Brötchen', amount: 6, unit: 'Stk', category: 'bakery', store: 'bakery', icon: '🥖' },
-  { name: 'Joghurt', amount: 1, unit: 'Becher', category: 'dairy', store: 'supermarket', icon: '🥣' },
-  { name: 'Quark / Skyr', amount: 1, unit: 'Becher', category: 'dairy', store: 'supermarket', icon: '🥣' },
-  { name: 'Äpfel', amount: 1, unit: 'kg', category: 'produce', store: 'supermarket', icon: '🍎' },
-  { name: 'Bananen', amount: 5, unit: 'Stk', category: 'produce', store: 'supermarket', icon: '🍌' },
-  { name: 'Gurke', amount: 1, unit: 'Stk', category: 'produce', store: 'supermarket', icon: '🥒' },
-  { name: 'Tomaten', amount: 500, unit: 'g', category: 'produce', store: 'supermarket', icon: '🍅' },
-  { name: 'Spülmittel', amount: 1, unit: 'Stk', category: 'household', store: 'drogerie', icon: '🧴' },
-  { name: 'Küchenrolle', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '🧻' },
-  { name: 'Toilettenpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '🧻' },
-  { name: 'Backpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '📜' },
+export const WEEKLY_BASICS_BOARD: BasicBoardItem[] = [
+  { id: 'basic-butter', name: 'Butter', amount: 1, unit: 'Pack.', category: 'dairy', store: 'supermarket', icon: '🧈' },
+  { id: 'basic-frischkaese', name: 'Frischkäse', amount: 1, unit: 'Becher', category: 'dairy', store: 'supermarket', icon: '🧀' },
+  { id: 'basic-gouda', name: 'Gouda', amount: 1, unit: 'Pack.', category: 'dairy', store: 'supermarket', icon: '🧀' },
+  { id: 'basic-wurst', name: 'Aufschnitt / Wurst', amount: 1, unit: 'Pack.', category: 'meat', store: 'supermarket', icon: '🥓' },
+  { id: 'basic-milch', name: 'Milch', amount: 1, unit: 'l', category: 'dairy', store: 'supermarket', icon: '🥛' },
+  { id: 'basic-eier', name: 'Eier', amount: 1, unit: 'Pack.', category: 'dairy', store: 'supermarket', icon: '🥚' },
+  { id: 'basic-brot', name: 'Brot', amount: 1, unit: 'Stk', category: 'bakery', store: 'bakery', icon: '🍞' },
+  { id: 'basic-broetchen', name: 'Brötchen', amount: 6, unit: 'Stk', category: 'bakery', store: 'bakery', icon: '🥖' },
+  { id: 'basic-joghurt', name: 'Joghurt', amount: 1, unit: 'Becher', category: 'dairy', store: 'supermarket', icon: '🥣' },
+  { id: 'basic-quark', name: 'Quark / Skyr', amount: 1, unit: 'Becher', category: 'dairy', store: 'supermarket', icon: '🥣' },
+  { id: 'basic-aepfel', name: 'Äpfel', amount: 1, unit: 'kg', category: 'produce', store: 'supermarket', icon: '🍎' },
+  { id: 'basic-bananen', name: 'Bananen', amount: 5, unit: 'Stk', category: 'produce', store: 'supermarket', icon: '🍌' },
+  { id: 'basic-gurke', name: 'Gurke', amount: 1, unit: 'Stk', category: 'produce', store: 'supermarket', icon: '🥒' },
+  { id: 'basic-tomaten', name: 'Tomaten', amount: 500, unit: 'g', category: 'produce', store: 'supermarket', icon: '🍅' },
+  { id: 'basic-spueli', name: 'Spülmittel', amount: 1, unit: 'Stk', category: 'household', store: 'drogerie', icon: '🧴' },
+  { id: 'basic-kuechenrolle', name: 'Küchenrolle', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '🧻' },
+  { id: 'basic-klopapier', name: 'Toilettenpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '🧻' },
+  { id: 'basic-backpapier', name: 'Backpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '📜' },
 ]
 
 export const DEFAULT_BASIC_COLLECTIONS: BasicCollection[] = [
