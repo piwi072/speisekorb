@@ -1488,7 +1488,11 @@ img {
   font-size: 0.84rem;
   font-weight: 600;
   box-shadow: var(--shadow-lg);
-  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 24px);
+  white-space: normal;
   animation: fadeIn 0.18s ease;
 }
 
@@ -1614,15 +1618,6 @@ img {
   background: var(--terracotta-soft);
   border-color: var(--terracotta);
   color: var(--terracotta-deep);
-}
-
-/* Toast with Undo Button */
-.toast {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  max-width: calc(100vw - 24px);
-  white-space: normal;
 }
 
 .toast-undo {

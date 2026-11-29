@@ -1,39 +1,41 @@
 # Speisekorb
 
-**Speisekorb** ist eine installierbare Web-App (PWA) für entspannte Wochenplanung, Reste- & Fitness-Küche und gemeinsames Einkaufen — flexibel für Einzelpersonen, WGs und Familien (1 bis 12 Personen), dauerhaft für **0 €** hostbar und ohne App-Store-Hürden auf iOS, Android und Desktop nutzbar.
+**Speisekorb** ist eine installierbare Web-App (PWA) für entspannte Wochenplanung, Vorrats- & Fitness-Küche und gemeinsames Einkaufen — flexibel für Einzelpersonen, WGs und Familien (1 bis 12 Personen), dauerhaft für **0 €** hostbar und ohne App-Store-Hürden auf iOS, Android und Desktop nutzbar.
 
 ---
 
 ## Funktionen im Überblick
 
-* **Gerichte-Übersicht & Haushalts-Voting:** 26 beliebte Alltagsklassiker (inkl. High-Protein-Gerichte) — filterbar nach *Gewünscht*, *Klassiker*, *Schnell*, *Protein*, *Günstig*, *Vegetarisch*, *Frühstück* und *Vorrat*. Alle Mitglieder können per 👍 für ihre Wunschgerichte der Woche abstimmen.
-* **Eigene Rezepte, Kamera-Foto & Import:** Eigene Gerichte anlegen (inkl. komprimiertem Foto-Upload), bestehende anpassen oder Rezepte über **Text-Import** bzw. **Link-Import** einlesen und vor dem Speichern frei überarbeiten.
-* **Entschlackter Wochenplan:**
-  * Standardmäßig als stressfreie **„Diese Woche (flexibel)“**-Liste mit 1-Tap **„✓ Gekocht“**-Status — oder umschaltbar auf feste Wochentage (*Mo–So*, optional mit *Frühstück · Mittag · Abend*).
-  * Skalierbar von **1 bis 12 Personen** (global oder pro Gericht mit eigenen Notizen) und optionales Kassenbon-Budget.
+* **Gerichte-Übersicht, Favoriten & Haushalts-Voting:** 26 Alltagsklassiker (inkl. High-Protein-Gerichte) — filterbar nach *❤️ Favoriten*, *👍 Gewünscht*, *Klassiker*, *Schnell*, *Protein*, *Günstig*, *Vegetarisch*, *Frühstück* und *Vorrat*.
+* **Eigene Rezepte, Foto-Upload & Import (Link, Text & Web Share Target):** Eigene Gerichte anlegen (inkl. WebP-komprimiertem Foto), bestehende anpassen oder Rezepte aus Chefkoch, Food-Blogs und Apps über **Link-Import**, **Text-Import** oder direkt per **„Teilen → Speisekorb“** übernehmen und vor dem Speichern frei bearbeiten.
+* **Flexibler Wochenplan, 2-Tage-Vorkochen & Vorlagen:**
+  * Stressfreie **„Diese Woche (flexibel)“**-Liste mit 1-Tap **„✓ Gekocht“**-Status oder klassische Tagesansicht (*Mo–So*, optional mit *Frühstück · Mittag · Abend*).
+  * **3-Sekunden-Kurz-Check beim Einplanen:** Direkt antippen, was für dieses Gericht schon im Haus ist — inkl. 1-Tap **„Für 2 Tage kochen (Reste am Folgetag)“** ohne doppelten Einkauf.
+  * **Wochenvorlagen & Kalenderexport (`.ics`):** Beliebte Wochenpläne speichern/laden und bei Bedarf in den Smartphone-Kalender exportieren.
 * **Küche & „Was koche ich jetzt?“:**
-  * **Trockenvorrat-Schublade** (Reis, Nudeln, Mehl, Zucker, Backpulver, Gewürze, Öle) wird beim Kochen automatisch vorausgesetzt.
-  * **Kühlschrank (Frisches + Foto):** Obst, Gemüse, Milchprodukte & Proteine abhaken oder kurz abfotografieren (mit optionaler kostenloser Gemini-Vision-Erkennung).
-  * **Ziel-Matching & dynamischer Reste-Bauer:** Wähle z. B. *♻️ Reste verwerten*, *💪 Nach dem Sport / Protein*, *⚡ Schnell*, *€ Günstig* oder *🥦 Vegetarisch* → die App findet passende Gerichte (inkl. *„Fehlende Zutaten auf Liste“*) oder baut direkt ein eigenes Gericht aus deinen Kühlschrank-Zutaten.
-* **Kachel-Einkaufsliste mit echter Packungs-Mathematik:**
-  * Farbige Kacheln (Terrakotta = kaufen, Salbeigrün = im Wagen) mit Listen-Toggle, **Rückgängig-Leiste (Undo)**, **Laden-Tabs** (*Supermarkt*, *Drogerie / dm*, *Bäcker*) und Supermarkt-Gang-Sortierung (*REWE*, *EDEKA*, *ALDI*, *Lidl*, *dm*).
-  * **Smarte Kombination & Packungsgrößen:** Führt Rezepte + Alltags-Basics zu einer Kachel zusammen, rundet realistisch auf Supermarkt-Packungen (z. B. `375 g Butter → 2 Pack. · ~125 g Rest für den Alltag`) und berücksichtigt vorhandene Kühlschrank-Vorräte.
-  * **Wochen-Basics & isolierte Verbrauchs-Analyse:** Trennt Alltagsartikel (Frühstück, Abendbrot, Haushalt) von Einzelrezepten, erkennt den wöchentlichen Durchschnitt (z. B. *Ø 1,5× / Woche*) und bietet ein direktes Schnell-Kachelbrett unter der Liste.
-* **Konfliktfreier Echtzeit-Sync (0 €):** Arbeitet offline-first lokal und synchronisiert optional per kostenlosem Supabase Free Tier mit Item-Level-Merge und einfachem Einladungslink über beliebig viele Smartphones.
+  * **Lernendes Gewürz- & Dauer-Basis-Regal:** Nur echte Dauer-Basics (Gewürze, Öle, Zucker, Backpulver) werden automatisch gelernt und nie doppelt auf die Liste gesetzt; Verbrauchswaren wie Nudeln oder Reis landen regulär auf der Einkaufsliste.
+  * **Frisches & Foto-Check:** Obst, Gemüse, Milchprodukte & Proteine abhaken oder abfotografieren (optional mit kostenloser Gemini-Vision-Erkennung).
+  * **Ziel-Matching & dynamischer Reste-Bauer:** Nach *♻️ Reste verwerten*, *💪 Nach dem Sport / Protein*, *⚡ Schnell*, *€ Günstig* oder *🥦 Vegetarisch* filtern.
+* **Visuelle Kachel-Einkaufsliste (Bring!-Stil) mit Packungs-Mathematik:**
+  * Eigene Vektor-Illustrationen (u. a. Frischkäse-Becher, Butter, Milchkarton, Quark/Skyr), Listen-Toggle, **Rückgängig-Funktion**, **„Zuletzt gekauft“-Schnellleiste**, **Laden-Filter** (*Supermarkt*, *Drogerie / dm*, *Bäcker*) sowie Ketten- und **eigene Abteilungs-Sortierung**.
+  * **Smarte Kombination & Packungsgrößen:** Führt Rezepte + Alltags-Basics zusammen und rechnet auf reale Packungsgrößen um (z. B. `375 g Butter → 2 Pack. · ~125 g Rest`).
+  * **Editierbare Wochen-Basics, Sammlungen, Teilen & isolierte Alltags-Analyse:** Trennt Alltagsartikel sauber von Einzelrezepten und berechnet den wöchentlichen Durchschnitt (z. B. *Ø 1,5× / Woche*).
+* **Abgesicherter Echtzeit-Sync & Backup (0 €):** Offline-first lokal (inkl. 1-Klick JSON-Backup & Wiederherstellung) sowie optionaler Echtzeit-Sync über Supabase Free Tier mit gehärteten RPC-Funktionen, privatem Broadcast-Kanal und konfliktfreiem Item-Merge.
 
 ---
 
-## Lokale Entwicklung
+## Lokale Entwicklung & Tests
 
 ```bash
 npm install
 npm run dev
 ```
 
-Prüfung & Produktions-Build:
+Prüfung, automatisierte Tests & Produktions-Build:
 
 ```bash
 npm run lint
+npm test
 npm run build
 ```
 
@@ -43,19 +45,20 @@ npm run build
 
 ### 1. GitHub Pages (PWA)
 1. Im Repository unter **Settings → Pages** als Source **GitHub Actions** wählen.
-2. Der Workflow in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) veröffentlicht die App bei jedem Push auf `main` automatisch.
+2. Der Workflow in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) prüft (`lint` + `test`) und veröffentlicht die App bei jedem Push auf `main` automatisch.
 3. Auf dem Smartphone öffnen und über **„Zum Home-Bildschirm“** (iOS Safari) bzw. **„App installieren“** (Android Chrome) ablegen.
 
-### 2. Optional: Konfliktfreier Echtzeit-Sync (Supabase Free Tier)
+### 2. Optional: Abgesicherter Echtzeit-Sync (Supabase Free Tier)
 1. Kostenloses Projekt auf [supabase.com](https://supabase.com) erstellen.
-2. Im **SQL Editor** das Skript [`supabase/schema.sql`](supabase/schema.sql) einmalig ausführen.
-3. `VITE_SUPABASE_URL` und `VITE_SUPABASE_ANON_KEY` entweder als GitHub-Actions-Secrets hinterlegen oder direkt in der App unter *Haushalt → Einrichtung & Admin* eintragen und anschließend den **Einladungslink** teilen.
+2. Im **SQL Editor** das gehärtete Skript [`supabase/schema.sql`](supabase/schema.sql) ausführen (sperrt direkten Tabellen-Scan und aktiviert geschützte Code-RPCs).
+3. `VITE_SUPABASE_URL` und `VITE_SUPABASE_ANON_KEY` als GitHub-Actions-Secrets hinterlegen oder in der App unter *Haushalt → Einrichtung & Admin* eintragen und den **Einladungslink** teilen.
 
 ---
 
 ## Tech-Stack
 
 * **Frontend:** React 19, TypeScript, Vite, Vanilla CSS
-* **Icons:** `lucide-react`
-* **Offline & Installation:** PWA Web App Manifest + Service Worker
-* **Optionaler Realtime-Sync:** `@supabase/supabase-js` (PostgreSQL + Realtime + Item-Merge)
+* **Icons & Illustrationen:** `lucide-react` + eigene Produkt-SVGs
+* **Tests & Qualität:** `vitest`, `oxlint`
+* **Offline & Installation:** PWA Web App Manifest (inkl. Web Share Target) + Service Worker mit Update-Erkennung
+* **Optionaler Realtime-Sync:** `@supabase/supabase-js` (SECURITY DEFINER RPCs + Realtime Broadcast + CRDT Item-Merge)

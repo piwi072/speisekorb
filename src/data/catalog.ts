@@ -64,6 +64,11 @@ export const SUPERMARKETS: Record<SupermarketId, SupermarketMeta> = {
     label: 'dm / Drogerie',
     aisleOrder: ['household', 'drinks', 'pantry', 'spices', 'canned', 'bakery', 'dairy', 'produce', 'meat', 'frozen'],
   },
+  custom: {
+    id: 'custom',
+    label: 'Eigene Sortierung',
+    aisleOrder: ['produce', 'bakery', 'dairy', 'meat', 'pantry', 'canned', 'spices', 'frozen', 'drinks', 'household'],
+  },
 }
 
 export interface PackageSpec {

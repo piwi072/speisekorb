@@ -153,7 +153,7 @@ export function buildSyncedShoppingList(
   const drySet = new Set(pantry.dryStapleKeys)
   const fridgeSet = new Set(pantry.fridgeKeys)
   const dismissedSet = new Set(dismissedAutoKeys)
-  const recipeMap = new Map(recipes.map((r) => [r.id, r]))
+  const recipeMap = new Map(recipes.filter((r) => !r.deletedAt).map((r) => [r.id, r]))
   const nowIso = new Date().toISOString()
 
   const tombstones = existingItems.filter((i) => Boolean(i.deletedAt))
@@ -182,7 +182,7 @@ export function buildSyncedShoppingList(
   >()
 
   for (const meal of plannedMeals) {
-    if (meal.deletedAt || meal.cooked) continue
+    if (meal.deletedAt || meal.cooked || meal.isLeftover) continue
     const recipe = recipeMap.get(meal.recipeId)
     if (!recipe) continue
     const mealOwnedSet = new Set(meal.ownedIngredientKeys ?? [])

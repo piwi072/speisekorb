@@ -3,6 +3,7 @@ import {
   Check,
   Clock,
   Dumbbell,
+  Heart,
   Minus,
   Plus,
   Search,
@@ -12,6 +13,7 @@ import {
   Users,
 } from 'lucide-react'
 import type { BudgetTier, HouseholdMember, PantryInventory, PlannedMeal, Recipe } from '../types'
+import { secureRandomIndex } from '../utils/id'
 import { normalizeKey } from '../utils/ingredients'
 import { DishCover } from './DishCover'
 
@@ -29,12 +31,14 @@ interface DishOverviewProps {
   onChangePlannedServings: (mealId: string, servings: number) => void
   onRemovePlanned: (mealId: string) => void
   onToggleVote: (recipeId: string) => void
+  onToggleFavorite: (recipeId: string) => void
   onOpenNewRecipe: () => void
   onJumpToShopping: () => void
 }
 
 type FilterId =
   | 'all'
+  | 'favorite'
   | 'voted'
   | 'planned'
   | 'Klassiker'
@@ -47,6 +51,7 @@ type FilterId =
 
 const FILTERS: Array<{ id: FilterId; label: string }> = [
   { id: 'all', label: 'Alle' },
+  { id: 'favorite', label: '❤️ Favoriten' },
   { id: 'voted', label: '👍 Gewünscht' },
   { id: 'planned', label: '✓ Geplant' },
   { id: 'Klassiker', label: 'Klassiker' },
@@ -72,6 +77,7 @@ export function DishOverview({
   onChangePlannedServings,
   onRemovePlanned,
   onToggleVote,
+  onToggleFavorite,
   onOpenNewRecipe,
   onJumpToShopping,
 }: DishOverviewProps) {
@@ -109,6 +115,10 @@ export function DishOverview({
     () => Object.values(votes).filter((arr) => arr.length > 0).length,
     [votes]
   )
+  const favoritesCount = useMemo(
+    () => recipes.filter((r) => Boolean(r.favorite)).length,
+    [recipes]
+  )
 
   const filteredRecipes = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -121,6 +131,7 @@ export function DishOverview({
         if (!inTitle && !inSub && !inTags && !inIngs) return false
       }
 
+      if (filter === 'favorite') return Boolean(r.favorite)
       if (filter === 'planned') return plannedByRecipe.has(r.id)
       if (filter === 'voted') return (votes[r.id]?.length ?? 0) > 0
       if (filter === 'Basic') return r.tier === 'basic'
@@ -143,6 +154,8 @@ export function DishOverview({
     return [...list].sort((a, b) => {
       const voteDiff = (votes[b.id]?.length ?? 0) - (votes[a.id]?.length ?? 0)
       if (voteDiff !== 0) return voteDiff
+      const favDiff = Number(Boolean(b.favorite)) - Number(Boolean(a.favorite))
+      if (favDiff !== 0) return favDiff
       const aBasic = budgetTier === 'basic' && a.tier === 'basic' ? 1 : 0
       const bBasic = budgetTier === 'basic' && b.tier === 'basic' ? 1 : 0
       return bBasic - aBasic
@@ -153,7 +166,7 @@ export function DishOverview({
     const unplanned = filteredRecipes.filter((r) => !plannedByRecipe.has(r.id))
     const pool = unplanned.length > 0 ? unplanned : recipes
     if (pool.length === 0) return
-    onOpenDetail(pool[Math.floor(Math.random() * pool.length)])
+    onOpenDetail(pool[secureRandomIndex(pool.length)])
   }
 
   const openPlannedCount = plannedMeals.filter((m) => !m.cooked).length
@@ -166,7 +179,7 @@ export function DishOverview({
             Was kommt auf den Tisch?
           </h1>
           <p className="page-subtitle">
-            Antippen zum Einplanen oder 👍 abstimmen — die Einkaufsliste denkt mit.
+            Antippen zum Einplanen, ❤️ merken oder 👍 wünschen — die Einkaufsliste denkt mit.
           </p>
         </div>
 
@@ -193,22 +206,13 @@ export function DishOverview({
       </div>
 
       {openPlannedCount > 0 && (
-        <div
-          className="surface-card"
-          style={{
-            marginBottom: 14,
-            padding: '11px 15px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 10,
-          }}
-        >
+        <div className="surface-card planned-banner-card">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.86rem' }}>
             <Sparkles size={17} color="var(--sage)" />
             <span>
-              <strong>{openPlannedCount} {openPlannedCount === 1 ? 'Gericht' : 'Gerichte'}</strong>{' '}
+              <strong>
+                {openPlannedCount} {openPlannedCount === 1 ? 'Gericht' : 'Gerichte'}
+              </strong>{' '}
               für diese Woche · Standard: <strong>{defaultServings} Pers.</strong>
             </span>
           </div>
@@ -248,6 +252,7 @@ export function DishOverview({
             onClick={() => setFilter(f.id)}
           >
             {f.label}
+            {f.id === 'favorite' && favoritesCount > 0 ? ` (${favoritesCount})` : ''}
             {f.id === 'planned' && openPlannedCount > 0 ? ` (${openPlannedCount})` : ''}
             {f.id === 'voted' && totalVotesCount > 0 ? ` (${totalVotesCount})` : ''}
           </button>
@@ -272,7 +277,7 @@ export function DishOverview({
         <div className="dish-grid">
           {filteredRecipes.map((recipe) => {
             const entries = plannedByRecipe.get(recipe.id) ?? []
-            const primaryPlan = entries[0]
+            const primaryPlan = entries.find((m) => !m.isLeftover) ?? entries[0]
             const isPlanned = entries.length > 0
             const pantryMatch = pantryMatchMap.get(recipe.id)
             const voterIds = votes[recipe.id] ?? []
@@ -290,7 +295,11 @@ export function DishOverview({
                     {isPlanned ? (
                       <span className="dish-pill planned-pill">
                         <Check size={12} />
-                        {entries.length > 1 ? `${entries.length}× geplant` : 'Geplant'}
+                        {entries.some((e) => e.isLeftover)
+                          ? '2 Tage geplant'
+                          : entries.length > 1
+                            ? `${entries.length}× geplant`
+                            : 'Geplant'}
                       </span>
                     ) : pantryMatch && pantryMatch.have >= 3 ? (
                       <span className="dish-pill pantry-pill">
@@ -298,6 +307,21 @@ export function DishOverview({
                       </span>
                     ) : null}
                   </div>
+                  <button
+                    type="button"
+                    className={`dish-fav-overlay ${recipe.favorite ? 'active' : ''}`}
+                    aria-label={
+                      recipe.favorite
+                        ? `${recipe.title} aus Favoriten entfernen`
+                        : `${recipe.title} als Favorit merken`
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onToggleFavorite(recipe.id)
+                    }}
+                  >
+                    <Heart size={14} fill={recipe.favorite ? 'currentColor' : 'none'} />
+                  </button>
                 </div>
 
                 <div className="dish-body">
@@ -333,11 +357,17 @@ export function DishOverview({
                       {recipe.tier === 'basic' ? '€ Günstig' : 'Normal'}
                     </span>
                     {recipe.proteinGrams >= 25 && (
-                      <span className="tier-tag" style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                      <span
+                        className="tier-tag"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                      >
                         <Dumbbell size={11} />
                         {recipe.proteinGrams} g Protein
                       </span>
                     )}
+                    {recipe.cookedCount && recipe.cookedCount > 0 ? (
+                      <span className="tier-tag">{recipe.cookedCount}× gekocht</span>
+                    ) : null}
                     {recipe.isCustom && <span className="tier-tag">Eigenes</span>}
                   </div>
 

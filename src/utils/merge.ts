@@ -1,4 +1,16 @@
-import type { AppState, PlannedMeal, PurchaseRecord, Recipe, ShoppingItem, SpendRecord } from '../types'
+import type {
+  AppState,
+  BasicBoardItem,
+  BasicCollection,
+  PantryInventory,
+  PlannedMeal,
+  PurchaseRecord,
+  Recipe,
+  ShoppingItem,
+  SpendRecord,
+  WeekTemplate,
+} from '../types'
+import { buildSyncedShoppingList } from './ingredients'
 
 function mergeByIdTimestamp<T extends { id: string; updatedAt?: string }>(
   localList: T[],
@@ -31,9 +43,80 @@ function unionById<T extends { id: string }>(a: T[], b: T[]): T[] {
 }
 
 /**
- * Conflict-free item-level merge for multi-phone family sync.
- * If Phone A checks off Tomatoes offline while Phone B adds Dish Soap at home,
- * both updates survive without overwriting each other!
+ * Per-key timestamp merge for dryStapleKeys and fridgeKeys:
+ * Concurrent edits to different pantry items on different phones both survive!
+ */
+export function mergePantryInventories(
+  local: PantryInventory,
+  remote: PantryInventory
+): PantryInventory {
+  const remoteDefaultWins = (remote?.updatedAt ?? '') >= (local?.updatedAt ?? '')
+  const localTsMap = local?.itemTimestamps ?? {}
+  const remoteTsMap = remote?.itemTimestamps ?? {}
+  const mergedTsMap: Record<string, string> = { ...localTsMap }
+
+  for (const [k, ts] of Object.entries(remoteTsMap)) {
+    if (!mergedTsMap[k] || ts >= mergedTsMap[k]) {
+      mergedTsMap[k] = ts
+    }
+  }
+
+  const resolveKeySet = (
+    prefix: 'dry' | 'fridge',
+    localArr: string[],
+    remoteArr: string[]
+  ): string[] => {
+    const localSet = new Set(localArr)
+    const remoteSet = new Set(remoteArr)
+    const candidates = new Set<string>([...localArr, ...remoteArr])
+    for (const prefixed of Object.keys(mergedTsMap)) {
+      if (prefixed.startsWith(`${prefix}:`)) {
+        candidates.add(prefixed.slice(prefix.length + 1))
+      }
+    }
+
+    const result: string[] = []
+    for (const key of candidates) {
+      const lTs = localTsMap[`${prefix}:${key}`]
+      const rTs = remoteTsMap[`${prefix}:${key}`]
+      const inLocal = localSet.has(key)
+      const inRemote = remoteSet.has(key)
+
+      let present: boolean
+      if (lTs && rTs) {
+        present = rTs >= lTs ? inRemote : inLocal
+      } else if (rTs) {
+        present = inRemote
+      } else if (lTs) {
+        present = inLocal
+      } else {
+        present = remoteDefaultWins ? inRemote : inLocal
+      }
+
+      if (present) result.push(key)
+    }
+    return result
+  }
+
+  const cutoffIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+  const prunedTsMap: Record<string, string> = {}
+  for (const [k, ts] of Object.entries(mergedTsMap)) {
+    if (ts >= cutoffIso) prunedTsMap[k] = ts
+  }
+
+  return {
+    dryStapleKeys: resolveKeySet('dry', local?.dryStapleKeys ?? [], remote?.dryStapleKeys ?? []),
+    fridgeKeys: resolveKeySet('fridge', local?.fridgeKeys ?? [], remote?.fridgeKeys ?? []),
+    itemTimestamps: prunedTsMap,
+    updatedAt: remoteDefaultWins ? remote.updatedAt : local.updatedAt,
+  }
+}
+
+/**
+ * Conflict-free item-level merge for multi-phone family sync:
+ * - Shopping items, planned meals, custom recipes (with delete tombstones!), basics, collections & week templates merge per item by updatedAt.
+ * - Pantry keys merge per individual ingredient via itemTimestamps.
+ * - Reconciles auto-generated shopping list items against merged meals + merged pantry.
  */
 export function mergeAppStates(local: AppState, remote: AppState): AppState {
   const remoteIsNewer = (remote.updatedAt ?? '') >= (local.updatedAt ?? '')
@@ -41,59 +124,113 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
   // Prune tombstones older than 14 days so state stays compact
   const cutoffIso = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString()
 
-  const mergedShopping = mergeByIdTimestamp<ShoppingItem>(
-    local.shoppingItems,
-    remote.shoppingItems
+  const rawMergedShopping = mergeByIdTimestamp<ShoppingItem>(
+    local.shoppingItems ?? [],
+    remote.shoppingItems ?? []
   ).filter((i) => !i.deletedAt || i.deletedAt > cutoffIso)
 
   const mergedMeals = mergeByIdTimestamp<PlannedMeal>(
-    local.plannedMeals,
-    remote.plannedMeals
+    local.plannedMeals ?? [],
+    remote.plannedMeals ?? []
   ).filter((m) => !m.deletedAt || m.deletedAt > cutoffIso)
 
-  const mergedRecipes = mergeByIdTimestamp<Recipe>(local.recipes, remote.recipes)
+  const mergedRecipes = mergeByIdTimestamp<Recipe>(
+    local.recipes ?? [],
+    remote.recipes ?? []
+  ).filter((r) => !r.deletedAt || r.deletedAt > cutoffIso)
+
+  const mergedTemplates = mergeByIdTimestamp<WeekTemplate>(
+    local.weekTemplates ?? [],
+    remote.weekTemplates ?? []
+  ).filter((t) => !t.deletedAt || t.deletedAt > cutoffIso)
+
+  const mergedBasics = mergeByIdTimestamp<BasicBoardItem>(
+    local.weeklyBasics ?? [],
+    remote.weeklyBasics ?? []
+  ).filter((b) => !b.deletedAt || b.deletedAt > cutoffIso)
+
+  const mergedCollections = mergeByIdTimestamp<BasicCollection>(
+    local.basicCollections ?? [],
+    remote.basicCollections ?? []
+  ).filter((c) => !c.deletedAt || c.deletedAt > cutoffIso)
 
   const mergedHistory = unionById<PurchaseRecord>(
-    local.purchaseHistory,
-    remote.purchaseHistory
+    local.purchaseHistory ?? [],
+    remote.purchaseHistory ?? []
   )
     .sort((a, b) => a.purchasedAt.localeCompare(b.purchasedAt))
     .slice(-600)
 
-  const mergedSpend = unionById<SpendRecord>(local.spendHistory, remote.spendHistory)
+  const mergedSpend = unionById<SpendRecord>(
+    local.spendHistory ?? [],
+    remote.spendHistory ?? []
+  )
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 60)
 
-  const mergedPantry =
-    (remote.pantry?.updatedAt ?? '') >= (local.pantry?.updatedAt ?? '')
-      ? remote.pantry
-      : local.pantry
+  const mergedPantry = mergePantryInventories(local.pantry, remote.pantry)
 
   const mergedVotes: Record<string, string[]> = remoteIsNewer
-    ? { ...local.votes, ...remote.votes }
-    : { ...remote.votes, ...local.votes }
+    ? { ...(local.votes ?? {}), ...(remote.votes ?? {}) }
+    : { ...(remote.votes ?? {}), ...(local.votes ?? {}) }
 
   const mergedDismissed = Array.from(
     new Set([...(local.dismissedAutoKeys ?? []), ...(remote.dismissedAutoKeys ?? [])])
   )
 
+  const reconciledShopping = buildSyncedShoppingList(
+    mergedMeals,
+    mergedRecipes,
+    mergedPantry,
+    rawMergedShopping,
+    mergedDismissed
+  )
+
   return {
-    version: Math.max(local.version, remote.version),
+    version: Math.max(local.version ?? 2, remote.version ?? 2),
     updatedAt: remoteIsNewer ? remote.updatedAt : local.updatedAt,
     household: remoteIsNewer ? remote.household : local.household,
     settings: remoteIsNewer ? remote.settings : local.settings,
     recipes: mergedRecipes,
     plannedMeals: mergedMeals,
-    shoppingItems: mergedShopping,
+    weekTemplates: mergedTemplates,
+    shoppingItems: reconciledShopping,
     dismissedAutoKeys: mergedDismissed,
     pantry: mergedPantry,
     votes: mergedVotes,
-    weeklyBasics: remoteIsNewer
-      ? (remote.weeklyBasics ?? local.weeklyBasics)
-      : (local.weeklyBasics ?? remote.weeklyBasics),
-    basicCollections: remoteIsNewer ? remote.basicCollections : local.basicCollections,
+    weeklyBasics: mergedBasics,
+    basicCollections: mergedCollections,
     purchaseHistory: mergedHistory,
     spendHistory: mergedSpend,
-    reminders: remoteIsNewer ? remote.reminders : local.reminders,
+    reminders: remoteIsNewer ? (remote.reminders ?? local.reminders) : (local.reminders ?? remote.reminders),
   }
+}
+
+/**
+ * Checks whether `merged` contains local edits that were not yet present on `remote`,
+ * so `HouseholdSyncClient` can write the converged state back once without ping-pong loops.
+ */
+export function mergedDiffersFromRemote(merged: AppState, remote: AppState): boolean {
+  const fingerprint = (s: AppState) =>
+    JSON.stringify({
+      household: s.household,
+      settings: s.settings,
+      recipes: (s.recipes ?? []).map((r) => [r.id, r.updatedAt, r.deletedAt, r.favorite]),
+      meals: (s.plannedMeals ?? []).map((m) => [m.id, m.servings, m.cooked, m.updatedAt, m.deletedAt]),
+      shopping: (s.shoppingItems ?? []).map((i) => [
+        i.id,
+        i.amount,
+        i.checked,
+        i.updatedAt,
+        i.deletedAt,
+      ]),
+      pantryDry: [...(s.pantry?.dryStapleKeys ?? [])].sort(),
+      pantryFridge: [...(s.pantry?.fridgeKeys ?? [])].sort(),
+      basics: (s.weeklyBasics ?? []).map((b) => [b.id, b.name, b.amount, b.updatedAt, b.deletedAt]),
+      templates: (s.weekTemplates ?? []).map((t) => [t.id, t.updatedAt, t.deletedAt]),
+      historyLen: (s.purchaseHistory ?? []).length,
+      spendLen: (s.spendHistory ?? []).length,
+    })
+
+  return fingerprint(merged) !== fingerprint(remote)
 }

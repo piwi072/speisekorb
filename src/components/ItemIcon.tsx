@@ -114,6 +114,40 @@ export function ItemIcon({ name, fallback = '🛒', size = 32 }: ItemIconProps) 
     )
   }
 
+  // Milchkarton / Hafermilch (klassischer Giebel-Getränkekarton)
+  if (key === 'milch' || key.includes('hafermilch')) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 48 48"
+        fill="none"
+        aria-hidden="true"
+        style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}
+      >
+        <path
+          d="M14 17L20 9H30L34 17H14Z"
+          fill="#E6F2FA"
+          stroke="#2B5B84"
+          strokeWidth="2.1"
+          strokeLinejoin="round"
+        />
+        <rect
+          x="14"
+          y="17"
+          width="20"
+          height="24"
+          rx="2.5"
+          fill="#FFFFFF"
+          stroke="#2B5B84"
+          strokeWidth="2.1"
+        />
+        <rect x="15" y="25" width="18" height="9" fill="#4A90BC" />
+        <circle cx="29" cy="13.2" r="1.8" fill="#4A90BC" />
+      </svg>
+    )
+  }
+
   // Quark / Skyr hoher Becher
   if (key.includes('quark') || key.includes('skyr')) {
     return (

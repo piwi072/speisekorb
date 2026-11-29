@@ -1,0 +1,535 @@
+import type {
+  AppState,
+  CategoryId,
+  MealSlot,
+  PlannedMeal,
+  PurchaseRecord,
+  ShoppingItem,
+  StoreType,
+  Unit,
+  WeekTemplate,
+} from '../types'
+import { createId, secureRandomIndex } from '../utils/id'
+import {
+  buildSyncedShoppingList,
+  formatAmount,
+  inferItemMeta,
+  isLongLastingIngredient,
+  normalizeKey,
+} from '../utils/ingredients'
+import { updatePantryWithTimestamps } from './pantryHelpers'
+
+export interface SavePlanPayload {
+  mealId?: string
+  recipeId: string
+  servings: number
+  dayIndex: number
+  slot: MealSlot
+  note: string
+  cookForTwoDays?: boolean
+  ownedIngredientKeys?: string[]
+  learnedSpicesToAdd?: string[]
+  spicesToBuy?: string[]
+  fridgeKeysToRemove?: string[]
+}
+
+export function applySavePlanFromDetail(
+  prev: AppState,
+  payload: SavePlanPayload,
+  actorName: string,
+  now = new Date().toISOString()
+): AppState {
+  const recipe = prev.recipes.find((r) => r.id === payload.recipeId && !r.deletedAt)
+  const ingKeys = new Set(recipe?.ingredients.map((i) => normalizeKey(i.name)) ?? [])
+  const dismissedAutoKeys = prev.dismissedAutoKeys.filter((k) => !ingKeys.has(k))
+
+  const pantry = updatePantryWithTimestamps(
+    prev.pantry,
+    {
+      addDry: payload.learnedSpicesToAdd,
+      removeDry: payload.spicesToBuy,
+      removeFridge: payload.fridgeKeysToRemove,
+    },
+    now
+  )
+
+  const mainId = payload.mealId ?? createId('plan')
+  const daysCount = Math.max(1, prev.settings.daysCount)
+  const nextDayIndex = (payload.dayIndex + 1) % daysCount
+  const existingLeftover = prev.plannedMeals.find(
+    (m) => !m.deletedAt && m.parentMealId === mainId
+  )
+
+  let plannedMeals: PlannedMeal[]
+  if (payload.mealId) {
+    plannedMeals = prev.plannedMeals.map((m) => {
+      if (m.id === payload.mealId) {
+        return {
+          ...m,
+          servings: payload.servings,
+          dayIndex: payload.dayIndex,
+          slot: payload.slot,
+          note: payload.note || undefined,
+          ownedIngredientKeys: payload.ownedIngredientKeys ?? m.ownedIngredientKeys,
+          updatedAt: now,
+        }
+      }
+      if (m.parentMealId === payload.mealId && payload.cookForTwoDays === false && !m.deletedAt) {
+        return { ...m, deletedAt: now, updatedAt: now }
+      }
+      return m
+    })
+  } else {
+    plannedMeals = [
+      ...prev.plannedMeals,
+      {
+        id: mainId,
+        recipeId: payload.recipeId,
+        dayIndex: payload.dayIndex,
+        slot: payload.slot,
+        servings: payload.servings,
+        note:
+          payload.note ||
+          (payload.cookForTwoDays ? 'Für 2 Tage gekocht' : undefined),
+        addedBy: actorName,
+        cooked: false,
+        ownedIngredientKeys: payload.ownedIngredientKeys ?? [],
+        updatedAt: now,
+      },
+    ]
+  }
+
+  if (payload.cookForTwoDays && !existingLeftover) {
+    plannedMeals = [
+      ...plannedMeals,
+      {
+        id: createId('plan-leftover'),
+        recipeId: payload.recipeId,
+        dayIndex: nextDayIndex,
+        slot: payload.slot,
+        servings: Math.max(1, Math.round(payload.servings / 2)),
+        note: 'Reste vom Vortag · schon mitgekauft',
+        addedBy: actorName,
+        cooked: false,
+        isLeftover: true,
+        parentMealId: mainId,
+        updatedAt: now,
+      },
+    ]
+  }
+
+  const shoppingItems = buildSyncedShoppingList(
+    plannedMeals,
+    prev.recipes,
+    pantry,
+    prev.shoppingItems,
+    dismissedAutoKeys
+  )
+
+  return { ...prev, pantry, plannedMeals, shoppingItems, dismissedAutoKeys }
+}
+
+export function applyToggleMealCooked(
+  prev: AppState,
+  mealId: string,
+  now = new Date().toISOString()
+): AppState {
+  const targetMeal = prev.plannedMeals.find((m) => m.id === mealId)
+  const becomingCooked = Boolean(targetMeal && !targetMeal.cooked)
+
+  const plannedMeals = prev.plannedMeals.map((m) =>
+    m.id === mealId ? { ...m, cooked: !m.cooked, updatedAt: now } : m
+  )
+
+  let pantry = prev.pantry
+  let recipes = prev.recipes
+
+  if (becomingCooked && targetMeal) {
+    const recipe = prev.recipes.find((r) => r.id === targetMeal.recipeId && !r.deletedAt)
+    if (recipe) {
+      const openOnList = new Set(
+        prev.shoppingItems.filter((i) => !i.deletedAt && !i.checked).map((i) => i.normalizedKey)
+      )
+      const learnedSpices: string[] = []
+      for (const ing of recipe.ingredients) {
+        const k = normalizeKey(ing.name)
+        if (isLongLastingIngredient(ing.name, ing.category) && !openOnList.has(k)) {
+          learnedSpices.push(k)
+        }
+      }
+      if (learnedSpices.length > 0) {
+        pantry = updatePantryWithTimestamps(prev.pantry, { addDry: learnedSpices }, now)
+      }
+
+      if (!targetMeal.isLeftover) {
+        recipes = prev.recipes.map((r) =>
+          r.id === recipe.id
+            ? {
+                ...r,
+                cookedCount: (r.cookedCount ?? 0) + 1,
+                lastCookedAt: now,
+                updatedAt: now,
+              }
+            : r
+        )
+      }
+    }
+  }
+
+  const shoppingItems = buildSyncedShoppingList(
+    plannedMeals,
+    recipes,
+    pantry,
+    prev.shoppingItems,
+    prev.dismissedAutoKeys
+  )
+  return { ...prev, recipes, pantry, plannedMeals, shoppingItems }
+}
+
+export function applyRemovePlannedMeal(
+  prev: AppState,
+  mealId: string,
+  now = new Date().toISOString()
+): AppState {
+  const plannedMeals = prev.plannedMeals.map((m) =>
+    m.id === mealId || (m.parentMealId === mealId && !m.deletedAt)
+      ? { ...m, deletedAt: now, updatedAt: now }
+      : m
+  )
+  const shoppingItems = buildSyncedShoppingList(
+    plannedMeals,
+    prev.recipes,
+    prev.pantry,
+    prev.shoppingItems,
+    prev.dismissedAutoKeys
+  )
+  return { ...prev, plannedMeals, shoppingItems }
+}
+
+export function applyAutoFillWeek(
+  prev: AppState,
+  actorName: string,
+  now = new Date().toISOString()
+): AppState {
+  const active = prev.plannedMeals.filter((m) => !m.deletedAt)
+  const planned = [...prev.plannedMeals]
+  const usedRecipeIds = new Set(active.map((m) => m.recipeId))
+
+  const liveRecipes = prev.recipes.filter((r) => !r.deletedAt)
+  const nonBreakfast = liveRecipes.filter((r) => !r.tags.includes('Frühstück'))
+
+  const pool = [...nonBreakfast]
+    .filter((r) => (prev.settings.budgetTier === 'basic' ? r.tier === 'basic' : true))
+    .sort((a, b) => {
+      const voteDiff = (prev.votes[b.id]?.length ?? 0) - (prev.votes[a.id]?.length ?? 0)
+      if (voteDiff !== 0) return voteDiff
+      return Number(Boolean(b.favorite)) - Number(Boolean(a.favorite))
+    })
+
+  const effectivePool = pool.length >= 3 ? pool : nonBreakfast
+  const neededCount = Math.max(
+    0,
+    prev.settings.daysCount - active.filter((m) => !m.cooked).length
+  )
+
+  for (let i = 0; i < neededCount; i++) {
+    const candidates = effectivePool.filter((r) => !usedRecipeIds.has(r.id))
+    const pickFrom = candidates.length > 0 ? candidates : effectivePool
+    const pick = pickFrom[0] ?? pickFrom[secureRandomIndex(pickFrom.length)]
+    if (!pick) break
+    usedRecipeIds.add(pick.id)
+    planned.push({
+      id: createId('plan-auto'),
+      recipeId: pick.id,
+      dayIndex: (active.length + i) % Math.max(1, prev.settings.daysCount),
+      slot: prev.settings.mealMode === 'single' ? 'main' : 'dinner',
+      servings: prev.settings.peopleCount,
+      addedBy: actorName,
+      cooked: false,
+      updatedAt: now,
+    })
+  }
+
+  const shoppingItems = buildSyncedShoppingList(
+    planned,
+    prev.recipes,
+    prev.pantry,
+    prev.shoppingItems,
+    []
+  )
+  return { ...prev, plannedMeals: planned, shoppingItems, dismissedAutoKeys: [] }
+}
+
+export function applyDeleteRecipe(
+  prev: AppState,
+  recipeId: string,
+  now = new Date().toISOString()
+): AppState {
+  // Tombstone deletion so custom recipes NEVER resurrect during multi-phone CRDT sync!
+  const recipes = prev.recipes.map((r) =>
+    r.id === recipeId ? { ...r, deletedAt: now, updatedAt: now } : r
+  )
+  const plannedMeals = prev.plannedMeals.map((m) =>
+    m.recipeId === recipeId && !m.deletedAt ? { ...m, deletedAt: now, updatedAt: now } : m
+  )
+  const shoppingItems = buildSyncedShoppingList(
+    plannedMeals,
+    recipes,
+    prev.pantry,
+    prev.shoppingItems,
+    prev.dismissedAutoKeys
+  )
+  return { ...prev, recipes, plannedMeals, shoppingItems }
+}
+
+export function applySaveWeekTemplate(
+  prev: AppState,
+  name: string,
+  emoji = '📋',
+  now = new Date().toISOString()
+): AppState {
+  const openMeals = prev.plannedMeals.filter((m) => !m.deletedAt && !m.cooked)
+  if (openMeals.length === 0) return prev
+
+  const tpl: WeekTemplate = {
+    id: createId('tpl'),
+    name: name.trim(),
+    emoji,
+    updatedAt: now,
+    meals: openMeals.map((m) => ({
+      recipeId: m.recipeId,
+      dayIndex: m.dayIndex,
+      slot: m.slot,
+      servings: m.servings,
+      note: m.note,
+      isLeftover: m.isLeftover,
+    })),
+  }
+  return { ...prev, weekTemplates: [tpl, ...(prev.weekTemplates ?? [])] }
+}
+
+export function applyLoadWeekTemplate(
+  prev: AppState,
+  templateId: string,
+  actorName: string,
+  now = new Date().toISOString()
+): AppState {
+  const tpl = (prev.weekTemplates ?? []).find((t) => t.id === templateId && !t.deletedAt)
+  if (!tpl) return prev
+
+  const liveRecipeIds = new Set(prev.recipes.filter((r) => !r.deletedAt).map((r) => r.id))
+  const cleared = prev.plannedMeals.map((m) =>
+    m.deletedAt || m.cooked ? m : { ...m, deletedAt: now, updatedAt: now }
+  )
+
+  let lastMainId: string | undefined
+  let lastMainRecipeId: string | undefined
+  const instantiated: PlannedMeal[] = []
+
+  for (const entry of tpl.meals) {
+    if (!liveRecipeIds.has(entry.recipeId)) continue
+    const id = createId('plan-tpl')
+    const isLeftover = Boolean(entry.isLeftover)
+    const parentMealId =
+      isLeftover && lastMainRecipeId === entry.recipeId ? lastMainId : undefined
+
+    const basePeople = prev.settings.peopleCount
+    const servings =
+      !isLeftover && entry.note?.includes('2 Tage') ? basePeople * 2 : basePeople
+
+    instantiated.push({
+      id,
+      recipeId: entry.recipeId,
+      dayIndex: entry.dayIndex,
+      slot: entry.slot,
+      servings,
+      note: entry.note,
+      addedBy: actorName,
+      cooked: false,
+      isLeftover,
+      parentMealId,
+      updatedAt: now,
+    })
+
+    if (!isLeftover) {
+      lastMainId = id
+      lastMainRecipeId = entry.recipeId
+    }
+  }
+
+  const plannedMeals = [...cleared, ...instantiated]
+  const shoppingItems = buildSyncedShoppingList(
+    plannedMeals,
+    prev.recipes,
+    prev.pantry,
+    prev.shoppingItems,
+    []
+  )
+  return { ...prev, plannedMeals, shoppingItems, dismissedAutoKeys: [] }
+}
+
+export function applyAddShoppingItem(
+  prev: AppState,
+  payload: {
+    name: string
+    amount?: number
+    unit?: Unit
+    specification?: string
+    category?: CategoryId
+    store?: StoreType
+    sourceType?: 'staple' | 'manual' | 'recipe'
+  },
+  actorName: string,
+  now = new Date().toISOString()
+): { nextState: AppState; alreadyOnListNotice: boolean } {
+  const cleanName = payload.name.trim()
+  const key = normalizeKey(cleanName)
+  const meta = inferItemMeta(cleanName, payload.category)
+  const longLasting = isLongLastingIngredient(cleanName, payload.category)
+  let alreadyOnListNotice = false
+
+  const dismissedAutoKeys = prev.dismissedAutoKeys.filter((k) => k !== key)
+  const pantry =
+    longLasting && prev.pantry.dryStapleKeys.includes(key)
+      ? updatePantryWithTimestamps(prev.pantry, { removeDry: [key] }, now)
+      : prev.pantry
+
+  const existingIdx = prev.shoppingItems.findIndex(
+    (i) => !i.deletedAt && !i.checked && i.normalizedKey === key
+  )
+
+  let shoppingItems: ShoppingItem[]
+  if (existingIdx >= 0) {
+    const existing = prev.shoppingItems[existingIdx]
+    if (longLasting) {
+      alreadyOnListNotice = true
+      shoppingItems = prev.shoppingItems
+    } else {
+      const nextAmount = (existing.amount ?? 1) + (payload.amount ?? 1)
+      const unit = existing.unit ?? payload.unit ?? meta.catalog?.defaultUnit ?? 'Stk'
+      shoppingItems = prev.shoppingItems.map((item, idx) =>
+        idx === existingIdx
+          ? {
+              ...item,
+              amount: nextAmount,
+              unit,
+              displayAmount: formatAmount(nextAmount, unit),
+              isManual: true,
+              sourceType: payload.sourceType ?? item.sourceType,
+              updatedAt: now,
+            }
+          : item
+      )
+    }
+  } else {
+    const amt = payload.amount ?? meta.catalog?.defaultAmount ?? 1
+    const unit = payload.unit ?? meta.catalog?.defaultUnit ?? 'Stk'
+    const newItem: ShoppingItem = {
+      id: createId(`manual-${key}`),
+      name: meta.catalog?.name ?? cleanName.charAt(0).toUpperCase() + cleanName.slice(1),
+      normalizedKey: key,
+      amount: amt,
+      unit,
+      displayAmount: formatAmount(amt, unit),
+      specification: payload.specification,
+      category: payload.category ?? meta.category,
+      store: payload.store ?? meta.store,
+      checked: false,
+      sourceRecipes: [],
+      sourceType: payload.sourceType ?? 'manual',
+      addedBy: actorName,
+      isManual: true,
+      icon: meta.icon,
+      updatedAt: now,
+    }
+    shoppingItems = [newItem, ...prev.shoppingItems]
+  }
+
+  const mergedList = buildSyncedShoppingList(
+    prev.plannedMeals,
+    prev.recipes,
+    pantry,
+    shoppingItems,
+    dismissedAutoKeys
+  )
+
+  return {
+    nextState: { ...prev, pantry, shoppingItems: mergedList, dismissedAutoKeys },
+    alreadyOnListNotice,
+  }
+}
+
+export function applyCompleteShopping(
+  prev: AppState,
+  currentMemberName: string,
+  actualSpend?: number,
+  nowIso = new Date().toISOString()
+): AppState {
+  const checked = prev.shoppingItems.filter((i) => !i.deletedAt && i.checked)
+  if (checked.length === 0) return prev
+
+  const newRecords: PurchaseRecord[] = checked.map((item) => ({
+    id: createId('hist'),
+    itemName: item.name,
+    normalizedKey: item.normalizedKey,
+    category: item.category,
+    icon: item.icon,
+    quantity: Math.max(1, Math.round(item.amount ?? 1)),
+    unit: item.unit,
+    sourceType: item.sourceType === 'recipe' && !item.isManual ? 'recipe' : 'staple',
+    purchasedAt: nowIso,
+  }))
+
+  const checkedIds = new Set(checked.map((c) => c.id))
+  const dismissedAutoKeys = Array.from(
+    new Set([
+      ...prev.dismissedAutoKeys,
+      ...checked.filter((c) => !c.isManual).map((c) => c.normalizedKey),
+    ])
+  )
+
+  const addDry: string[] = []
+  const addFridge: string[] = []
+  for (const item of checked) {
+    if (isLongLastingIngredient(item.name, item.category)) {
+      addDry.push(item.normalizedKey)
+    } else if (
+      item.category === 'produce' ||
+      item.category === 'dairy' ||
+      item.category === 'meat'
+    ) {
+      addFridge.push(item.normalizedKey)
+    }
+  }
+
+  const pantry = updatePantryWithTimestamps(prev.pantry, { addDry, addFridge }, nowIso)
+
+  return {
+    ...prev,
+    dismissedAutoKeys,
+    pantry,
+    shoppingItems: prev.shoppingItems.map((i) =>
+      checkedIds.has(i.id) ? { ...i, deletedAt: nowIso, updatedAt: nowIso } : i
+    ),
+    purchaseHistory: [...prev.purchaseHistory, ...newRecords].slice(-600),
+    spendHistory: actualSpend
+      ? [
+          {
+            id: createId('spend'),
+            date: nowIso,
+            amount: actualSpend,
+            store: prev.settings.supermarket,
+            itemCount: checked.length,
+          },
+          ...prev.spendHistory,
+        ].slice(0, 60)
+      : prev.spendHistory,
+    household: {
+      ...prev.household,
+      activeShopper:
+        prev.household.activeShopper?.memberName === currentMemberName
+          ? null
+          : prev.household.activeShopper,
+    },
+  }
+}

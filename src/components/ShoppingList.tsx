@@ -1,16 +1,18 @@
 import { useMemo, useState } from 'react'
 import {
+  ArrowUpDown,
   Check,
   CheckCircle2,
+  History,
   LayoutGrid,
   List,
   Pencil,
   Plus,
   Send,
+  Share2,
   ShoppingCart,
   Sparkles,
   Trash2,
-  X,
 } from 'lucide-react'
 import {
   CATEGORIES,
@@ -31,14 +33,31 @@ import type {
   SupermarketId,
   Unit,
 } from '../types'
+import { resolveAisleOrder } from '../utils/exportShare'
+import { createId } from '../utils/id'
 import { formatAmount, inferItemMeta, normalizeKey } from '../utils/ingredients'
 import { shareTextOrCopy } from '../utils/notifications'
-import { formatPerWeek, getSmartRestockSuggestions } from '../utils/tracker'
+import {
+  formatPerWeek,
+  getRecentUniquePurchases,
+  getSmartRestockSuggestions,
+} from '../utils/tracker'
 import { ItemIcon } from './ItemIcon'
+import {
+  AisleOrderModal,
+  BasicBoardModal,
+  CheckoutModal,
+  CollectionEditorModal,
+  EditShoppingItemModal,
+  ShareListModal,
+  type BasicModalState,
+  type CollectionModalState,
+} from './ShoppingModals'
 
 interface ShoppingListProps {
   items: ShoppingItem[]
   supermarket: SupermarketId
+  customAisleOrder?: CategoryId[]
   weeklyBasics: BasicBoardItem[]
   basicCollections: BasicCollection[]
   purchaseHistory: PurchaseRecord[]
@@ -46,6 +65,7 @@ interface ShoppingListProps {
   activeShopper: ActiveShopper | null
   currentMemberName: string
   onChangeSupermarket: (store: SupermarketId) => void
+  onUpdateCustomAisleOrder: (order: CategoryId[]) => void
   onToggleItem: (itemId: string) => void
   onAddManualItem: (payload: {
     name: string
@@ -68,11 +88,10 @@ interface ShoppingListProps {
   onNotifyToast: (msg: string) => void
 }
 
-const UNITS: Unit[] = ['Stk', 'Pack.', 'Becher', 'Dose', 'g', 'kg', 'ml', 'l', 'Bund']
-
 export function ShoppingList({
   items,
   supermarket,
+  customAisleOrder,
   weeklyBasics,
   basicCollections,
   purchaseHistory,
@@ -80,6 +99,7 @@ export function ShoppingList({
   activeShopper,
   currentMemberName,
   onChangeSupermarket,
+  onUpdateCustomAisleOrder,
   onToggleItem,
   onAddManualItem,
   onUpdateItem,
@@ -98,38 +118,32 @@ export function ShoppingList({
   const [storeFilter, setStoreFilter] = useState<'all' | StoreType>('all')
   const [editingItem, setEditingItem] = useState<ShoppingItem | null>(null)
   const [checkoutOpen, setCheckoutOpen] = useState(false)
-  const [spendInput, setSpendInput] = useState('')
+  const [shareOpen, setShareOpen] = useState(false)
+  const [aisleModalOpen, setAisleModalOpen] = useState(false)
 
-  // Editable Wochen-Basics state
   const [editBasicsMode, setEditBasicsMode] = useState(false)
-  const [basicModal, setBasicModal] = useState<{
-    open: boolean
-    editingId?: string
-    name: string
-    amount: number
-    unit: Unit
-    category: CategoryId
-    store: StoreType
-    specification: string
-  } | null>(null)
+  const [basicModal, setBasicModal] = useState<BasicModalState | null>(null)
 
-  // Editable Collections state
   const [showCollections, setShowCollections] = useState(false)
-  const [colModal, setColModal] = useState<{
-    editingId?: string
-    title: string
-    itemsText: string
-  } | null>(null)
+  const [colModal, setColModal] = useState<CollectionModalState | null>(null)
 
+  const hasAnyModal = Boolean(
+    editingItem || basicModal || colModal || checkoutOpen || shareOpen || aisleModalOpen
+  )
   const closeTopModal = () => {
     if (editingItem) setEditingItem(null)
     else if (basicModal) setBasicModal(null)
     else if (colModal) setColModal(null)
+    else if (shareOpen) setShareOpen(false)
+    else if (aisleModalOpen) setAisleModalOpen(false)
     else if (checkoutOpen) setCheckoutOpen(false)
   }
-  useEscapeClose(closeTopModal, Boolean(editingItem || basicModal || colModal || checkoutOpen))
+  useEscapeClose(closeTopModal, hasAnyModal)
 
-  const aisleOrder = SUPERMARKETS[supermarket]?.aisleOrder ?? SUPERMARKETS.standard.aisleOrder
+  const aisleOrder = useMemo(
+    () => resolveAisleOrder(supermarket, customAisleOrder),
+    [supermarket, customAisleOrder]
+  )
 
   const autocompleteMatches = useMemo(() => {
     const q = quickInput.trim().toLowerCase()
@@ -165,6 +179,11 @@ export function ShoppingList({
   const smartSuggestions = useMemo(
     () => getSmartRestockSuggestions(purchaseHistory, items, pantry),
     [purchaseHistory, items, pantry]
+  )
+
+  const recentQuickItems = useMemo(
+    () => getRecentUniquePurchases(purchaseHistory, items, 10),
+    [purchaseHistory, items]
   )
 
   const openKeys = useMemo(
@@ -211,37 +230,12 @@ export function ShoppingList({
     )
   }
 
-  const openNewBasicModal = () => {
-    setBasicModal({
-      open: true,
-      name: '',
-      amount: 1,
-      unit: 'Pack.',
-      category: 'dairy',
-      store: 'supermarket',
-      specification: '',
-    })
-  }
-
-  const openEditBasicModal = (entry: BasicBoardItem) => {
-    setBasicModal({
-      open: true,
-      editingId: entry.id,
-      name: entry.name,
-      amount: entry.amount,
-      unit: entry.unit,
-      category: entry.category,
-      store: entry.store,
-      specification: entry.specification ?? '',
-    })
-  }
-
   const handleSaveBasicModal = () => {
     if (!basicModal || !basicModal.name.trim()) return
     const cleanName = basicModal.name.trim()
     const meta = inferItemMeta(cleanName, basicModal.category)
     onSaveBasicItem({
-      id: basicModal.editingId ?? `basic-${normalizeKey(cleanName)}-${Date.now()}`,
+      id: basicModal.editingId ?? createId(`basic-${normalizeKey(cleanName)}`),
       name: cleanName.charAt(0).toUpperCase() + cleanName.slice(1),
       amount: Math.max(0.5, Number(basicModal.amount) || 1),
       unit: basicModal.unit,
@@ -267,7 +261,7 @@ export function ShoppingList({
       : undefined
 
     const col: BasicCollection = {
-      id: colModal.editingId ?? `col-custom-${Date.now()}`,
+      id: colModal.editingId ?? createId('col-custom'),
       name: cleanName,
       description: `${rawItems.length} Basics`,
       emoji: existing?.emoji ?? '🧺',
@@ -313,12 +307,29 @@ export function ShoppingList({
             </button>
           )}
 
+          {openItems.length > 0 && (
+            <button
+              type="button"
+              id="btn-share-list"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setShareOpen(true)}
+              title="Liste teilen oder für Bring! / WhatsApp kopieren"
+            >
+              <Share2 size={14} />
+              <span className="hide-xs">Teilen</span>
+            </button>
+          )}
+
           <select
             aria-label="Supermarkt-Reihenfolge"
             className="select-input"
             style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem' }}
             value={supermarket}
-            onChange={(e) => onChangeSupermarket(e.target.value as SupermarketId)}
+            onChange={(e) => {
+              const val = e.target.value as SupermarketId
+              onChangeSupermarket(val)
+              if (val === 'custom') setAisleModalOpen(true)
+            }}
           >
             {Object.values(SUPERMARKETS).map((s) => (
               <option key={s.id} value={s.id}>
@@ -326,6 +337,19 @@ export function ShoppingList({
               </option>
             ))}
           </select>
+
+          {supermarket === 'custom' && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon"
+              style={{ width: 34, height: 34 }}
+              title="Eigene Abteilungs-Reihenfolge bearbeiten"
+              aria-label="Abteilungs-Reihenfolge bearbeiten"
+              onClick={() => setAisleModalOpen(true)}
+            >
+              <ArrowUpDown size={15} />
+            </button>
+          )}
 
           <div className="segment-group" style={{ width: 'auto' }}>
             <button
@@ -348,7 +372,6 @@ export function ShoppingList({
         </div>
       </div>
 
-      {/* Live Banner ONLY when someone is actively shopping (keeps view clean otherwise!) */}
       {activeShopper && (
         <div className="banner banner-shopper">
           <div className="banner-text">
@@ -419,7 +442,7 @@ export function ShoppingList({
       </form>
 
       {/* Store Filter Tabs */}
-      <div className="chip-row" style={{ marginBottom: 14 }}>
+      <div className="chip-row" style={{ marginBottom: 12 }}>
         <button
           type="button"
           className={`chip ${storeFilter === 'all' ? 'active' : ''}`}
@@ -449,6 +472,37 @@ export function ShoppingList({
           Bäcker ({storeCounts.bakery})
         </button>
       </div>
+
+      {/* Bring!-style 1-Tap "Zuletzt gekauft" Strip */}
+      {recentQuickItems.length > 0 && (
+        <div className="recent-strip-wrap">
+          <span className="recent-strip-label">
+            <History size={13} />
+            Zuletzt:
+          </span>
+          <div className="recent-strip">
+            {recentQuickItems.map((rec) => (
+              <button
+                key={rec.normalizedKey}
+                type="button"
+                className="recent-quick-pill"
+                onClick={() =>
+                  onAddManualItem({
+                    name: rec.itemName,
+                    unit: rec.unit,
+                    category: rec.category,
+                    sourceType: 'staple',
+                  })
+                }
+              >
+                <ItemIcon name={rec.itemName} fallback={rec.icon} size={16} />
+                <span>{rec.itemName}</span>
+                <Plus size={12} />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Isolated Everyday Consumption Suggestions */}
       {smartSuggestions.length > 0 && (
@@ -611,10 +665,7 @@ export function ShoppingList({
               type="button"
               id="btn-finish-shopping"
               className="btn btn-sage btn-sm"
-              onClick={() => {
-                setSpendInput('')
-                setCheckoutOpen(true)
-              }}
+              onClick={() => setCheckoutOpen(true)}
             >
               Einkauf abschließen
             </button>
@@ -643,7 +694,7 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* Fully Editable & Extensible Wochen-Basics Board */}
+      {/* Fully Editable Wochen-Basics Board */}
       <div className="section-heading" style={{ marginTop: 28, flexWrap: 'wrap' }}>
         <h2>Wochen-Basics &amp; Alltag</h2>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -651,7 +702,17 @@ export function ShoppingList({
             type="button"
             id="btn-add-basic"
             className="btn btn-secondary btn-sm"
-            onClick={openNewBasicModal}
+            onClick={() =>
+              setBasicModal({
+                open: true,
+                name: '',
+                amount: 1,
+                unit: 'Pack.',
+                category: 'dairy',
+                store: 'supermarket',
+                specification: '',
+              })
+            }
           >
             <Plus size={14} /> Basic
           </button>
@@ -692,7 +753,16 @@ export function ShoppingList({
               }`}
               onClick={() => {
                 if (editBasicsMode) {
-                  openEditBasicModal(entry)
+                  setBasicModal({
+                    open: true,
+                    editingId: entry.id,
+                    name: entry.name,
+                    amount: entry.amount,
+                    unit: entry.unit,
+                    category: entry.category,
+                    store: entry.store,
+                    specification: entry.specification ?? '',
+                  })
                 } else {
                   onAddManualItem({
                     name: entry.name,
@@ -726,9 +796,7 @@ export function ShoppingList({
                     ? '✓ Auf Liste (+1)'
                     : formatAmount(entry.amount, entry.unit)}
               </span>
-              {entry.specification && (
-                <span className="tile-pack-hint">{entry.specification}</span>
-              )}
+              {entry.specification && <span className="tile-pack-hint">{entry.specification}</span>}
             </button>
           )
         })}
@@ -831,406 +899,81 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* Edit Shopping Item Modal */}
+      {/* Extracted Modals */}
       {editingItem && (
-        <div className="modal-backdrop" onClick={() => setEditingItem(null)} role="dialog" aria-modal="true">
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <ItemIcon name={editingItem.name} fallback={editingItem.icon} size={28} />
-                <span>{editingItem.name}</span>
-              </h2>
-              <button
-                type="button"
-                className="btn btn-secondary btn-icon"
-                onClick={() => setEditingItem(null)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="modal-body">
-              <div className="form-grid-2">
-                <label className="form-field">
-                  <span className="form-label">Menge</span>
-                  <input
-                    type="number"
-                    step="any"
-                    min={0}
-                    className="text-input"
-                    value={editingItem.amount ?? ''}
-                    onChange={(e) =>
-                      setEditingItem({
-                        ...editingItem,
-                        amount: e.target.value ? Number(e.target.value) : undefined,
-                      })
-                    }
-                  />
-                </label>
-                <label className="form-field">
-                  <span className="form-label">Einheit</span>
-                  <select
-                    className="select-input"
-                    value={editingItem.unit ?? 'Stk'}
-                    onChange={(e) =>
-                      setEditingItem({ ...editingItem, unit: e.target.value as Unit })
-                    }
-                  >
-                    {UNITS.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <label className="form-field">
-                <span className="form-label">Details / Notiz</span>
-                <input
-                  type="text"
-                  className="text-input"
-                  placeholder="z. B. laktosefrei, Bio, Kräuter…"
-                  value={editingItem.specification ?? ''}
-                  onChange={(e) =>
-                    setEditingItem({ ...editingItem, specification: e.target.value })
-                  }
-                />
-              </label>
-
-              <div className="form-grid-2">
-                <label className="form-field">
-                  <span className="form-label">Laden</span>
-                  <select
-                    className="select-input"
-                    value={editingItem.store}
-                    onChange={(e) =>
-                      setEditingItem({ ...editingItem, store: e.target.value as StoreType })
-                    }
-                  >
-                    {Object.entries(STORE_LABELS).map(([id, meta]) => (
-                      <option key={id} value={id}>
-                        {meta.emoji} {meta.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="form-field">
-                  <span className="form-label">Abteilung</span>
-                  <select
-                    className="select-input"
-                    value={editingItem.category}
-                    onChange={(e) =>
-                      setEditingItem({ ...editingItem, category: e.target.value as CategoryId })
-                    }
-                  >
-                    {Object.values(CATEGORIES).map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.emoji} {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              {editingItem.packHint && <p className="muted-note">Berechnung: {editingItem.packHint}</p>}
-              {editingItem.sourceRecipes.length > 0 && (
-                <p className="muted-note">
-                  Geplant für: <strong>{editingItem.sourceRecipes.join(', ')}</strong>
-                </p>
-              )}
-            </div>
-            <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                style={{ color: 'var(--terracotta)' }}
-                onClick={() => {
-                  onDeleteItem(editingItem.id)
-                  setEditingItem(null)
-                }}
-              >
-                <Trash2 size={15} /> Entfernen
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  onUpdateItem(editingItem.id, {
-                    amount: editingItem.amount,
-                    unit: editingItem.unit,
-                    specification: editingItem.specification?.trim() || undefined,
-                    category: editingItem.category,
-                    store: editingItem.store,
-                  })
-                  setEditingItem(null)
-                }}
-              >
-                Speichern
-              </button>
-            </div>
-          </div>
-        </div>
+        <EditShoppingItemModal
+          item={editingItem}
+          onChange={setEditingItem}
+          onClose={() => setEditingItem(null)}
+          onDelete={() => {
+            onDeleteItem(editingItem.id)
+            setEditingItem(null)
+          }}
+          onSave={() => {
+            onUpdateItem(editingItem.id, {
+              amount: editingItem.amount,
+              unit: editingItem.unit,
+              specification: editingItem.specification?.trim() || undefined,
+              category: editingItem.category,
+              store: editingItem.store,
+            })
+            setEditingItem(null)
+          }}
+        />
       )}
 
-      {/* Add / Edit Weekly Basic Tile Modal */}
       {basicModal && (
-        <div className="modal-backdrop" onClick={() => setBasicModal(null)} role="dialog" aria-modal="true">
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2 className="modal-title">
-                {basicModal.editingId ? 'Basic bearbeiten' : 'Neues Basic hinzufügen'}
-              </h2>
-              <button
-                type="button"
-                className="btn btn-secondary btn-icon"
-                onClick={() => setBasicModal(null)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="modal-body">
-              <label className="form-field">
-                <span className="form-label">Artikelname *</span>
-                <input
-                  type="text"
-                  className="text-input"
-                  placeholder="z. B. Hafermilch, Frischkäse, Toast, Müllbeutel…"
-                  value={basicModal.name}
-                  onChange={(e) => {
-                    const val = e.target.value
-                    const meta = inferItemMeta(val)
-                    setBasicModal({
-                      ...basicModal,
-                      name: val,
-                      category: meta.catalog ? meta.category : basicModal.category,
-                      store: meta.catalog ? meta.store : basicModal.store,
-                    })
-                  }}
-                  autoFocus
-                />
-              </label>
-
-              <div className="form-grid-2">
-                <label className="form-field">
-                  <span className="form-label">Standard-Menge</span>
-                  <input
-                    type="number"
-                    step="any"
-                    min={0.5}
-                    className="text-input"
-                    value={basicModal.amount}
-                    onChange={(e) =>
-                      setBasicModal({ ...basicModal, amount: Number(e.target.value) })
-                    }
-                  />
-                </label>
-                <label className="form-field">
-                  <span className="form-label">Einheit</span>
-                  <select
-                    className="select-input"
-                    value={basicModal.unit}
-                    onChange={(e) =>
-                      setBasicModal({ ...basicModal, unit: e.target.value as Unit })
-                    }
-                  >
-                    {UNITS.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <label className="form-field">
-                <span className="form-label">Hinweis / Sorte (optional)</span>
-                <input
-                  type="text"
-                  className="text-input"
-                  placeholder="z. B. Kräuter, Vollkorn, 3,5 %…"
-                  value={basicModal.specification}
-                  onChange={(e) =>
-                    setBasicModal({ ...basicModal, specification: e.target.value })
-                  }
-                />
-              </label>
-
-              <div className="form-grid-2">
-                <label className="form-field">
-                  <span className="form-label">Laden</span>
-                  <select
-                    className="select-input"
-                    value={basicModal.store}
-                    onChange={(e) =>
-                      setBasicModal({ ...basicModal, store: e.target.value as StoreType })
-                    }
-                  >
-                    {Object.entries(STORE_LABELS).map(([id, meta]) => (
-                      <option key={id} value={id}>
-                        {meta.emoji} {meta.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="form-field">
-                  <span className="form-label">Abteilung</span>
-                  <select
-                    className="select-input"
-                    value={basicModal.category}
-                    onChange={(e) =>
-                      setBasicModal({ ...basicModal, category: e.target.value as CategoryId })
-                    }
-                  >
-                    {Object.values(CATEGORIES).map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.emoji} {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </div>
-            <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
-              <div>
-                {basicModal.editingId && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ color: 'var(--terracotta)' }}
-                    onClick={() => {
-                      onDeleteBasicItem(basicModal.editingId!)
-                      setBasicModal(null)
-                    }}
-                  >
-                    <Trash2 size={15} /> Löschen
-                  </button>
-                )}
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setBasicModal(null)}>
-                  Abbrechen
-                </button>
-                <button
-                  type="button"
-                  id="btn-save-basic"
-                  className="btn btn-primary"
-                  disabled={!basicModal.name.trim()}
-                  onClick={handleSaveBasicModal}
-                >
-                  Speichern
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <BasicBoardModal
+          modal={basicModal}
+          onChange={setBasicModal}
+          onClose={() => setBasicModal(null)}
+          onSave={handleSaveBasicModal}
+          onDelete={(id) => {
+            onDeleteBasicItem(id)
+            setBasicModal(null)
+          }}
+        />
       )}
 
-      {/* Checkout Modal */}
       {checkoutOpen && (
-        <div className="modal-backdrop" onClick={() => setCheckoutOpen(false)} role="dialog" aria-modal="true">
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2 className="modal-title">Einkauf abschließen</h2>
-              <button
-                type="button"
-                className="btn btn-secondary btn-icon"
-                onClick={() => setCheckoutOpen(false)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="modal-body">
-              <p style={{ margin: 0, fontSize: '0.9rem' }}>
-                <strong>{checkedItems.length} gekaufte Artikel</strong> werden in deinen{' '}
-                <strong>Vorrat</strong> übernommen und im <strong>Alltags-Verbrauch</strong>{' '}
-                (isoliert von Rezepten) erfasst.
-              </p>
-              <label className="form-field">
-                <span className="form-label">Kassenbon-Summe in € (optional)</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  className="text-input"
-                  placeholder="z. B. 48.90"
-                  value={spendInput}
-                  onChange={(e) => setSpendInput(e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="modal-footer">
-              <button type="button" className="btn btn-secondary" onClick={() => setCheckoutOpen(false)}>
-                Abbrechen
-              </button>
-              <button
-                type="button"
-                className="btn btn-sage"
-                onClick={() => {
-                  const val = spendInput ? Number(spendInput) : undefined
-                  onCompleteShopping(val && val > 0 ? val : undefined)
-                  setCheckoutOpen(false)
-                }}
-              >
-                <Check size={16} /> Abschließen
-              </button>
-            </div>
-          </div>
-        </div>
+        <CheckoutModal
+          checkedCount={checkedItems.length}
+          onClose={() => setCheckoutOpen(false)}
+          onConfirm={(spend) => {
+            onCompleteShopping(spend)
+            setCheckoutOpen(false)
+          }}
+        />
       )}
 
-      {/* Add / Edit Collection Modal */}
       {colModal && (
-        <div className="modal-backdrop" onClick={() => setColModal(null)} role="dialog" aria-modal="true">
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2 className="modal-title">
-                {colModal.editingId ? 'Sammlung bearbeiten' : 'Eigene Basics-Sammlung'}
-              </h2>
-              <button
-                type="button"
-                className="btn btn-secondary btn-icon"
-                onClick={() => setColModal(null)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="modal-body">
-              <label className="form-field">
-                <span className="form-label">Name</span>
-                <input
-                  type="text"
-                  className="text-input"
-                  placeholder="z. B. Frühstück & Abendbrot oder Wochenende"
-                  value={colModal.title}
-                  onChange={(e) => setColModal({ ...colModal, title: e.target.value })}
-                />
-              </label>
-              <label className="form-field">
-                <span className="form-label">Artikel (mit Komma oder Zeilenumbruch trennen)</span>
-                <textarea
-                  rows={4}
-                  className="textarea-input"
-                  placeholder="Butter, Frischkäse, Brot, Eier, Milch"
-                  value={colModal.itemsText}
-                  onChange={(e) => setColModal({ ...colModal, itemsText: e.target.value })}
-                />
-              </label>
-            </div>
-            <div className="modal-footer">
-              <button type="button" className="btn btn-secondary" onClick={() => setColModal(null)}>
-                Abbrechen
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={!colModal.title.trim() || !colModal.itemsText.trim()}
-                onClick={handleSaveCollectionModal}
-              >
-                Speichern
-              </button>
-            </div>
-          </div>
-        </div>
+        <CollectionEditorModal
+          modal={colModal}
+          onChange={setColModal}
+          onClose={() => setColModal(null)}
+          onSave={handleSaveCollectionModal}
+        />
+      )}
+
+      {shareOpen && (
+        <ShareListModal
+          openItems={openItems}
+          supermarket={supermarket}
+          customAisleOrder={customAisleOrder}
+          onClose={() => setShareOpen(false)}
+          onNotifyToast={onNotifyToast}
+        />
+      )}
+
+      {aisleModalOpen && (
+        <AisleOrderModal
+          currentOrder={customAisleOrder}
+          onSaveOrder={(order) => {
+            onUpdateCustomAisleOrder(order)
+            onNotifyToast('Eigene Supermarkt-Sortierung gespeichert!')
+          }}
+          onClose={() => setAisleModalOpen(false)}
+        />
       )}
     </section>
   )

@@ -7,6 +7,7 @@ import type {
   Recipe,
   Unit,
 } from '../types'
+import { createId } from './id'
 import { normalizeKey } from './ingredients'
 
 export interface KitchenRecipeMatch {
@@ -31,7 +32,9 @@ export function matchRecipesToKitchen(
   const drySet = new Set(pantry.dryStapleKeys)
   const fridgeSet = new Set(pantry.fridgeKeys)
 
-  const matches: KitchenRecipeMatch[] = recipes.map((recipe) => {
+  const matches: KitchenRecipeMatch[] = recipes
+    .filter((recipe) => !recipe.deletedAt)
+    .map((recipe) => {
     const missingIngredients: IngredientSpec[] = []
     let haveCount = 0
     let haveFreshCount = 0
@@ -160,7 +163,7 @@ export function buildDynamicFridgeRecipe(
       category: u.category,
     }))
     return {
-      id: `fridge-idea-${Date.now()}`,
+      id: createId('fridge-idea'),
       title: isProteinFocus ? 'Schnelle Protein-Obst-Bowl' : 'Frische Vorrats-Bowl',
       subtitle: `Direkt aus deinen Zutaten (${used.map((u) => u.name).join(', ')})`,
       coverAccent: '#516B8A',
@@ -218,7 +221,7 @@ export function buildDynamicFridgeRecipe(
     : `Schnelle ${vegNames || 'Gemüse'}-Pfanne`
 
   return {
-    id: `fridge-idea-${Date.now()}`,
+    id: createId('fridge-idea'),
     title,
     subtitle: 'Dynamisch aus deinen frischen Zutaten zusammengestellt',
     coverAccent: isProteinFocus ? '#2B7A54' : '#C87B1A',
@@ -247,7 +250,7 @@ export function buildDynamicFridgeRecipe(
   }
 }
 
-export function compressImageFile(file: File, maxWidth = 640, quality = 0.72): Promise<string> {
+export function compressImageFile(file: File, maxWidth = 480, quality = 0.68): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onerror = () => reject(new Error('Bild konnte nicht gelesen werden.'))
@@ -267,7 +270,12 @@ export function compressImageFile(file: File, maxWidth = 640, quality = 0.72): P
           return
         }
         ctx.drawImage(img, 0, 0, w, h)
-        resolve(canvas.toDataURL('image/jpeg', quality))
+        const webp = canvas.toDataURL('image/webp', quality)
+        if (webp.startsWith('data:image/webp')) {
+          resolve(webp)
+        } else {
+          resolve(canvas.toDataURL('image/jpeg', quality))
+        }
       }
       img.src = String(reader.result)
     }
@@ -281,21 +289,26 @@ export async function detectFridgeItemsWithGemini(
 ): Promise<string[]> {
   const base64 = imageDataUrl.split(',')[1]
   if (!base64) return []
+  const mimeMatch = imageDataUrl.match(/^data:([^;]+);base64,/)
+  const mimeType = mimeMatch?.[1] ?? 'image/jpeg'
 
   const knownNames = GROCERY_CATALOG.filter((c) => c.isFresh).map((c) => c.name)
   const prompt = `Erkenne sichtbare Lebensmittel (Obst, Gemüse, Milchprodukte, Fleisch, Eier) auf diesem Foto. Antworte NUR als JSON-Array mit deutschen Namen aus dieser Liste (oder kurzen deutschen Namen falls nicht enthalten): ${knownNames.join(', ')}`
 
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey.trim(),
+      },
       body: JSON.stringify({
         contents: [
           {
             parts: [
               { text: prompt },
-              { inline_data: { mime_type: 'image/jpeg', data: base64 } },
+              { inline_data: { mime_type: mimeType, data: base64 } },
             ],
           },
         ],

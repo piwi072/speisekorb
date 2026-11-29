@@ -1,0 +1,344 @@
+/* Speisekorb v2.3 Component & Feature Styles */
+
+.update-banner {
+  background: var(--sage-soft);
+  border-bottom: 1px solid var(--sage);
+  color: var(--ink-primary);
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.planned-banner-card {
+  margin-bottom: 14px;
+  padding: 11px 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* 1-Tap Heart Overlay on Dish Cards */
+.dish-fav-overlay {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.88);
+  color: #5a5248;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  backdrop-filter: blur(4px);
+  transition: transform 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.dish-fav-overlay:hover {
+  transform: scale(1.06);
+}
+
+.dish-fav-overlay.active {
+  color: var(--terracotta);
+  background: #ffffff;
+}
+
+/* Quick-Plan & 2-Day Leftover Controls */
+.quick-plan-box {
+  background: var(--bg-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quick-plan-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.quick-plan-label {
+  font-weight: 700;
+  font-size: 0.87rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.leftover-toggle-btn {
+  width: 100%;
+  border: 1.5px dashed var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  border-radius: var(--radius-sm);
+  padding: 8px 11px;
+  font-size: 0.81rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.leftover-toggle-btn:hover {
+  border-color: var(--sage);
+  color: var(--ink-primary);
+}
+
+.leftover-toggle-btn.active {
+  border-style: solid;
+  border-color: var(--sage);
+  background: var(--sage-soft);
+  color: var(--sage);
+}
+
+.leftover-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--sage-soft);
+  color: var(--sage);
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+.flexible-meal-card.leftover-card {
+  border-style: dashed;
+  border-color: var(--sage);
+  background: var(--bg-subtle);
+}
+
+/* Ingredient Check Rows in Quick-Check & Detail Modals */
+.ing-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-surface);
+  text-align: left;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.ing-check-row.owned {
+  border-color: var(--sage);
+  background: var(--sage-soft);
+}
+
+.ing-status-pill {
+  font-size: 0.71rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.ing-status-pill.owned {
+  background: var(--sage);
+  color: #ffffff;
+}
+
+.ing-status-pill.on-list {
+  background: var(--ochre-soft);
+  color: var(--ochre);
+}
+
+.ing-status-pill.buy {
+  background: var(--terracotta-soft);
+  color: var(--terracotta-deep);
+}
+
+.ing-status-pill.neutral {
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+}
+
+.pantry-chip.on-list-chip {
+  background: var(--ochre-soft);
+  border-color: var(--ochre);
+  color: var(--ochre);
+}
+
+.pantry-chip.will-buy-chip {
+  background: var(--terracotta-soft);
+  border-color: var(--terracotta);
+  color: var(--terracotta-deep);
+}
+
+/* Bring!-style "Zuletzt gekauft" Strip */
+.recent-strip-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.recent-strip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.recent-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.recent-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.recent-quick-pill {
+  border: 1px solid var(--border-soft);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  border-radius: var(--radius-pill);
+  padding: 5px 10px;
+  font-size: 0.79rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.recent-quick-pill:hover {
+  border-color: var(--terracotta);
+  background: var(--terracotta-soft);
+}
+
+/* Custom Aisle Sorting Row */
+.aisle-sort-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+}
+
+/* Household Hub Semantic Classes */
+.hub-card-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hub-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hub-card-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-edit-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 10px;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.subtle-info-box {
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.insight-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: 0.85rem;
+}
+
+.admin-accordion-btn {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+  font-size: 0.96rem;
+  color: var(--ink-primary);
+}
+
+.admin-box {
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reminder-item-card {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weekday-pill {
+  width: 28px;
+  height: 26px;
+  border-radius: 7px;
+  border: none;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+}
+
+.weekday-pill.active {
+  background: var(--ink-primary);
+  color: var(--bg-canvas);
+}

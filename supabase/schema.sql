@@ -1,51 +1,105 @@
--- Speisekorb v2: Kostenloses, abgesichertes Echtzeit-Sync-Schema für Supabase (Free Tier)
--- Einmalig im Supabase SQL-Editor ausführen.
+-- Speisekorb v2.3: Abgesichertes Echtzeit-Sync-Schema für Supabase (Free Tier, 0 €)
+-- Einmalig (oder als Sicherheits-Upgrade) im Supabase SQL-Editor ausführen.
+--
+-- Sicherheitsmodell:
+-- 1. Direkter Tabellen-Zugriff (SELECT *, INSERT, UPDATE, DELETE) ist für anon/authenticated KOMPLETT gesperrt.
+--    Niemand kann Haushalte auflisten oder fremde Haushalte erraten/überschreiben.
+-- 2. Lesen & Speichern laufen ausschließlich über zwei gehärtete SECURITY-DEFINER-RPC-Funktionen,
+--    die exakt den geheimen Haushalts-Code (mind. 8 Zeichen) verlangen.
+-- 3. Live-Updates zwischen Handys laufen über einen privaten Supabase-Realtime-Broadcast-Kanal
+--    (abgeleitet aus dem Haushalts-Code) statt über offene Tabellen-Änderungsstreams.
 
 create table if not exists public.households (
-  code text primary key,
+  code text primary key check (char_length(code) >= 8),
   data jsonb not null,
   updated_at timestamptz not null default now(),
   updated_by text
 );
 
--- Realtime aktivieren, damit Änderungen live auf allen Geräten ankommen
-alter publication supabase_realtime add table public.households;
-
--- Row Level Security aktivieren
+-- Row Level Security aktivieren & alte offene Policies restlos entfernen
 alter table public.households enable row level security;
 
--- Direkten Tabellen-Scan (SELECT *) für anonyme Clients einschränken:
--- Zugriff nur über den mindestens 8 Zeichen langen Haushalts-Code.
 drop policy if exists "Haushalt lesen" on public.households;
+drop policy if exists "Haushalt lesen per Code" on public.households;
 drop policy if exists "Haushalt anlegen" on public.households;
 drop policy if exists "Haushalt aktualisieren" on public.households;
 
-create policy "Haushalt lesen per Code"
-  on public.households
-  for select
-  using (char_length(code) >= 8);
+-- Direkten Zugriff auf die Tabelle entziehen (verhindert SELECT * und fremde Schreibzugriffe)
+revoke all on table public.households from public, anon, authenticated;
 
-create policy "Haushalt anlegen"
-  on public.households
-  for insert
-  with check (char_length(code) >= 8);
+-- Falls aus älteren Versionen noch in der Realtime-Tabellen-Publication enthalten, sicher entfernen
+do $$
+begin
+  if exists (
+    select 1
+    from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'households'
+  ) then
+    alter publication supabase_realtime drop table public.households;
+  end if;
+end $$;
 
-create policy "Haushalt aktualisieren"
-  on public.households
-  for update
-  using (char_length(code) >= 8)
-  with check (char_length(code) >= 8);
-
--- Sichere RPC-Funktion zum gezielten Laden genau eines Haushalts (verhindert Listen-Abfragen)
+-- 1. Gezieltes Laden genau eines Haushalts über den geheimen Code
 create or replace function public.get_household_by_code(p_code text)
 returns table(code text, data jsonb, updated_at timestamptz)
-language sql
+language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_code text := upper(trim(coalesce(p_code, '')));
+begin
+  if char_length(v_code) < 8 or char_length(v_code) > 32 then
+    return;
+  end if;
+
+  return query
   select h.code, h.data, h.updated_at
   from public.households h
-  where h.code = upper(trim(p_code))
-    and char_length(trim(p_code)) >= 8
+  where h.code = v_code
   limit 1;
+end;
 $$;
+
+-- 2. Gezieltes Anlegen/Aktualisieren genau eines Haushalts über den geheimen Code
+create or replace function public.upsert_household_by_code(
+  p_code text,
+  p_data jsonb,
+  p_updated_at timestamptz default now(),
+  p_updated_by text default 'Haushalt'
+)
+returns timestamptz
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_code text := upper(trim(coalesce(p_code, '')));
+  v_ts timestamptz := coalesce(p_updated_at, now());
+begin
+  if char_length(v_code) < 8 or char_length(v_code) > 32 then
+    raise exception 'Ungültiger Haushalts-Code (mindestens 8 Zeichen erforderlich).';
+  end if;
+
+  if p_data is null or jsonb_typeof(p_data) <> 'object' then
+    raise exception 'Ungültige Haushaltsdaten.';
+  end if;
+
+  insert into public.households as h (code, data, updated_at, updated_by)
+  values (v_code, p_data, v_ts, left(coalesce(p_updated_by, 'Haushalt'), 64))
+  on conflict (code) do update
+    set data = excluded.data,
+        updated_at = excluded.updated_at,
+        updated_by = excluded.updated_by;
+
+  return v_ts;
+end;
+$$;
+
+revoke all on function public.get_household_by_code(text) from public;
+revoke all on function public.upsert_household_by_code(text, jsonb, timestamptz, text) from public;
+
+grant execute on function public.get_household_by_code(text) to anon, authenticated;
+grant execute on function public.upsert_household_by_code(text, jsonb, timestamptz, text) to anon, authenticated;

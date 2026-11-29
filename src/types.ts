@@ -12,7 +12,7 @@ export type CategoryId =
 
 export type StoreType = 'supermarket' | 'drogerie' | 'bakery'
 
-export type SupermarketId = 'standard' | 'rewe' | 'edeka' | 'aldi' | 'lidl' | 'dm'
+export type SupermarketId = 'standard' | 'rewe' | 'edeka' | 'aldi' | 'lidl' | 'dm' | 'custom'
 
 export type BudgetTier = 'basic' | 'normal'
 
@@ -67,7 +67,10 @@ export interface Recipe {
   sourceUrl?: string
   isCustom?: boolean
   favorite?: boolean
+  cookedCount?: number
+  lastCookedAt?: string
   updatedAt?: string
+  deletedAt?: string
 }
 
 export interface PlannedMeal {
@@ -79,7 +82,27 @@ export interface PlannedMeal {
   note?: string
   addedBy?: string
   cooked?: boolean
+  isLeftover?: boolean // Second-day leftover portion (ingredients already covered by parent meal)
+  parentMealId?: string
   ownedIngredientKeys?: string[] // Ingredients user already has at home for THIS meal (e.g. Reis, Nudeln)
+  updatedAt: string
+  deletedAt?: string
+}
+
+export interface WeekTemplateMeal {
+  recipeId: string
+  dayIndex: number
+  slot: MealSlot
+  servings: number
+  note?: string
+  isLeftover?: boolean
+}
+
+export interface WeekTemplate {
+  id: string
+  name: string
+  emoji: string
+  meals: WeekTemplateMeal[]
   updatedAt: string
   deletedAt?: string
 }
@@ -115,6 +138,8 @@ export interface BasicBoardItem {
   store: StoreType
   icon: string
   specification?: string
+  updatedAt?: string
+  deletedAt?: string
 }
 
 export interface BasicCollectionItem {
@@ -133,6 +158,8 @@ export interface BasicCollection {
   description: string
   emoji: string
   items: BasicCollectionItem[]
+  updatedAt?: string
+  deletedAt?: string
 }
 
 export interface PurchaseRecord {
@@ -186,6 +213,7 @@ export interface PlannerSettings {
   weeklyBudget: number
   budgetTier: BudgetTier
   supermarket: SupermarketId
+  customAisleOrder?: CategoryId[]
 }
 
 export interface HouseholdInfo {
@@ -198,6 +226,7 @@ export interface HouseholdInfo {
 export interface PantryInventory {
   dryStapleKeys: string[] // Gelerntes Gewürz- & Dauer-Basis-Regal
   fridgeKeys: string[] // Frisches & Vorräte zu Hause (Gemüse, Obst, Butter, Milch, Eier, Käse...)
+  itemTimestamps?: Record<string, string> // Per-key timestamps ("dry:oregano" / "fridge:butter") for conflict-free multi-phone sync
   updatedAt: string
 }
 
@@ -208,6 +237,7 @@ export interface AppState {
   settings: PlannerSettings
   recipes: Recipe[]
   plannedMeals: PlannedMeal[]
+  weekTemplates: WeekTemplate[]
   shoppingItems: ShoppingItem[]
   dismissedAutoKeys: string[] // Synced & persisted! Prevents bought recipe items from reappearing
   pantry: PantryInventory

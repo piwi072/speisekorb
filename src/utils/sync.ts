@@ -1,7 +1,8 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
-import { WEEKLY_BASICS_BOARD } from '../data/catalog'
 import type { AppState } from '../types'
-import { mergeAppStates } from './merge'
+import { secureRandomIndex } from './id'
+import { mergeAppStates, mergedDiffersFromRemote } from './merge'
+import { migrateAppState } from './migrate'
 
 const STORAGE_STATE_KEY = 'speisekorb_state_v2'
 const STORAGE_MEMBER_KEY = 'speisekorb_current_member_v1'
@@ -21,27 +22,33 @@ export function loadLocalState(): AppState | null {
   try {
     const raw = localStorage.getItem(STORAGE_STATE_KEY)
     if (!raw) return null
-    const parsed = JSON.parse(raw) as AppState
-    if (parsed.version === 2 && parsed.pantry) {
-      return {
-        ...parsed,
-        weeklyBasics:
-          Array.isArray(parsed.weeklyBasics) && parsed.weeklyBasics.length > 0
-            ? parsed.weeklyBasics
-            : WEEKLY_BASICS_BOARD,
-      }
-    }
-    return null
+    return migrateAppState(JSON.parse(raw))
   } catch {
     return null
   }
 }
 
-export function saveLocalState(state: AppState): void {
+export function saveLocalState(state: AppState): boolean {
   try {
     localStorage.setItem(STORAGE_STATE_KEY, JSON.stringify(state))
+    return true
   } catch {
-    // Ignore storage quota errors
+    // Emergency quota fallback: trim old history & oversized inline data URLs so list/plan never fail to save
+    try {
+      const compact: AppState = {
+        ...state,
+        purchaseHistory: state.purchaseHistory.slice(-150),
+        recipes: state.recipes.map((r) =>
+          r.image && r.image.startsWith('data:') && r.image.length > 90_000
+            ? { ...r, image: undefined }
+            : r
+        ),
+      }
+      localStorage.setItem(STORAGE_STATE_KEY, JSON.stringify(compact))
+      return true
+    } catch {
+      return false
+    }
   }
 }
 
@@ -128,16 +135,15 @@ export function clearLocalSupabaseConfig(): void {
 }
 
 /**
- * Generates a memorable yet stronger 10-character household token (e.g. KORB-7492A)
- * satisfying the >= 8 char security policy in supabase/schema.sql.
+ * Generates a cryptographically random, memorable household secret code (e.g. KORB-8F3K9X).
  */
 export function generateHouseholdCode(): string {
   const words = ['KORB', 'TISCH', 'HERD', 'TOPF', 'APFEL', 'BASIL', 'BROT', 'PASTA']
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  const word = words[Math.floor(Math.random() * words.length)]
+  const word = words[secureRandomIndex(words.length)]
   let suffix = ''
-  for (let i = 0; i < 5; i++) {
-    suffix += chars[Math.floor(Math.random() * chars.length)]
+  for (let i = 0; i < 6; i++) {
+    suffix += chars[secureRandomIndex(chars.length)]
   }
   return `${word}-${suffix}`
 }
@@ -147,6 +153,9 @@ export function getJoinParamsFromUrl(): {
   sbUrl?: string
   sbKey?: string
   tab?: string
+  shareTitle?: string
+  shareText?: string
+  shareUrl?: string
 } {
   try {
     const params = new URLSearchParams(window.location.search)
@@ -155,6 +164,9 @@ export function getJoinParamsFromUrl(): {
       sbUrl: params.get('sb')?.trim() || undefined,
       sbKey: params.get('sk')?.trim() || undefined,
       tab: params.get('tab')?.trim() || undefined,
+      shareTitle: params.get('share_title')?.trim() || undefined,
+      shareText: params.get('share_text')?.trim() || undefined,
+      shareUrl: params.get('share_url')?.trim() || undefined,
     }
   } catch {
     return {}
@@ -181,7 +193,69 @@ export class HouseholdSyncClient {
   private activeCode: string | null = null
   private pushTimer: number | null = null
   private lastPushedTimestamp = ''
+  private cleanupListeners: (() => void) | null = null
   private disposed = false
+
+  private async pullAndMerge(
+    client: SupabaseClient,
+    cleanCode: string,
+    getLocalState: () => AppState,
+    onMergedUpdate: (merged: AppState) => void,
+    onStatus: (status: SyncStatus, error?: string) => void
+  ): Promise<boolean> {
+    let remoteRaw: unknown = null
+    let pullError: string | null = null
+
+    const rpcRes = await client.rpc('get_household_by_code', { p_code: cleanCode })
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      remoteRaw = rpcRes.data[0]?.data ?? null
+    } else {
+      const fallback = await client
+        .from('households')
+        .select('data, updated_at')
+        .eq('code', cleanCode)
+        .maybeSingle()
+      if (fallback.error && rpcRes.error) {
+        pullError = rpcRes.error.message
+      } else if (fallback.data?.data) {
+        remoteRaw = fallback.data.data
+      }
+    }
+
+    if (this.disposed) return false
+    if (pullError) {
+      onStatus('error', pullError)
+      return false
+    }
+
+    const remoteData = remoteRaw ? migrateAppState(remoteRaw) : null
+    const localState = getLocalState()
+
+    if (!remoteData) {
+      // First device creating this household in the cloud -> seed it immediately!
+      this.schedulePush(localState, 'Haushalt', onStatus)
+      return true
+    }
+
+    if (remoteData.updatedAt && remoteData.updatedAt === this.lastPushedTimestamp) {
+      return true
+    }
+
+    const merged = mergeAppStates(localState, remoteData)
+    const needsWriteBack = mergedDiffersFromRemote(merged, remoteData)
+    const finalMerged = needsWriteBack
+      ? { ...merged, updatedAt: new Date().toISOString() }
+      : merged
+
+    this.lastPushedTimestamp = finalMerged.updatedAt
+    onMergedUpdate(finalMerged)
+
+    // Write back converged state if local had offline edits missing on remote!
+    if (needsWriteBack) {
+      this.schedulePush(finalMerged, 'Sync', onStatus)
+    }
+    return true
+  }
 
   connect(
     code: string,
@@ -214,64 +288,53 @@ export class HouseholdSyncClient {
         })
         this.client = client
 
-        // 1. Initial pull (uses secure RPC if available, falls back to direct query)
-        let remoteData: AppState | null = null
-        let pullError: string | null = null
-
-        const rpcRes = await client.rpc('get_household_by_code', { p_code: cleanCode })
-        if (!rpcRes.error && Array.isArray(rpcRes.data) && rpcRes.data[0]?.data) {
-          remoteData = rpcRes.data[0].data as AppState
-        } else {
-          const fallback = await client
-            .from('households')
-            .select('data, updated_at')
-            .eq('code', cleanCode)
-            .maybeSingle()
-          if (fallback.error) pullError = fallback.error.message
-          else if (fallback.data?.data) remoteData = fallback.data.data as AppState
-        }
-
-        if (this.disposed) return
-        if (pullError) {
-          onStatus('error', pullError)
-          return
-        }
-
-        if (remoteData && remoteData.version === 2) {
-          const merged = mergeAppStates(getLocalState(), remoteData)
-          this.lastPushedTimestamp = merged.updatedAt
-          onMergedUpdate(merged)
-        }
+        // 1. Initial pull + convergence write-back
+        const ok = await this.pullAndMerge(
+          client,
+          cleanCode,
+          getLocalState,
+          onMergedUpdate,
+          onStatus
+        )
+        if (!ok || this.disposed) return
         onStatus('synced')
 
-        // 2. Live realtime subscription with conflict-free item merge
+        // 2. Private code-scoped Broadcast channel (works with revoked direct table SELECT & avoids WS size limits)
         this.channel = client
-          .channel(`household-${cleanCode}`)
-          .on(
-            'postgres_changes',
-            {
-              event: '*',
-              schema: 'public',
-              table: 'households',
-              filter: `code=eq.${cleanCode}`,
-            },
-            (payload) => {
-              if (this.disposed) return
-              const row = payload.new as { data?: AppState } | undefined
-              if (!row?.data || row.data.version !== 2) return
-              if (row.data.updatedAt && row.data.updatedAt === this.lastPushedTimestamp) {
-                return
+          .channel(`speisekorb-sync-${cleanCode}`, {
+            config: { broadcast: { self: false } },
+          })
+          .on('broadcast', { event: 'household_sync' }, (msg) => {
+            if (this.disposed) return
+            const ts = (msg?.payload as { updatedAt?: string } | undefined)?.updatedAt
+            if (ts && ts === this.lastPushedTimestamp) return
+            void this.pullAndMerge(client, cleanCode, getLocalState, onMergedUpdate, onStatus).then(
+              (pulled) => {
+                if (pulled && !this.disposed) onStatus('synced')
               }
-              const merged = mergeAppStates(getLocalState(), row.data)
-              onMergedUpdate(merged)
-              onStatus('synced')
-            }
-          )
+            )
+          })
           .subscribe((status) => {
             if (this.disposed) return
             if (status === 'SUBSCRIBED') onStatus('synced')
             else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onStatus('offline')
           })
+
+        // 3. Refresh immediately when unlocking phone in the supermarket or regaining signal
+        const handleWake = () => {
+          if (this.disposed || document.visibilityState === 'hidden') return
+          void this.pullAndMerge(client, cleanCode, getLocalState, onMergedUpdate, onStatus).then(
+            (pulled) => {
+              if (pulled && !this.disposed) onStatus('synced')
+            }
+          )
+        }
+        window.addEventListener('online', handleWake)
+        document.addEventListener('visibilitychange', handleWake)
+        this.cleanupListeners = () => {
+          window.removeEventListener('online', handleWake)
+          document.removeEventListener('visibilitychange', handleWake)
+        }
       })
       .catch((err) => {
         if (this.disposed) return
@@ -286,27 +349,53 @@ export class HouseholdSyncClient {
     const code = this.activeCode
     const client = this.client
 
-    this.pushTimer = window.setTimeout(() => {
+    this.pushTimer = window.setTimeout(async () => {
+      if (this.disposed) return
       this.lastPushedTimestamp = state.updatedAt
-      void client
-        .from('households')
-        .upsert(
+      const actor = actorName ?? 'Haushalt'
+
+      // Primary path: hardened SECURITY DEFINER RPC
+      const rpcRes = await client.rpc('upsert_household_by_code', {
+        p_code: code,
+        p_data: state,
+        p_updated_at: state.updatedAt,
+        p_updated_by: actor,
+      })
+
+      let pushFailed = Boolean(rpcRes.error)
+
+      // Legacy fallback if user has not re-run updated supabase/schema.sql yet
+      if (rpcRes.error) {
+        const legacyRes = await client.from('households').upsert(
           {
             code,
             data: state,
             updated_at: state.updatedAt,
-            updated_by: actorName ?? 'Haushalt',
+            updated_by: actor,
           },
           { onConflict: 'code' }
         )
-        .then(({ error }) => {
-          onStatus?.(error ? 'offline' : 'synced')
+        pushFailed = Boolean(legacyRes.error)
+      }
+
+      if (!pushFailed) {
+        void this.channel?.send({
+          type: 'broadcast',
+          event: 'household_sync',
+          payload: { updatedAt: state.updatedAt, actor },
         })
+      }
+
+      onStatus?.(pushFailed ? 'offline' : 'synced')
     }, 320)
   }
 
   disconnect(): void {
     this.disposed = true
+    if (this.cleanupListeners) {
+      this.cleanupListeners()
+      this.cleanupListeners = null
+    }
     if (this.pushTimer) {
       window.clearTimeout(this.pushTimer)
       this.pushTimer = null

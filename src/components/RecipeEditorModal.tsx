@@ -3,6 +3,7 @@ import { Camera, Download, FileText, Globe, Plus, Trash2, X } from 'lucide-react
 import { CATEGORIES } from '../data/catalog'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import type { BudgetTier, CategoryId, IngredientSpec, Recipe, Unit } from '../types'
+import { createId } from '../utils/id'
 import {
   compressImageFile,
   importRecipeFromUrl,
@@ -10,8 +11,15 @@ import {
   parseRecipeFromText,
 } from '../utils/ingredients'
 
+export interface SharedRecipePayload {
+  title?: string
+  text?: string
+  url?: string
+}
+
 interface RecipeEditorModalProps {
   initialRecipe?: Recipe | null
+  initialShareDraft?: SharedRecipePayload | null
   onClose: () => void
   onSave: (recipe: Recipe) => void
 }
@@ -52,11 +60,39 @@ const TAG_SUGGESTIONS = [
   'Mealprep',
 ]
 
-export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEditorModalProps) {
+function extractSharedUrlAndText(share?: SharedRecipePayload | null): {
+  mode: 'edit' | 'text' | 'url'
+  url: string
+  text: string
+} {
+  if (!share) return { mode: 'edit', url: '', text: '' }
+  if (share.url && /^https?:\/\//i.test(share.url)) {
+    return { mode: 'url', url: share.url, text: share.text ?? '' }
+  }
+  const combined = [share.title, share.text].filter(Boolean).join('\n').trim()
+  const urlInText = combined.match(/https?:\/\/[^\s]+/i)?.[0]
+  if (urlInText && combined.length < 180) {
+    return { mode: 'url', url: urlInText, text: combined }
+  }
+  if (combined) {
+    return { mode: 'text', url: '', text: combined }
+  }
+  return { mode: 'edit', url: '', text: '' }
+}
+
+export function RecipeEditorModal({
+  initialRecipe,
+  initialShareDraft,
+  onClose,
+  onSave,
+}: RecipeEditorModalProps) {
   useEscapeClose(onClose)
-  const [tab, setTab] = useState<'edit' | 'text' | 'url'>('edit')
-  const [importUrl, setImportUrl] = useState('')
-  const [importText, setImportText] = useState('')
+  const shareInit = extractSharedUrlAndText(initialShareDraft)
+  const [tab, setTab] = useState<'edit' | 'text' | 'url'>(
+    initialRecipe ? 'edit' : shareInit.mode
+  )
+  const [importUrl, setImportUrl] = useState(shareInit.url)
+  const [importText, setImportText] = useState(shareInit.text)
   const [importLoading, setImportLoading] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
   const [importSuccess, setImportSuccess] = useState<string | null>(null)
@@ -83,7 +119,7 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
     const file = e.target.files?.[0]
     if (!file) return
     try {
-      const compressed = await compressImageFile(file, 560, 0.72)
+      const compressed = await compressImageFile(file, 480, 0.68)
       setImage(compressed)
     } catch {
       setImportError('Foto konnte nicht verarbeitet werden.')
@@ -172,7 +208,7 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
       .filter(Boolean)
 
     const recipe: Recipe = {
-      id: initialRecipe?.id ?? `custom-${Date.now()}`,
+      id: initialRecipe?.id ?? createId('custom'),
       title: cleanTitle,
       subtitle: subtitle.trim() || `${validIngredients.length} Zutaten · ${prepMinutes} Min.`,
       image,
@@ -294,7 +330,7 @@ export function RecipeEditorModal({ initialRecipe, onClose, onSave }: RecipeEdit
           {tab === 'url' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <p className="muted-note">
-                Liest Schema.org-Rezeptdaten aus offenen Rezeptseiten aus. Falls eine Website direkte Browser-Abrufe blockiert, nutze einfach den Tab <strong>Text-Import</strong>.
+                Liest Rezeptdaten (Schema.org / Rezepttext) automatisch aus Chefkoch, Food-Blogs &amp; Co. aus — oder teile Rezepte auf dem Handy direkt über <em>„Teilen → Speisekorb“</em>.
               </p>
               <label className="form-field">
                 <span className="form-label">Rezept-URL</span>

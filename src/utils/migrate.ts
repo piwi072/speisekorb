@@ -1,0 +1,143 @@
+import { DEFAULT_BASIC_COLLECTIONS, SUPERMARKETS, WEEKLY_BASICS_BOARD } from '../data/catalog'
+import { DEFAULT_WEEK_TEMPLATES } from '../data/defaultState'
+import { STARTER_RECIPES } from '../data/recipes'
+import type { AppState, SupermarketId } from '../types'
+import { buildSyncedShoppingList } from './ingredients'
+
+export interface SpeisekorbBackupEnvelope {
+  app: 'speisekorb'
+  exportedAt: string
+  state: AppState
+}
+
+/**
+ * Safely migrates and normalizes persisted or imported AppState from any older schema (v1/v2+)
+ * without losing user recipes, plans, basics, or purchase history.
+ */
+export function migrateAppState(raw: unknown): AppState | null {
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Partial<AppState> & Record<string, unknown>
+
+  // Unwrap backup envelope if user imports a backup file directly
+  if (obj.app === 'speisekorb' && obj.state && typeof obj.state === 'object') {
+    return migrateAppState(obj.state)
+  }
+
+  if (!obj.household || typeof obj.household !== 'object') return null
+  if (!Array.isArray(obj.shoppingItems) && !Array.isArray(obj.plannedMeals)) return null
+
+  const now = new Date().toISOString()
+
+  // Ensure starter recipes exist alongside any custom/edited recipes
+  const incomingRecipes = Array.isArray(obj.recipes) ? obj.recipes : STARTER_RECIPES
+  const byRecipeId = new Map(incomingRecipes.map((r) => [r.id, r]))
+  for (const starter of STARTER_RECIPES) {
+    if (!byRecipeId.has(starter.id)) {
+      byRecipeId.set(starter.id, starter)
+    }
+  }
+  const recipes = Array.from(byRecipeId.values())
+
+  const rawPantry = (obj.pantry ?? {}) as Partial<AppState['pantry']>
+  const pantry: AppState['pantry'] = {
+    dryStapleKeys: Array.isArray(rawPantry.dryStapleKeys) ? rawPantry.dryStapleKeys : [],
+    fridgeKeys: Array.isArray(rawPantry.fridgeKeys) ? rawPantry.fridgeKeys : [],
+    itemTimestamps:
+      rawPantry.itemTimestamps && typeof rawPantry.itemTimestamps === 'object'
+        ? rawPantry.itemTimestamps
+        : {},
+    updatedAt: typeof rawPantry.updatedAt === 'string' ? rawPantry.updatedAt : now,
+  }
+
+  const rawSettings = (obj.settings ?? {}) as Partial<AppState['settings']>
+  const rawSupermarket = (rawSettings.supermarket ?? 'rewe') as SupermarketId
+  const supermarket: SupermarketId = SUPERMARKETS[rawSupermarket] ? rawSupermarket : 'rewe'
+
+  const settings: AppState['settings'] = {
+    peopleCount: Math.max(1, Math.min(12, Number(rawSettings.peopleCount) || 4)),
+    daysCount: Math.max(1, Math.min(14, Number(rawSettings.daysCount) || 5)),
+    planLayout: rawSettings.planLayout === 'days' ? 'days' : 'flexible',
+    mealMode: rawSettings.mealMode === 'three_meals' ? 'three_meals' : 'single',
+    budgetEnabled: Boolean(rawSettings.budgetEnabled),
+    weeklyBudget: Math.max(10, Number(rawSettings.weeklyBudget) || 90),
+    budgetTier: rawSettings.budgetTier === 'basic' ? 'basic' : 'normal',
+    supermarket,
+    customAisleOrder: Array.isArray(rawSettings.customAisleOrder)
+      ? rawSettings.customAisleOrder
+      : undefined,
+  }
+
+  const plannedMeals = Array.isArray(obj.plannedMeals) ? obj.plannedMeals : []
+  const dismissedAutoKeys = Array.isArray(obj.dismissedAutoKeys) ? obj.dismissedAutoKeys : []
+  const rawShopping = Array.isArray(obj.shoppingItems) ? obj.shoppingItems : []
+
+  const shoppingItems =
+    obj.version === 2
+      ? rawShopping
+      : buildSyncedShoppingList(plannedMeals, recipes, pantry, rawShopping, dismissedAutoKeys)
+
+  const weeklyBasics =
+    Array.isArray(obj.weeklyBasics) && obj.weeklyBasics.length > 0
+      ? obj.weeklyBasics
+      : WEEKLY_BASICS_BOARD
+
+  const basicCollections =
+    Array.isArray(obj.basicCollections) && obj.basicCollections.length > 0
+      ? obj.basicCollections
+      : DEFAULT_BASIC_COLLECTIONS
+
+  const weekTemplates =
+    Array.isArray(obj.weekTemplates) && obj.weekTemplates.length > 0
+      ? obj.weekTemplates
+      : DEFAULT_WEEK_TEMPLATES
+
+  return {
+    version: 2,
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : now,
+    household: {
+      name: String(obj.household.name || 'Unser Haushalt'),
+      code: String(obj.household.code || 'KORB-START1').toUpperCase(),
+      members:
+        Array.isArray(obj.household.members) && obj.household.members.length > 0
+          ? obj.household.members
+          : [{ id: 'm1', name: 'Person 1', avatar: '🧑‍🍳', color: '#D8523A' }],
+      activeShopper: obj.household.activeShopper ?? null,
+    },
+    settings,
+    recipes,
+    plannedMeals,
+    weekTemplates,
+    shoppingItems,
+    dismissedAutoKeys,
+    pantry,
+    votes: obj.votes && typeof obj.votes === 'object' ? obj.votes : {},
+    weeklyBasics,
+    basicCollections,
+    purchaseHistory: Array.isArray(obj.purchaseHistory) ? obj.purchaseHistory.slice(-600) : [],
+    spendHistory: Array.isArray(obj.spendHistory) ? obj.spendHistory.slice(0, 60) : [],
+    reminders: Array.isArray(obj.reminders) ? obj.reminders : [],
+  }
+}
+
+export function serializeBackup(state: AppState): string {
+  const envelope: SpeisekorbBackupEnvelope = {
+    app: 'speisekorb',
+    exportedAt: new Date().toISOString(),
+    state,
+  }
+  return JSON.stringify(envelope, null, 2)
+}
+
+export function parseBackupJson(jsonText: string): AppState {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(jsonText)
+  } catch {
+    throw new Error('Ungültige JSON-Datei.')
+  }
+  const migrated = migrateAppState(parsed)
+  if (!migrated) {
+    throw new Error('Diese Datei ist kein gültiges Speisekorb-Backup.')
+  }
+  return { ...migrated, updatedAt: new Date().toISOString() }
+}

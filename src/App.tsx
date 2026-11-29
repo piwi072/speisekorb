@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   CalendarDays,
+  RefreshCw,
   Refrigerator,
   ShoppingBasket,
   Users,
@@ -11,7 +12,7 @@ import { DishOverview } from './components/DishOverview'
 import { HouseholdHub } from './components/HouseholdHub'
 import { KitchenHub } from './components/KitchenHub'
 import { PlanQuickCheckModal } from './components/PlanQuickCheckModal'
-import { RecipeEditorModal } from './components/RecipeEditorModal'
+import { RecipeEditorModal, type SharedRecipePayload } from './components/RecipeEditorModal'
 import { ShoppingList } from './components/ShoppingList'
 import { WeekPlanner } from './components/WeekPlanner'
 import { useSpeisekorbStore } from './store/useSpeisekorbStore'
@@ -43,15 +44,55 @@ export function App() {
     dayIndex?: number
     slot?: MealSlot
   } | null>(null)
-  const [editorTarget, setEditorTarget] = useState<{ open: boolean; recipe: Recipe | null }>({
-    open: false,
-    recipe: null,
+  const [editorTarget, setEditorTarget] = useState<{
+    open: boolean
+    recipe: Recipe | null
+    shareDraft?: SharedRecipePayload | null
+  }>(() => {
+    const params = getJoinParamsFromUrl()
+    if (params.shareUrl || params.shareText || params.shareTitle) {
+      return {
+        open: true,
+        recipe: null,
+        shareDraft: {
+          title: params.shareTitle,
+          text: params.shareText,
+          url: params.shareUrl,
+        },
+      }
+    }
+    return { open: false, recipe: null, shareDraft: null }
   })
+
+  const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null)
+
+  useEffect(() => {
+    const onSwUpdate = (e: Event) => {
+      const detail = (e as CustomEvent<{ worker?: ServiceWorker }>).detail
+      if (detail?.worker) setWaitingWorker(detail.worker)
+    }
+    window.addEventListener('speisekorb-sw-update', onSwUpdate)
+    return () => window.removeEventListener('speisekorb-sw-update', onSwUpdate)
+  }, [])
 
   const openShoppingCount = store.liveShoppingItems.filter((i) => !i.checked).length
 
   return (
     <div className="app-shell">
+      {/* Service Worker Update Banner */}
+      {waitingWorker && (
+        <div className="update-banner" role="status">
+          <span>Neue Speisekorb-Version verfügbar!</span>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => waitingWorker.postMessage({ type: 'SKIP_WAITING' })}
+          >
+            <RefreshCw size={13} /> Aktualisieren
+          </button>
+        </div>
+      )}
+
       {/* Sticky Top Header */}
       <header className="app-header">
         <div className="app-header-inner">
@@ -144,7 +185,7 @@ export function App() {
       <main className="app-main">
         {activeTab === 'dishes' && (
           <DishOverview
-            recipes={store.state.recipes}
+            recipes={store.liveRecipes}
             plannedMeals={store.livePlannedMeals}
             pantry={store.state.pantry}
             votes={store.state.votes}
@@ -154,7 +195,7 @@ export function App() {
             budgetTier={store.state.settings.budgetTier}
             onOpenDetail={(recipe) => {
               const existing = store.livePlannedMeals.find(
-                (m) => m.recipeId === recipe.id && !m.cooked
+                (m) => m.recipeId === recipe.id && !m.cooked && !m.isLeftover
               )
               setDetailTarget({ recipe, meal: existing })
             }}
@@ -162,16 +203,19 @@ export function App() {
             onChangePlannedServings={store.changePlannedServings}
             onRemovePlanned={store.removePlannedMeal}
             onToggleVote={store.toggleVote}
-            onOpenNewRecipe={() => setEditorTarget({ open: true, recipe: null })}
+            onToggleFavorite={store.toggleFavorite}
+            onOpenNewRecipe={() => setEditorTarget({ open: true, recipe: null, shareDraft: null })}
             onJumpToShopping={() => setActiveTab('shopping')}
           />
         )}
 
         {activeTab === 'plan' && (
           <WeekPlanner
+            householdName={store.state.household.name}
             settings={store.state.settings}
-            recipes={store.state.recipes}
+            recipes={store.liveRecipes}
             plannedMeals={store.livePlannedMeals}
+            weekTemplates={store.liveWeekTemplates}
             spendHistory={store.state.spendHistory}
             openShoppingCount={openShoppingCount}
             fridgeCount={store.state.pantry.fridgeKeys.length}
@@ -187,15 +231,19 @@ export function App() {
             onRemoveMeal={store.removePlannedMeal}
             onAutoFillWeek={store.autoFillWeek}
             onClearWeek={store.clearWeek}
+            onSaveWeekTemplate={store.saveWeekTemplate}
+            onLoadWeekTemplate={store.loadWeekTemplate}
+            onDeleteWeekTemplate={store.deleteWeekTemplate}
             onJumpToShopping={() => setActiveTab('shopping')}
             onJumpToKitchen={() => setActiveTab('kitchen')}
+            onNotifyToast={(msg) => store.showToast(msg)}
           />
         )}
 
         {activeTab === 'kitchen' && (
           <KitchenHub
             pantry={store.state.pantry}
-            recipes={store.state.recipes}
+            recipes={store.liveRecipes}
             defaultServings={store.state.settings.peopleCount}
             onToggleDryStaple={store.toggleDryStaple}
             onToggleFridgeItem={store.toggleFridgeItem}
@@ -215,13 +263,17 @@ export function App() {
           <ShoppingList
             items={store.liveShoppingItems}
             supermarket={store.state.settings.supermarket}
-            weeklyBasics={store.state.weeklyBasics}
-            basicCollections={store.state.basicCollections}
+            customAisleOrder={store.state.settings.customAisleOrder}
+            weeklyBasics={store.liveWeeklyBasics}
+            basicCollections={store.liveBasicCollections}
             purchaseHistory={store.state.purchaseHistory}
             pantry={store.state.pantry}
             activeShopper={store.state.household.activeShopper}
             currentMemberName={store.currentMember.name}
             onChangeSupermarket={(s) => store.updateSettings({ supermarket: s })}
+            onUpdateCustomAisleOrder={(order) =>
+              store.updateSettings({ supermarket: 'custom', customAisleOrder: order })
+            }
             onToggleItem={store.toggleShoppingItem}
             onAddManualItem={store.addShoppingItem}
             onUpdateItem={store.updateShoppingItem}
@@ -255,6 +307,7 @@ export function App() {
             onAddReminder={store.addReminder}
             onDeleteReminder={store.deleteReminder}
             onResetTrackerHistory={store.resetTrackerHistory}
+            onRestoreBackup={store.restoreFromBackup}
             onToggleTheme={store.toggleTheme}
             onNotifyToast={(msg) => store.showToast(msg)}
           />
@@ -313,7 +366,8 @@ export function App() {
           defaultServings={store.state.settings.peopleCount}
           defaultDayIndex={
             quickCheckTarget.dayIndex ??
-            store.livePlannedMeals.filter((m) => !m.cooked).length % store.state.settings.daysCount
+            store.livePlannedMeals.filter((m) => !m.cooked).length %
+              Math.max(1, store.state.settings.daysCount)
           }
           defaultSlot={quickCheckTarget.slot}
           mealMode={store.state.settings.mealMode}
@@ -328,9 +382,14 @@ export function App() {
       {detailTarget && (
         <DishDetailSheet
           recipe={
-            store.state.recipes.find((r) => r.id === detailTarget.recipe.id) ?? detailTarget.recipe
+            store.liveRecipes.find((r) => r.id === detailTarget.recipe.id) ?? detailTarget.recipe
           }
           existingPlan={detailTarget.meal}
+          hasLinkedLeftover={
+            detailTarget.meal
+              ? store.livePlannedMeals.some((m) => m.parentMealId === detailTarget.meal!.id)
+              : false
+          }
           defaultServings={store.state.settings.peopleCount}
           daysCount={store.state.settings.daysCount}
           planLayout={store.state.settings.planLayout}
@@ -344,7 +403,7 @@ export function App() {
           onToggleFavorite={store.toggleFavorite}
           onEditRecipe={(r) => {
             setDetailTarget(null)
-            setEditorTarget({ open: true, recipe: r })
+            setEditorTarget({ open: true, recipe: r, shareDraft: null })
           }}
           onDeleteRecipe={(id) => {
             store.deleteRecipe(id)
@@ -357,7 +416,8 @@ export function App() {
       {editorTarget.open && (
         <RecipeEditorModal
           initialRecipe={editorTarget.recipe}
-          onClose={() => setEditorTarget({ open: false, recipe: null })}
+          initialShareDraft={editorTarget.shareDraft}
+          onClose={() => setEditorTarget({ open: false, recipe: null, shareDraft: null })}
           onSave={store.saveRecipe}
         />
       )}

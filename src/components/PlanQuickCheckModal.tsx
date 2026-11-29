@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Check, Minus, Plus, ShoppingBasket, Sparkles, Users, X } from 'lucide-react'
+import { Check, CopyPlus, Minus, Plus, ShoppingBasket, Sparkles, Users, X } from 'lucide-react'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import type { MealMode, MealSlot, PantryInventory, Recipe, ShoppingItem } from '../types'
 import { formatAmount, inferItemMeta, isLongLastingIngredient, normalizeKey } from '../utils/ingredients'
@@ -20,6 +20,7 @@ interface PlanQuickCheckModalProps {
     dayIndex: number
     slot: MealSlot
     note: string
+    cookForTwoDays?: boolean
     ownedIngredientKeys: string[]
     learnedSpicesToAdd: string[]
     spicesToBuy: string[]
@@ -40,6 +41,7 @@ export function PlanQuickCheckModal({
 }: PlanQuickCheckModalProps) {
   useEscapeClose(onClose)
   const [servings, setServings] = useState(defaultServings)
+  const [cookForTwoDays, setCookForTwoDays] = useState(false)
   const [note, setNote] = useState('')
 
   const drySet = useMemo(() => new Set(pantry.dryStapleKeys), [pantry.dryStapleKeys])
@@ -75,6 +77,16 @@ export function PlanQuickCheckModal({
   )
 
   const factor = servings / Math.max(1, recipe.defaultServings)
+
+  const handleToggleTwoDays = () => {
+    setCookForTwoDays((prev) => {
+      const next = !prev
+      setServings((curr) =>
+        next ? Math.min(12, curr * 2) : Math.max(1, Math.round(curr / 2))
+      )
+      return next
+    })
+  }
 
   const toggleOwnedConsumable = (key: string) => {
     setOwnedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
@@ -119,6 +131,7 @@ export function PlanQuickCheckModal({
       dayIndex: defaultDayIndex,
       slot,
       note: note.trim(),
+      cookForTwoDays,
       ownedIngredientKeys: ownedKeys,
       learnedSpicesToAdd,
       spicesToBuy: buySpiceKeys,
@@ -156,39 +169,44 @@ export function PlanQuickCheckModal({
         </div>
 
         <div className="modal-body">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              flexWrap: 'wrap',
-              padding: '10px 12px',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--bg-subtle)',
-            }}
-          >
-            <span style={{ fontWeight: 700, fontSize: '0.86rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Users size={15} />
-              Personen
-            </span>
-            <div className="stepper">
-              <button
-                type="button"
-                className="stepper-btn"
-                onClick={() => setServings((s) => Math.max(1, s - 1))}
-              >
-                <Minus size={14} />
-              </button>
-              <span className="stepper-val">{servings} Pers.</span>
-              <button
-                type="button"
-                className="stepper-btn"
-                onClick={() => setServings((s) => Math.min(12, s + 1))}
-              >
-                <Plus size={14} />
-              </button>
+          <div className="quick-plan-box">
+            <div className="quick-plan-row">
+              <span className="quick-plan-label">
+                <Users size={15} />
+                Portionen gesamt
+              </span>
+              <div className="stepper">
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  onClick={() => setServings((s) => Math.max(1, s - 1))}
+                >
+                  <Minus size={14} />
+                </button>
+                <span className="stepper-val">{servings} Pers.</span>
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  onClick={() => setServings((s) => Math.min(12, s + 1))}
+                >
+                  <Plus size={14} />
+                </button>
+              </div>
             </div>
+
+            <button
+              type="button"
+              className={`leftover-toggle-btn ${cookForTwoDays ? 'active' : ''}`}
+              onClick={handleToggleTwoDays}
+            >
+              <CopyPlus size={15} />
+              <span>
+                {cookForTwoDays
+                  ? '✓ Für 2 Tage kochen (Reste am Folgetag eingeplant)'
+                  : 'Für 2 Tage vorkochen? (Reste am nächsten Tag)'}
+              </span>
+            </button>
+
             <input
               type="text"
               className="text-input"
@@ -220,17 +238,7 @@ export function PlanQuickCheckModal({
                     key={key}
                     type="button"
                     onClick={() => toggleOwnedConsumable(key)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      padding: '9px 12px',
-                      borderRadius: 'var(--radius-sm)',
-                      border: `1px solid ${alreadyOwned ? 'var(--sage)' : 'var(--border-soft)'}`,
-                      background: alreadyOwned ? 'var(--sage-soft)' : 'var(--bg-surface)',
-                      textAlign: 'left',
-                    }}
+                    className={`ing-check-row ${alreadyOwned ? 'owned' : ''}`}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                       <ItemIcon name={ing.name} fallback={iconFallback} size={20} />
@@ -249,23 +257,9 @@ export function PlanQuickCheckModal({
                     </div>
 
                     <span
-                      style={{
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
-                        padding: '3px 9px',
-                        borderRadius: 999,
-                        flexShrink: 0,
-                        background: alreadyOwned
-                          ? 'var(--sage)'
-                          : alreadyOnList
-                            ? 'var(--ochre-soft)'
-                            : 'var(--terracotta-soft)',
-                        color: alreadyOwned
-                          ? '#fff'
-                          : alreadyOnList
-                            ? 'var(--ochre)'
-                            : 'var(--terracotta-deep)',
-                      }}
+                      className={`ing-status-pill ${
+                        alreadyOwned ? 'owned' : alreadyOnList ? 'on-list' : 'buy'
+                      }`}
                     >
                       {alreadyOwned
                         ? '✓ Hab ich da'
@@ -279,7 +273,6 @@ export function PlanQuickCheckModal({
             </div>
           </div>
 
-          {/* Section 2: Learned Spices & Long-Lasting Basics */}
           {longLastingItems.length > 0 && (
             <div>
               <div className="section-heading" style={{ marginTop: 4, marginBottom: 8 }}>
@@ -301,15 +294,7 @@ export function PlanQuickCheckModal({
 
                   if (alreadyOnList) {
                     return (
-                      <span
-                        key={key}
-                        className="pantry-chip"
-                        style={{
-                          background: 'var(--ochre-soft)',
-                          borderColor: 'var(--ochre)',
-                          color: 'var(--ochre)',
-                        }}
-                      >
+                      <span key={key} className="pantry-chip on-list-chip">
                         🛒 {ing.name} (schon auf Liste)
                       </span>
                     )
@@ -319,16 +304,7 @@ export function PlanQuickCheckModal({
                     <button
                       key={key}
                       type="button"
-                      className={`pantry-chip ${willBuy ? '' : 'in-stock'}`}
-                      style={
-                        willBuy
-                          ? {
-                              background: 'var(--terracotta-soft)',
-                              borderColor: 'var(--terracotta)',
-                              color: 'var(--terracotta-deep)',
-                            }
-                          : undefined
-                      }
+                      className={`pantry-chip ${willBuy ? 'will-buy-chip' : 'in-stock'}`}
                       onClick={() => toggleSpiceBuy(key)}
                     >
                       <span>{ing.name}</span>

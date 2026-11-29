@@ -141,6 +141,48 @@ export function formatPerWeek(perWeek: number): string {
   return `${perWeek.toFixed(1).replace('.', ',')}× / Woche`
 }
 
+export interface RecentQuickItem {
+  normalizedKey: string
+  itemName: string
+  category: PurchaseRecord['category']
+  icon: string
+  unit?: PurchaseRecord['unit']
+  lastPurchasedAt: string
+}
+
+/**
+ * Returns the most recently purchased unique items NOT currently open on the shopping list,
+ * giving an instant Bring!-style "Zuletzt gekauft" 1-tap strip right after your very first trip!
+ */
+export function getRecentUniquePurchases(
+  history: PurchaseRecord[],
+  currentShoppingItems: ShoppingItem[],
+  limit = 10
+): RecentQuickItem[] {
+  const openKeys = new Set(
+    currentShoppingItems.filter((i) => !i.deletedAt && !i.checked).map((i) => i.normalizedKey)
+  )
+  const sorted = [...history].sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt))
+  const seen = new Set<string>()
+  const result: RecentQuickItem[] = []
+
+  for (const rec of sorted) {
+    if (seen.has(rec.normalizedKey) || openKeys.has(rec.normalizedKey)) continue
+    seen.add(rec.normalizedKey)
+    result.push({
+      normalizedKey: rec.normalizedKey,
+      itemName: rec.itemName,
+      category: rec.category,
+      icon: rec.icon,
+      unit: rec.unit,
+      lastPurchasedAt: rec.purchasedAt,
+    })
+    if (result.length >= limit) break
+  }
+
+  return result
+}
+
 /**
  * Optional 30-day sample data (isolated everyday staples) for users who want to test the analytics right away.
  */

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   Bell,
   CalendarPlus,
@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Cloud,
   Copy,
+  Download,
   Moon,
   Plus,
   RefreshCw,
@@ -17,11 +18,14 @@ import {
   Sun,
   Trash2,
   TrendingUp,
+  Upload,
   UserPlus,
   Users,
 } from 'lucide-react'
 import { WEEKDAYS_SHORT } from '../data/catalog'
 import type { AppState, HouseholdMember, ReminderSetting } from '../types'
+import { downloadBackupFile } from '../utils/exportShare'
+import { createId } from '../utils/id'
 import { formatEuro } from '../utils/ingredients'
 import { downloadReminderIcs, shareTextOrCopy } from '../utils/notifications'
 import {
@@ -53,6 +57,7 @@ interface HouseholdHubProps {
   onAddReminder: (reminder: ReminderSetting) => void
   onDeleteReminder: (id: string) => void
   onResetTrackerHistory: (loadDemo: boolean) => void
+  onRestoreBackup: (jsonText: string) => void
   onToggleTheme: () => void
   onNotifyToast: (msg: string) => void
 }
@@ -76,6 +81,7 @@ export function HouseholdHub({
   onAddReminder,
   onDeleteReminder,
   onResetTrackerHistory,
+  onRestoreBackup,
   onToggleTheme,
   onNotifyToast,
 }: HouseholdHubProps) {
@@ -88,6 +94,7 @@ export function HouseholdHub({
   const [sbUrl, setSbUrl] = useState(existingCfg?.url ?? '')
   const [sbKey, setSbKey] = useState(existingCfg?.anonKey ?? '')
   const [geminiKey, setGeminiKey] = useState(() => loadGeminiApiKey())
+  const backupFileRef = useRef<HTMLInputElement | null>(null)
 
   const stapleInsights = useMemo(
     () => computeConsumptionInsights(state.purchaseHistory, { onlyStaples: true }).slice(0, 8),
@@ -130,6 +137,18 @@ export function HouseholdHub({
     )
   }
 
+  const handleBackupImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    try {
+      const text = await file.text()
+      onRestoreBackup(text)
+    } catch (err) {
+      onNotifyToast(err instanceof Error ? err.message : 'Backup konnte nicht gelesen werden.')
+    }
+    e.target.value = ''
+  }
+
   return (
     <section aria-labelledby="household-heading">
       <div className="page-head">
@@ -142,23 +161,25 @@ export function HouseholdHub({
           </p>
         </div>
 
-        <button
-          type="button"
-          id="btn-theme-toggle"
-          className="btn btn-secondary btn-sm"
-          onClick={onToggleTheme}
-        >
-          {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
-          {theme === 'light' ? 'Dunkel' : 'Hell'}
-        </button>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <span className="tier-tag">v2.3</span>
+          <button
+            type="button"
+            id="btn-theme-toggle"
+            className="btn btn-secondary btn-sm"
+            onClick={onToggleTheme}
+          >
+            {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
+            {theme === 'light' ? 'Dunkel' : 'Hell'}
+          </button>
+        </div>
       </div>
 
-      {/* Clean Family-Friendly Top Grid */}
       <div className="hub-grid" style={{ marginBottom: 18 }}>
         {/* Card 1: Profile & Members */}
-        <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <h2 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="surface-card hub-card-stack">
+          <div className="hub-card-head">
+            <h2>
               <Users size={18} color="var(--terracotta)" />
               Wer bist du?
             </h2>
@@ -191,16 +212,7 @@ export function HouseholdHub({
           </div>
 
           {editingMember && (
-            <div
-              style={{
-                display: 'flex',
-                gap: 6,
-                alignItems: 'center',
-                padding: 10,
-                background: 'var(--bg-subtle)',
-                borderRadius: 'var(--radius-sm)',
-              }}
-            >
+            <div className="inline-edit-bar">
               <input
                 type="text"
                 className="text-input"
@@ -274,9 +286,9 @@ export function HouseholdHub({
         </div>
 
         {/* Card 2: Invite & Connect Phones */}
-        <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <h2 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="surface-card hub-card-stack">
+          <div className="hub-card-head">
+            <h2>
               <Cloud size={18} color="var(--sage)" />
               Handys verbinden
             </h2>
@@ -337,9 +349,9 @@ export function HouseholdHub({
         </div>
 
         {/* Card 3: Isolated Everyday Consumption Analytics */}
-        <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <h2 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="surface-card hub-card-stack">
+          <div className="hub-card-head">
+            <h2>
               <TrendingUp size={18} color="var(--terracotta)" />
               Alltags-Verbrauch (ohne Rezepte)
             </h2>
@@ -351,32 +363,13 @@ export function HouseholdHub({
           </p>
 
           {stapleInsights.length === 0 ? (
-            <div
-              style={{
-                padding: 12,
-                borderRadius: 'var(--radius-sm)',
-                background: 'var(--bg-subtle)',
-                fontSize: '0.84rem',
-                color: 'var(--ink-secondary)',
-              }}
-            >
+            <div className="subtle-info-box">
               Startet sauber ohne Testdaten — schließe einfach 2–3 Einkäufe ab, dann siehst du hier z. B. <em>Frischkäse: Ø 1,5× / Woche</em>.
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {stapleInsights.map((ins) => (
-                <div
-                  key={ins.normalizedKey}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '8px 10px',
-                    borderRadius: 'var(--radius-sm)',
-                    background: 'var(--bg-subtle)',
-                    fontSize: '0.85rem',
-                  }}
-                >
+                <div key={ins.normalizedKey} className="insight-row">
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
                     <ItemIcon name={ins.itemName} fallback={ins.icon} size={22} />
                     <span>{ins.itemName}</span>
@@ -397,66 +390,83 @@ export function HouseholdHub({
 
           {state.spendHistory.length > 0 && (
             <p className="muted-note">
-              Letzte {Math.min(4, state.spendHistory.length)} Einkäufe: <strong>{formatEuro(recentSpendTotal)}</strong>
+              Letzte {Math.min(4, state.spendHistory.length)} Einkäufe:{' '}
+              <strong>{formatEuro(recentSpendTotal)}</strong>
             </p>
           )}
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => onResetTrackerHistory(true)}
-            >
-              <RefreshCw size={14} /> Beispiel-Analyse testen
-            </button>
-            {state.purchaseHistory.length > 0 && (
+            {state.purchaseHistory.length === 0 ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onResetTrackerHistory(true)}
+              >
+                <RefreshCw size={14} /> Beispiel-Vorschau ansehen
+              </button>
+            ) : (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
                 onClick={() => onResetTrackerHistory(false)}
               >
-                <Trash2 size={14} /> Zurücksetzen
+                <Trash2 size={14} /> Verlauf zurücksetzen
               </button>
             )}
           </div>
         </div>
 
-        {/* Card 4: Install as App */}
-        <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <h2 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Smartphone size={18} color="var(--sage)" />
-            Auf den Home-Bildschirm (0 €)
-          </h2>
-          <p className="muted-note">
-            So fühlt sich Speisekorb auf jedem Handy wie eine normale App an — ohne App Store:
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.84rem', color: 'var(--ink-secondary)' }}>
-            <div style={{ padding: '10px 12px', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-sm)' }}>
-              <strong>iPhone (Safari):</strong> Unten auf <em>Teilen</em> → <em>„Zum Home-Bildschirm“</em>.
-            </div>
-            <div style={{ padding: '10px 12px', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-sm)' }}>
-              <strong>Android (Chrome):</strong> Oben auf die <em>3 Punkte</em> → <em>„App installieren“</em>.
-            </div>
+        {/* Card 4: Install as App + 1-Click Backup */}
+        <div className="surface-card hub-card-stack">
+          <div className="hub-card-head">
+            <h2>
+              <Smartphone size={18} color="var(--sage)" />
+              Als App &amp; Datensicherung
+            </h2>
+          </div>
+
+          <div className="subtle-info-box">
+            <strong>iPhone (Safari):</strong> <em>Teilen → „Zum Home-Bildschirm“</em>.<br />
+            <strong>Android (Chrome):</strong> <em>Menü → „App installieren“</em> (aktiviert auch Rezept-Import über <em>Teilen</em>!).
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
+            <button
+              type="button"
+              id="btn-export-backup"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                downloadBackupFile(state)
+                onNotifyToast('Backup (.json) gespeichert!')
+              }}
+            >
+              <Download size={14} /> Backup sichern
+            </button>
+            <input
+              ref={backupFileRef}
+              type="file"
+              accept="application/json,.json"
+              style={{ display: 'none' }}
+              onChange={handleBackupImportFile}
+            />
+            <button
+              type="button"
+              id="btn-import-backup"
+              className="btn btn-ghost btn-sm"
+              onClick={() => backupFileRef.current?.click()}
+            >
+              <Upload size={14} /> Wiederherstellen
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Collapsible Admin & Setup Section (hidden from casual family users!) */}
+      {/* Collapsible Admin & Setup Section */}
       <div className="surface-card">
         <button
           type="button"
           id="btn-toggle-admin-setup"
-          style={{
-            width: '100%',
-            border: 'none',
-            background: 'transparent',
-            padding: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            fontWeight: 700,
-            fontSize: '0.96rem',
-          }}
+          className="admin-accordion-btn"
           onClick={() => setAdminOpen((v) => !v)}
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -468,7 +478,6 @@ export function HouseholdHub({
 
         {adminOpen && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20, marginTop: 18 }}>
-            {/* Household Name */}
             <label className="form-field">
               <span className="form-label">Haushaltsname</span>
               <input
@@ -479,13 +488,14 @@ export function HouseholdHub({
               />
             </label>
 
-            {/* Supabase 0 EUR Sync */}
-            <div style={{ padding: 14, borderRadius: 'var(--radius-sm)', background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <strong style={{ fontSize: '0.9rem' }}>☁️ Kostenloser Echtzeit-Sync (Supabase Free Tier)</strong>
+            <div className="admin-box">
+              <strong style={{ fontSize: '0.9rem' }}>
+                ☁️ Abgesicherter Echtzeit-Sync (Supabase Free Tier, 0 €)
+              </strong>
               <p className="muted-note">
                 {existingCfg?.source === 'env'
-                  ? 'Bereits fest über die App-Konfiguration verbunden — alle Geräte synchronisieren konfliktfrei.'
-                  : 'Einmalig kostenloses Supabase-Projekt anlegen, supabase/schema.sql ausführen und URL + Anon Key eintragen. Über den Einladungslink erhalten die anderen Geräte alles automatisch.'}
+                  ? 'Bereits fest über die App-Konfiguration verbunden — geschützter RPC-Zugriff & Echtzeit-Broadcast aktiv.'
+                  : 'Einmalig kostenloses Supabase-Projekt anlegen, supabase/schema.sql ausführen und URL + Anon Key eintragen. Direkter Tabellen-Lesezugriff ist gesperrt; nur wer euren Code kennt, kann synchronisieren.'}
               </p>
               {existingCfg?.source !== 'env' && (
                 <>
@@ -527,8 +537,7 @@ export function HouseholdHub({
               )}
             </div>
 
-            {/* Optional Gemini Vision Key for Fridge Photos */}
-            <div style={{ padding: 14, borderRadius: 'var(--radius-sm)', background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="admin-box">
               <strong style={{ fontSize: '0.9rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Sparkles size={15} color="var(--sage)" />
                 Optional: KI-Fotoerkennung für Kühlschrank-Fotos (0 €)
@@ -550,8 +559,7 @@ export function HouseholdHub({
               </div>
             </div>
 
-            {/* Honest Reminders: .ics Calendar Export + iOS Shortcut / Android Routine Tip */}
-            <div style={{ padding: 14, borderRadius: 'var(--radius-sm)', background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="admin-box">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <strong style={{ fontSize: '0.9rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <Bell size={15} color="var(--ochre)" />
@@ -562,7 +570,7 @@ export function HouseholdHub({
                   className="btn btn-secondary btn-sm"
                   onClick={() =>
                     onAddReminder({
-                      id: `rem-${Date.now()}`,
+                      id: createId('rem'),
                       label: 'Kurz einkaufen prüfen',
                       days: [1, 3, 5],
                       time: '18:00',
@@ -574,21 +582,11 @@ export function HouseholdHub({
                 </button>
               </div>
               <p className="muted-note">
-                Da Browser-Apps im Sperrbildschirm keine lokalen Timer feuern, nutze für 100 % zuverlässige Erinnerungen den 1-Klick-Kalenderexport (<code>.ics</code>) — oder richte auf dem Handy eine Orts-Automation (iOS <em>Kurzbefehle</em> / Android <em>Modi &amp; Routinen</em> → „Beim Verlassen eines Orts: Speisekorb öffnen“) ein.
+                Nutze für 100 % zuverlässige Sperrbildschirm-Erinnerungen den 1-Klick-Kalenderexport (<code>.ics</code>) — oder richte auf dem Handy eine Orts-Automation (iOS <em>Kurzbefehle</em> / Android <em>Modi &amp; Routinen</em>) ein.
               </p>
 
               {state.reminders.map((rem) => (
-                <div
-                  key={rem.id}
-                  style={{
-                    padding: 10,
-                    borderRadius: 'var(--radius-sm)',
-                    background: 'var(--bg-surface)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                  }}
-                >
+                <div key={rem.id} className="reminder-item-card">
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <input
                       type="text"
@@ -621,21 +619,12 @@ export function HouseholdHub({
                           <button
                             key={d}
                             type="button"
+                            className={`weekday-pill ${active ? 'active' : ''}`}
                             onClick={() => {
                               const next = active
                                 ? rem.days.filter((x) => x !== d)
                                 : [...rem.days, d]
                               onUpdateReminder(rem.id, { days: next })
-                            }}
-                            style={{
-                              width: 28,
-                              height: 26,
-                              borderRadius: 7,
-                              border: 'none',
-                              fontSize: '0.72rem',
-                              fontWeight: 700,
-                              background: active ? 'var(--ink-primary)' : 'var(--bg-subtle)',
-                              color: active ? 'var(--bg-canvas)' : 'var(--ink-muted)',
                             }}
                           >
                             {WEEKDAYS_SHORT[d]}

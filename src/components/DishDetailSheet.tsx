@@ -3,6 +3,7 @@ import {
   Check,
   ChefHat,
   Clock,
+  CopyPlus,
   Dumbbell,
   ExternalLink,
   Heart,
@@ -31,6 +32,7 @@ import { ItemIcon } from './ItemIcon'
 interface DishDetailSheetProps {
   recipe: Recipe
   existingPlan?: PlannedMeal
+  hasLinkedLeftover?: boolean
   defaultServings: number
   daysCount: number
   planLayout: PlanLayout
@@ -45,6 +47,7 @@ interface DishDetailSheetProps {
     dayIndex: number
     slot: MealSlot
     note: string
+    cookForTwoDays?: boolean
     ownedIngredientKeys?: string[]
     fridgeKeysToRemove?: string[]
   }) => void
@@ -65,6 +68,7 @@ const SLOT_LABELS: Record<MealSlot, string> = {
 export function DishDetailSheet({
   recipe,
   existingPlan,
+  hasLinkedLeftover = false,
   defaultServings,
   daysCount,
   planLayout,
@@ -81,6 +85,7 @@ export function DishDetailSheet({
 }: DishDetailSheetProps) {
   useEscapeClose(onClose)
   const [servings, setServings] = useState(existingPlan?.servings ?? defaultServings)
+  const [cookForTwoDays, setCookForTwoDays] = useState(hasLinkedLeftover)
   const [dayIndex, setDayIndex] = useState(existingPlan?.dayIndex ?? 0)
   const [slot, setSlot] = useState<MealSlot>(
     existingPlan?.slot ??
@@ -118,6 +123,16 @@ export function DishDetailSheet({
     setOwnedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
   }
 
+  const handleToggleTwoDays = () => {
+    setCookForTwoDays((prev) => {
+      const next = !prev
+      setServings((curr) =>
+        next ? Math.min(12, curr * 2) : Math.max(1, Math.round(curr / 2))
+      )
+      return next
+    })
+  }
+
   return (
     <div
       className="modal-backdrop"
@@ -137,6 +152,7 @@ export function DishDetailSheet({
               {recipe.prepMinutes} Min. ·{' '}
               <Dumbbell size={12} style={{ verticalAlign: '-1px', marginRight: 3 }} />
               ~{recipe.proteinGrams} g Protein/Pers.
+              {recipe.cookedCount ? ` · ${recipe.cookedCount}× gekocht` : ''}
             </p>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
@@ -200,26 +216,9 @@ export function DishDetailSheet({
 
           {viewMode === 'plan' ? (
             <>
-              <div
-                style={{
-                  background: 'var(--bg-subtle)',
-                  borderRadius: 'var(--radius-md)',
-                  padding: 14,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 12,
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <span style={{ fontWeight: 700, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div className="quick-plan-box">
+                <div className="quick-plan-row">
+                  <span className="quick-plan-label">
                     <Users size={16} />
                     Für wie viele Personen?
                   </span>
@@ -241,6 +240,21 @@ export function DishDetailSheet({
                     </button>
                   </div>
                 </div>
+
+                {!existingPlan?.isLeftover && (
+                  <button
+                    type="button"
+                    className={`leftover-toggle-btn ${cookForTwoDays ? 'active' : ''}`}
+                    onClick={handleToggleTwoDays}
+                  >
+                    <CopyPlus size={15} />
+                    <span>
+                      {cookForTwoDays
+                        ? '✓ Für 2 Tage kochen (Reste am Folgetag eingeplant)'
+                        : 'Für 2 Tage vorkochen? (Reste am nächsten Tag)'}
+                    </span>
+                  </button>
+                )}
 
                 {planLayout === 'days' && (
                   <div className="form-grid-2">
@@ -281,7 +295,7 @@ export function DishDetailSheet({
                   <input
                     type="text"
                     className="text-input"
-                    placeholder="z. B. ohne Pilze, doppelte Portion für morgen…"
+                    placeholder="z. B. ohne Pilze, extra Sauce…"
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
                   />
@@ -311,17 +325,7 @@ export function DishDetailSheet({
                           if (isSpice) onToggleDryStaple(ing.name)
                           else toggleOwnedForMeal(key)
                         }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 10,
-                          padding: '9px 12px',
-                          borderRadius: 'var(--radius-sm)',
-                          border: `1px solid ${have ? 'var(--sage)' : 'var(--border-soft)'}`,
-                          background: have ? 'var(--sage-soft)' : 'var(--bg-surface)',
-                          textAlign: 'left',
-                        }}
+                        className={`ing-check-row ${have ? 'owned' : ''}`}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                           <ItemIcon name={ing.name} fallback={iconFallback} size={20} />
@@ -334,11 +338,7 @@ export function DishDetailSheet({
                           >
                             {ing.name}
                           </span>
-                          {ing.note && (
-                            <span className="muted-note">
-                              ({ing.note})
-                            </span>
-                          )}
+                          {ing.note && <span className="muted-note">({ing.note})</span>}
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                           <span
@@ -352,18 +352,9 @@ export function DishDetailSheet({
                             {formatAmount(ing.amount * factor, ing.unit)}
                           </span>
                           <span
-                            style={{
-                              fontSize: '0.7rem',
-                              fontWeight: 700,
-                              padding: '3px 8px',
-                              borderRadius: 999,
-                              background: have
-                                ? 'var(--sage)'
-                                : onList
-                                  ? 'var(--ochre-soft)'
-                                  : 'var(--bg-subtle)',
-                              color: have ? '#fff' : onList ? 'var(--ochre)' : 'var(--ink-muted)',
-                            }}
+                            className={`ing-status-pill ${
+                              have ? 'owned' : onList ? 'on-list' : 'neutral'
+                            }`}
                           >
                             {isSpice
                               ? inDry
@@ -472,6 +463,7 @@ export function DishDetailSheet({
                 dayIndex,
                 slot: mealMode === 'single' ? 'main' : slot,
                 note: note.trim(),
+                cookForTwoDays: existingPlan?.isLeftover ? undefined : cookForTwoDays,
                 ownedIngredientKeys: ownedKeys,
                 fridgeKeysToRemove,
               })
