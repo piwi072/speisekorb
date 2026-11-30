@@ -142,6 +142,7 @@ export function DishDetailSheet({
       aria-labelledby="dish-modal-title"
     >
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grabber" aria-hidden="true" />
         <div className="modal-header">
           <div style={{ minWidth: 0 }}>
             <h2 id="dish-modal-title" className="modal-title">
@@ -152,10 +153,9 @@ export function DishDetailSheet({
               {recipe.prepMinutes} Min. ·{' '}
               <Dumbbell size={12} style={{ verticalAlign: '-1px', marginRight: 3 }} />
               ~{recipe.proteinGrams} g Protein/Pers.
-              {recipe.cookedCount ? ` · ${recipe.cookedCount}× gekocht` : ''}
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
             <button
               type="button"
               className="btn btn-secondary btn-icon"
@@ -185,15 +185,8 @@ export function DishDetailSheet({
         </div>
 
         <div className="modal-body">
-          <div
-            style={{
-              borderRadius: 'var(--radius-md)',
-              overflow: 'hidden',
-              height: 175,
-              position: 'relative',
-            }}
-          >
-            <DishCover recipe={recipe} className="dish-cover-art" />
+          <div className="detail-hero-cover">
+            <DishCover recipe={recipe} />
           </div>
 
           <div className="segment-group" role="tablist">

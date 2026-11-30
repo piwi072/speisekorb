@@ -149,13 +149,14 @@ export function PlanQuickCheckModal({
       aria-labelledby="quick-check-title"
     >
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grabber" aria-hidden="true" />
         <div className="modal-header">
           <div style={{ minWidth: 0 }}>
             <h2 id="quick-check-title" className="modal-title">
               {recipe.title}
             </h2>
             <p className="muted-note" style={{ marginTop: 2 }}>
-              Kurz-Check: Tippe ab, was du schon zu Hause hast.
+              Tippe ab, was schon zu Hause ist.
             </p>
           </div>
           <button
@@ -173,7 +174,7 @@ export function PlanQuickCheckModal({
             <div className="quick-plan-row">
               <span className="quick-plan-label">
                 <Users size={15} />
-                Portionen gesamt
+                Portionen
               </span>
               <div className="stepper">
                 <button
@@ -202,16 +203,15 @@ export function PlanQuickCheckModal({
               <CopyPlus size={15} />
               <span>
                 {cookForTwoDays
-                  ? '✓ Für 2 Tage kochen (Reste am Folgetag eingeplant)'
-                  : 'Für 2 Tage vorkochen? (Reste am nächsten Tag)'}
+                  ? '✓ Für 2 Tage kochen (Reste morgen)'
+                  : 'Für 2 Tage vorkochen?'}
               </span>
             </button>
 
             <input
               type="text"
               className="text-input"
-              style={{ padding: '7px 10px', fontSize: '0.83rem' }}
-              placeholder="Notiz (optional, z. B. ohne Pilze, für morgen…)"
+              placeholder="Notiz (optional, z. B. ohne Pilze)…"
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />

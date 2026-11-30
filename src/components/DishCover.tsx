@@ -13,7 +13,7 @@ export function DishCover({ recipe, compact = false, className }: DishCoverProps
         src={recipe.image}
         alt={recipe.title}
         loading="lazy"
-        className={className}
+        className="dish-cover-img"
       />
     )
   }
@@ -24,11 +24,14 @@ export function DishCover({ recipe, compact = false, className }: DishCoverProps
       <div
         className={className}
         style={{
+          width: '100%',
+          height: '100%',
+          borderRadius: 'inherit',
           background: `linear-gradient(135deg, ${accent}, ${accent}dd)`,
           color: '#fff',
           display: 'grid',
           placeItems: 'center',
-          fontSize: '1.5rem',
+          fontSize: '1.45rem',
         }}
         aria-hidden="true"
       >

@@ -153,7 +153,7 @@ export function useSpeisekorbStore() {
   const showToast = useCallback((message: string, canUndo = false) => {
     setToast({ message, canUndo })
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
-    toastTimerRef.current = window.setTimeout(() => setToast(null), canUndo ? 4200 : 2800)
+    toastTimerRef.current = window.setTimeout(() => setToast(null), canUndo ? 3200 : 2000)
   }, [])
 
   const commit = useCallback(
@@ -182,7 +182,7 @@ export function useSpeisekorbStore() {
     syncClientRef.current?.schedulePush(restored, currentMember.name, setSyncStatus)
     setToast({ message: 'Rückgängig gemacht' })
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2000)
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 1800)
   }, [currentMember.name])
 
   // Live filtered arrays (excluding CRDT delete tombstones)
@@ -217,12 +217,7 @@ export function useSpeisekorbStore() {
       commit((prev) => applySavePlanFromDetail(prev, payload, currentMember.name), {
         undoable: true,
       })
-      showToast(
-        payload.cookForTwoDays
-          ? 'Für 2 Tage eingeplant (inkl. Reste am Folgetag)!'
-          : 'Eingeplant & Einkaufsliste aktualisiert',
-        true
-      )
+      showToast(payload.cookForTwoDays ? 'Für 2 Tage eingeplant' : 'Eingeplant', true)
     },
     [commit, currentMember.name, showToast]
   )
@@ -249,8 +244,11 @@ export function useSpeisekorbStore() {
 
   const toggleMealCooked = useCallback(
     (mealId: string) => {
+      const wasCooked = Boolean(
+        stateRef.current.plannedMeals.find((m) => m.id === mealId)?.cooked
+      )
       commit((prev) => applyToggleMealCooked(prev, mealId), { undoable: true })
-      showToast('Als gekocht markiert — Küche & Gewürze aktualisiert!', true)
+      showToast(wasCooked ? 'Wieder im Plan' : 'Als gekocht abgehakt', true)
     },
     [commit, showToast]
   )
@@ -258,14 +256,14 @@ export function useSpeisekorbStore() {
   const removePlannedMeal = useCallback(
     (mealId: string) => {
       commit((prev) => applyRemovePlannedMeal(prev, mealId), { undoable: true })
-      showToast('Aus dem Plan entfernt', true)
+      showToast('Aus Plan entfernt', true)
     },
     [commit, showToast]
   )
 
   const autoFillWeek = useCallback(() => {
     commit((prev) => applyAutoFillWeek(prev, currentMember.name), { undoable: true })
-    showToast('Woche mit Favoriten & Wünschen aufgefüllt!', true)
+    showToast('Woche vorgeschlagen', true)
   }, [commit, currentMember.name, showToast])
 
   const clearWeek = useCallback(() => {
@@ -505,11 +503,9 @@ export function useSpeisekorbStore() {
         alreadyOnListNotice = res.alreadyOnListNotice
         return res.nextState
       })
-      showToast(
-        alreadyOnListNotice
-          ? `${cleanName} steht schon auf der Einkaufsliste`
-          : `${cleanName} auf der Liste`
-      )
+      if (alreadyOnListNotice) {
+        showToast(`${cleanName} ist schon auf der Liste`)
+      }
     },
     [commit, currentMember.name, showToast]
   )
@@ -527,38 +523,29 @@ export function useSpeisekorbStore() {
         ),
       }))
       addShoppingItem({ name, sourceType: 'staple' })
+      showToast(`${name} auf der Liste`)
     },
-    [commit, addShoppingItem]
+    [commit, addShoppingItem, showToast]
   )
 
   const toggleShoppingItem = useCallback(
     (itemId: string) => {
       const now = new Date().toISOString()
-      const target = stateRef.current.shoppingItems.find((i) => i.id === itemId)
-      commit(
-        (prev) => ({
-          ...prev,
-          shoppingItems: prev.shoppingItems.map((i) =>
-            i.id === itemId
-              ? {
-                  ...i,
-                  checked: !i.checked,
-                  checkedAt: !i.checked ? now : undefined,
-                  updatedAt: now,
-                }
-              : i
-          ),
-        }),
-        { undoable: true }
-      )
-      if (target) {
-        showToast(
-          target.checked ? `${target.name} wieder offen` : `${target.name} im Wagen`,
-          true
-        )
-      }
+      commit((prev) => ({
+        ...prev,
+        shoppingItems: prev.shoppingItems.map((i) =>
+          i.id === itemId
+            ? {
+                ...i,
+                checked: !i.checked,
+                checkedAt: !i.checked ? now : undefined,
+                updatedAt: now,
+              }
+            : i
+        ),
+      }))
     },
-    [commit, showToast]
+    [commit]
   )
 
   const updateShoppingItem = useCallback(
@@ -739,7 +726,7 @@ export function useSpeisekorbStore() {
       commit((prev) => applyCompleteShopping(prev, currentMember.name, actualSpend), {
         undoable: true,
       })
-      showToast(`Einkauf abgeschlossen (${checkedCount} Artikel im Vorrat & Tracker)`, true)
+      showToast(`Einkauf erledigt (${checkedCount} Artikel)`, true)
     },
     [commit, currentMember.name, showToast]
   )

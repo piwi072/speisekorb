@@ -49,6 +49,7 @@ export function EditShoppingItemModal({
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grabber" aria-hidden="true" />
         <div className="modal-header">
           <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <ItemIcon name={item.name} fallback={item.icon} size={28} />
@@ -175,6 +176,7 @@ export function BasicBoardModal({
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grabber" aria-hidden="true" />
         <div className="modal-header">
           <h2 className="modal-title">
             {modal.editingId ? 'Basic bearbeiten' : 'Neues Basic hinzufügen'}
@@ -321,6 +323,7 @@ export function CheckoutModal({
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grabber" aria-hidden="true" />
         <div className="modal-header">
           <h2 className="modal-title">Einkauf abschließen</h2>
           <button type="button" className="btn btn-secondary btn-icon" onClick={onClose}>
@@ -380,6 +383,7 @@ export function CollectionEditorModal({
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grabber" aria-hidden="true" />
         <div className="modal-header">
           <h2 className="modal-title">
             {modal.editingId ? 'Sammlung bearbeiten' : 'Eigene Basics-Sammlung'}
@@ -465,6 +469,7 @@ export function ShareListModal({
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grabber" aria-hidden="true" />
         <div className="modal-header">
           <h2 className="modal-title">Liste teilen &amp; exportieren</h2>
           <button type="button" className="btn btn-secondary btn-icon" onClick={onClose}>
@@ -539,6 +544,7 @@ export function AisleOrderModal({
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grabber" aria-hidden="true" />
         <div className="modal-header">
           <h2 className="modal-title">Eigene Laufweg-Reihenfolge</h2>
           <button type="button" className="btn btn-secondary btn-icon" onClick={onClose}>

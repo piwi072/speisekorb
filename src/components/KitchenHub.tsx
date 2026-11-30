@@ -41,9 +41,8 @@ interface KitchenHubProps {
 
 const GOALS: Array<{ id: CookingGoal; label: string; emoji: string }> = [
   { id: 'leftovers', label: 'Reste verwerten', emoji: '♻️' },
-  { id: 'protein', label: 'Nach dem Sport / Protein', emoji: '💪' },
-  { id: 'quick', label: 'Schnell (< 20 Min.)', emoji: '⚡' },
-  { id: 'basic', label: 'Günstig (Basic)', emoji: '€' },
+  { id: 'quick', label: 'Schnell', emoji: '⚡' },
+  { id: 'protein', label: 'Protein', emoji: '💪' },
   { id: 'veggie', label: 'Vegetarisch', emoji: '🥦' },
 ]
 
@@ -185,30 +184,25 @@ export function KitchenHub({
   return (
     <section aria-labelledby="kitchen-heading">
       <div className="page-head">
-        <div>
-          <h1 id="kitchen-heading" className="page-title">
-            Küche &amp; Was koche ich?
-          </h1>
-          <p className="page-subtitle">
-            Ergänze Frisches aus dem Kühlschrank &amp; finde das perfekte Gericht — dein Gewürzregal lernt automatisch mit.
-          </p>
-        </div>
+        <h1 id="kitchen-heading" className="page-title">
+          Küche
+        </h1>
       </div>
 
-      <div className="segment-group" style={{ marginBottom: 18 }}>
+      <div className="segment-group" style={{ marginBottom: 14 }}>
         <button
           type="button"
           className={`segment-btn ${subTab === 'cook' ? 'active' : ''}`}
           onClick={() => setSubTab('cook')}
         >
-          🍳 Was koche ich?
+          🍳 Ideen
         </button>
         <button
           type="button"
           className={`segment-btn ${subTab === 'fridge' ? 'active' : ''}`}
           onClick={() => setSubTab('fridge')}
         >
-          🥬 Frisches ({pantry.fridgeKeys.length})
+          🥬 Vorrat ({pantry.fridgeKeys.length})
         </button>
         <button
           type="button"
@@ -221,41 +215,26 @@ export function KitchenHub({
 
       {subTab === 'cook' && (
         <div>
-          <div className="surface-card" style={{ marginBottom: 16 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-              <span style={{ fontWeight: 700, fontSize: '0.92rem' }}>
-                Worauf willst du gerade achten?
-              </span>
+          <div className="chip-row" style={{ marginBottom: 14 }}>
+            {GOALS.map((g) => (
               <button
+                key={g.id}
                 type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setSubTab('fridge')}
+                className={`chip ${goals.includes(g.id) ? 'sage-active' : ''}`}
+                onClick={() => toggleGoal(g.id)}
               >
-                🥬 Frisches pflegen ({pantry.fridgeKeys.length})
+                <span>{g.emoji}</span>
+                <span>{g.label}</span>
               </button>
-            </div>
-
-            <div className="goal-row" style={{ marginBottom: 0 }}>
-              {GOALS.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  className={`goal-chip ${goals.includes(g.id) ? 'active' : ''}`}
-                  onClick={() => toggleGoal(g.id)}
-                >
-                  <span>{g.emoji}</span>
-                  <span>{g.label}</span>
-                </button>
-              ))}
-            </div>
+            ))}
           </div>
 
           {dynamicIdea && (
-            <div className="match-card dynamic-idea" style={{ marginBottom: 18 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <div className="match-card dynamic-idea" style={{ marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                 <span
                   style={{
-                    fontSize: '0.74rem',
+                    fontSize: '0.73rem',
                     fontWeight: 800,
                     color: 'var(--sage)',
                     textTransform: 'uppercase',
@@ -266,19 +245,19 @@ export function KitchenHub({
                   }}
                 >
                   <Wand2 size={14} />
-                  Direkt aus deinem Kühlschrank gebaut
+                  Aus deinem Vorrat
                 </span>
                 <span className="tier-tag">
-                  ⚡ {dynamicIdea.prepMinutes} Min. · 💪 ~{dynamicIdea.proteinGrams} g Protein
+                  {dynamicIdea.prepMinutes} Min. · ~{dynamicIdea.proteinGrams} g Protein
                 </span>
               </div>
 
               <div>
-                <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.2rem' }}>
+                <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.15rem' }}>
                   {dynamicIdea.coverEmoji} {dynamicIdea.title}
                 </h2>
                 <p className="muted-note" style={{ marginTop: 4 }}>
-                  Nutzt: {dynamicIdea.ingredients.map((i) => i.name).join(' · ')}
+                  {dynamicIdea.ingredients.map((i) => i.name).join(' · ')}
                 </p>
               </div>
 
@@ -289,7 +268,7 @@ export function KitchenHub({
                   onClick={() => onOpenRecipeDetail(dynamicIdea)}
                 >
                   <ChefHat size={15} />
-                  Jetzt kochen
+                  Kochen
                 </button>
                 <button
                   type="button"
@@ -297,38 +276,37 @@ export function KitchenHub({
                   onClick={() => onSaveDynamicRecipe(dynamicIdea)}
                 >
                   <Plus size={15} />
-                  In meine Gerichte speichern
+                  Speichern
                 </button>
               </div>
             </div>
           )}
 
-          <div className="section-heading">
+          <div className="section-heading" style={{ marginTop: 4 }}>
             <h2>
-              <Sparkles size={17} color="var(--terracotta)" />
-              Passende Gerichte für dich
+              <Sparkles size={16} color="var(--terracotta)" />
+              Passende Gerichte
             </h2>
-            <span className="section-count">Nach Kühlschrank &amp; Ziel sortiert</span>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {matches.map((m) => (
               <div key={m.recipe.id} className="match-card">
                 <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                   <div
                     className="flexible-meal-thumb"
-                    style={{ overflow: 'hidden', cursor: 'pointer' }}
+                    style={{ cursor: 'pointer' }}
                     onClick={() => onOpenRecipeDetail(m.recipe)}
                   >
-                    <DishCover recipe={m.recipe} compact className="flexible-meal-thumb" />
+                    <DishCover recipe={m.recipe} compact />
                   </div>
                   <div style={{ flex: 1, minWidth: 0, cursor: 'pointer' }} onClick={() => onOpenRecipeDetail(m.recipe)}>
-                    <div style={{ fontWeight: 700, fontSize: '0.98rem' }}>{m.recipe.title}</div>
+                    <div style={{ fontWeight: 700, fontSize: '0.96rem' }}>{m.recipe.title}</div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
                       <span className="tier-tag basic" style={{ fontSize: '0.72rem' }}>
-                        ✓ {m.haveCount}/{m.totalCount} Zutaten da
+                        ✓ {m.haveCount}/{m.totalCount} da
                       </span>
-                      {m.reasons.map((r) => (
+                      {m.reasons.slice(0, 2).map((r) => (
                         <span key={r} className="tier-tag">
                           {r}
                         </span>
@@ -412,94 +390,82 @@ export function KitchenHub({
 
       {subTab === 'fridge' && (
         <div>
-          <div className="fridge-photo-box">
-            <div>
-              <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>
-                📸 Foto von Kühlschrank oder Vorrat
-              </div>
-              <p className="muted-note" style={{ marginTop: 2 }}>
-                Knips kurz rein, damit du direkt siehst, was da ist — mit optionalem Gemini-Key sogar mit automatischer Zutaten-Erkennung.
-              </p>
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+            <form
+              style={{ display: 'flex', gap: 8, flex: 1, minWidth: 0 }}
+              onSubmit={(e) => {
+                e.preventDefault()
+                const clean = customFridgeInput.trim()
+                if (!clean) return
+                if (!fridgeSet.has(normalizeKey(clean))) {
+                  onToggleFridgeItem(clean)
+                }
+                setCustomFridgeInput('')
+              }}
+            >
               <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                style={{ display: 'none' }}
-                onChange={handlePhotoUpload}
+                type="text"
+                className="text-input"
+                placeholder="Vorrat ergänzen (z. B. Paprika)…"
+                value={customFridgeInput}
+                onChange={(e) => setCustomFridgeInput(e.target.value)}
               />
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={scanningPhoto}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Camera size={15} />
-                {scanningPhoto ? 'Analysiere Foto…' : fridgePhoto ? 'Neues Foto' : 'Foto aufnehmen'}
+              <button type="submit" className="btn btn-secondary btn-icon" aria-label="Ergänzen">
+                <Plus size={18} />
               </button>
-              {fridgePhoto && (
+            </form>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              style={{ display: 'none' }}
+              onChange={handlePhotoUpload}
+            />
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ padding: '0 14px', flexShrink: 0 }}
+              disabled={scanningPhoto}
+              onClick={() => fileInputRef.current?.click()}
+              title="Kühlschrank fotografieren"
+            >
+              <Camera size={16} />
+              <span className="hide-xs">{scanningPhoto ? 'Prüfe…' : 'Foto'}</span>
+            </button>
+          </div>
+
+          {fridgePhoto && (
+            <div className="fridge-photo-box" style={{ marginBottom: 14 }}>
+              <div style={{ width: '100%', position: 'relative' }}>
+                <img src={fridgePhoto} alt="Kühlschrank Foto" className="fridge-photo-preview" />
                 <button
                   type="button"
-                  className="btn btn-ghost btn-icon"
+                  className="btn btn-secondary btn-icon"
+                  style={{ position: 'absolute', top: 8, right: 8, width: 30, height: 30 }}
                   aria-label="Foto entfernen"
                   onClick={() => {
                     setFridgePhoto(null)
                     setScanResultNote(null)
                   }}
                 >
-                  <X size={16} />
+                  <X size={15} />
                 </button>
-              )}
-            </div>
-
-            {fridgePhoto && (
-              <div style={{ width: '100%' }}>
-                <img src={fridgePhoto} alt="Kühlschrank Foto" className="fridge-photo-preview" />
                 {scanResultNote && (
                   <p className="muted-note" style={{ marginTop: 8, fontWeight: 600 }}>
                     {scanResultNote}
                   </p>
                 )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          <form
-            style={{ display: 'flex', gap: 8, marginBottom: 16 }}
-            onSubmit={(e) => {
-              e.preventDefault()
-              const clean = customFridgeInput.trim()
-              if (!clean) return
-              if (!fridgeSet.has(normalizeKey(clean))) {
-                onToggleFridgeItem(clean)
-              }
-              onNotifyToast(`${clean} als vorhanden markiert`)
-              setCustomFridgeInput('')
-            }}
-          >
-            <input
-              type="text"
-              className="text-input"
-              placeholder="Weiteres Obst, Gemüse oder Reste eintragen…"
-              value={customFridgeInput}
-              onChange={(e) => setCustomFridgeInput(e.target.value)}
-            />
-            <button type="submit" className="btn btn-secondary" aria-label="Ergänzen">
-              <Plus size={16} />
-            </button>
-          </form>
-
-          <p className="muted-note" style={{ marginBottom: 14 }}>
-            <strong>Live synchronisiert:</strong> Eingekaufte Lebensmittel erscheinen hier automatisch als <strong>da</strong> — und verschwinden wieder, sobald ihr sie kocht oder auf die Einkaufsliste setzt. Du kannst jederzeit manuell ergänzen oder 🛒 antippen.
-          </p>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {extraFridgeItems.length > 0 && (
               <div className="surface-card">
                 <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>
-                  📦 Gekaufte &amp; weitere Vorräte zu Hause
+                  📦 Zu Hause vorhanden
                 </h2>
                 <div className="pantry-grid">
                   {extraFridgeItems.map((item) => (
@@ -582,35 +548,29 @@ export function KitchenHub({
 
       {subTab === 'drawer' && (
         <div>
-          <div className="surface-card" style={{ marginBottom: 16 }}>
-            <p style={{ margin: '0 0 10px', fontSize: '0.88rem' }}>
-              <strong>Lernendes Gewürz- &amp; Basis-Regal:</strong> Nur wirklich langlebige Basics (Gewürze, Öle, Zucker, Backpulver) gelten als vorhanden — und Speisekorb lernt automatisch mit, wenn ihr kocht oder einkauft. <em>Nudeln &amp; Reis</em> landen beim Planen ganz normal auf der Liste (mit 1-Tap „Hab ich noch“ im Kurz-Check).
-            </p>
-            <form
-              style={{ display: 'flex', gap: 8 }}
-              onSubmit={(e) => {
-                e.preventDefault()
-                const clean = customDryInput.trim()
-                if (!clean) return
-                if (!drySet.has(normalizeKey(clean))) {
-                  onToggleDryStaple(clean)
-                }
-                onNotifyToast(`${clean} im Gewürzregal gemerkt`)
-                setCustomDryInput('')
-              }}
-            >
-              <input
-                type="text"
-                className="text-input"
-                placeholder="Gewürz oder Öl ergänzen (z. B. Kurkuma, Balsamico)…"
-                value={customDryInput}
-                onChange={(e) => setCustomDryInput(e.target.value)}
-              />
-              <button type="submit" className="btn btn-secondary" aria-label="Ergänzen">
-                <Plus size={16} />
-              </button>
-            </form>
-          </div>
+          <form
+            style={{ display: 'flex', gap: 8, marginBottom: 14 }}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const clean = customDryInput.trim()
+              if (!clean) return
+              if (!drySet.has(normalizeKey(clean))) {
+                onToggleDryStaple(clean)
+              }
+              setCustomDryInput('')
+            }}
+          >
+            <input
+              type="text"
+              className="text-input"
+              placeholder="Gewürz oder Öl ergänzen (z. B. Kurkuma)…"
+              value={customDryInput}
+              onChange={(e) => setCustomDryInput(e.target.value)}
+            />
+            <button type="submit" className="btn btn-secondary btn-icon" aria-label="Ergänzen">
+              <Plus size={18} />
+            </button>
+          </form>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {extraDryItems.length > 0 && (

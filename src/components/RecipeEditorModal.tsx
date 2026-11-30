@@ -57,7 +57,6 @@ const TAG_SUGGESTIONS = [
   'Klassiker',
   'Schnell',
   'Proteinreich',
-  'Basic',
   'Vegetarisch',
   'Familie',
   'Frühstück',
@@ -272,6 +271,7 @@ export function RecipeEditorModal({
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="editor-title">
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grabber" aria-hidden="true" />
         <div className="modal-header">
           <h2 id="editor-title" className="modal-title">
             {initialRecipe ? 'Gericht bearbeiten' : 'Neues Gericht & Import'}
@@ -498,22 +498,6 @@ export function RecipeEditorModal({
                     onChange={(e) => setProteinGrams(Number(e.target.value))}
                   />
                 </label>
-              </div>
-
-              <div className="form-field">
-                <span className="form-label">Stufe</span>
-                <div className="segment-group">
-                  {(['basic', 'normal'] as BudgetTier[]).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      className={`segment-btn ${tier === t ? 'active' : ''}`}
-                      onClick={() => setTier(t)}
-                    >
-                      {t === 'basic' ? '€ Günstig (Basic)' : 'Normal'}
-                    </button>
-                  ))}
-                </div>
               </div>
 
               {/* Own Camera Photo OR Clean Editorial Card */}

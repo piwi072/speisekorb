@@ -24,7 +24,6 @@ interface DishOverviewProps {
   votes: Record<string, string[]>
   members: HouseholdMember[]
   currentMemberId: string
-  defaultServings: number
   budgetTier: BudgetTier
   onOpenDetail: (recipe: Recipe) => void
   onQuickPlan: (recipe: Recipe) => void
@@ -41,26 +40,22 @@ type FilterId =
   | 'favorite'
   | 'voted'
   | 'planned'
-  | 'Klassiker'
   | 'Schnell'
   | 'Proteinreich'
-  | 'Basic'
   | 'Vegetarisch'
-  | 'Frühstück'
   | 'pantry'
+  | 'Frühstück'
 
 const FILTERS: Array<{ id: FilterId; label: string }> = [
   { id: 'all', label: 'Alle' },
   { id: 'favorite', label: '❤️ Favoriten' },
   { id: 'voted', label: '👍 Gewünscht' },
   { id: 'planned', label: '✓ Geplant' },
-  { id: 'Klassiker', label: 'Klassiker' },
   { id: 'Schnell', label: '⚡ Schnell' },
   { id: 'Proteinreich', label: '💪 Protein' },
-  { id: 'Basic', label: '€ Günstig' },
   { id: 'Vegetarisch', label: 'Vegetarisch' },
-  { id: 'Frühstück', label: 'Frühstück' },
   { id: 'pantry', label: '♻️ Vorrat' },
+  { id: 'Frühstück', label: 'Frühstück' },
 ]
 
 export function DishOverview({
@@ -70,7 +65,6 @@ export function DishOverview({
   votes,
   members,
   currentMemberId,
-  defaultServings,
   budgetTier,
   onOpenDetail,
   onQuickPlan,
@@ -134,7 +128,6 @@ export function DishOverview({
       if (filter === 'favorite') return Boolean(r.favorite)
       if (filter === 'planned') return plannedByRecipe.has(r.id)
       if (filter === 'voted') return (votes[r.id]?.length ?? 0) > 0
-      if (filter === 'Basic') return r.tier === 'basic'
       if (filter === 'Schnell') return r.prepMinutes <= 25
       if (filter === 'Proteinreich') return r.proteinGrams >= 28 || r.tags.includes('Proteinreich')
       if (filter === 'pantry') return (pantryMatchMap.get(r.id)?.ratio ?? 0) >= 0.45
@@ -174,16 +167,11 @@ export function DishOverview({
   return (
     <section aria-labelledby="dishes-heading">
       <div className="page-head">
-        <div>
-          <h1 id="dishes-heading" className="page-title">
-            Was kommt auf den Tisch?
-          </h1>
-          <p className="page-subtitle">
-            Antippen zum Einplanen, ❤️ merken oder 👍 wünschen — die Einkaufsliste denkt mit.
-          </p>
-        </div>
+        <h1 id="dishes-heading" className="page-title">
+          Gerichte
+        </h1>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div className="page-head-actions">
           <button
             type="button"
             id="btn-surprise-dish"
@@ -200,20 +188,20 @@ export function DishOverview({
             onClick={onOpenNewRecipe}
           >
             <Plus size={16} />
-            Neu / Import
+            Neu
           </button>
         </div>
       </div>
 
       {openPlannedCount > 0 && (
         <div className="surface-card planned-banner-card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.86rem' }}>
-            <Sparkles size={17} color="var(--sage)" />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem' }}>
+            <Sparkles size={16} color="var(--sage)" />
             <span>
               <strong>
                 {openPlannedCount} {openPlannedCount === 1 ? 'Gericht' : 'Gerichte'}
               </strong>{' '}
-              für diese Woche · Standard: <strong>{defaultServings} Pers.</strong>
+              für diese Woche geplant
             </span>
           </div>
           <button
@@ -222,7 +210,7 @@ export function DishOverview({
             className="btn btn-sage btn-sm"
             onClick={onJumpToShopping}
           >
-            Zur Einkaufsliste →
+            Einkaufsliste →
           </button>
         </div>
       )}
@@ -352,24 +340,20 @@ export function DishOverview({
                     {recipe.subtitle}
                   </p>
 
-                  <div className="dish-meta">
-                    <span className={`tier-tag ${recipe.tier}`}>
-                      {recipe.tier === 'basic' ? '€ Günstig' : 'Normal'}
-                    </span>
-                    {recipe.proteinGrams >= 25 && (
-                      <span
-                        className="tier-tag"
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                      >
-                        <Dumbbell size={11} />
-                        {recipe.proteinGrams} g Protein
-                      </span>
-                    )}
-                    {recipe.cookedCount && recipe.cookedCount > 0 ? (
-                      <span className="tier-tag">{recipe.cookedCount}× gekocht</span>
-                    ) : null}
-                    {recipe.isCustom && <span className="tier-tag">Eigenes</span>}
-                  </div>
+                  {(recipe.proteinGrams >= 28 || recipe.isCustom) && (
+                    <div className="dish-meta">
+                      {recipe.proteinGrams >= 28 && (
+                        <span
+                          className="tier-tag"
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                        >
+                          <Dumbbell size={11} />
+                          {recipe.proteinGrams} g Protein
+                        </span>
+                      )}
+                      {recipe.isCustom && <span className="tier-tag">Eigenes</span>}
+                    </div>
+                  )}
 
                   <div className="dish-footer">
                     {primaryPlan ? (

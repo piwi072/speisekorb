@@ -3,16 +3,20 @@ import {
   ArrowUpDown,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   History,
   LayoutGrid,
   List,
   Pencil,
   Plus,
+  RefreshCw,
   Send,
   Share2,
   ShoppingCart,
   Sparkles,
   Trash2,
+  TrendingUp,
   X,
 } from 'lucide-react'
 import {
@@ -30,15 +34,17 @@ import type {
   PantryInventory,
   PurchaseRecord,
   ShoppingItem,
+  SpendRecord,
   StoreType,
   SupermarketId,
   Unit,
 } from '../types'
 import { resolveAisleOrder } from '../utils/exportShare'
 import { createId } from '../utils/id'
-import { formatAmount, inferItemMeta, normalizeKey } from '../utils/ingredients'
+import { formatAmount, formatEuro, inferItemMeta, normalizeKey } from '../utils/ingredients'
 import { shareTextOrCopy } from '../utils/notifications'
 import {
+  computeConsumptionInsights,
   formatPerWeek,
   getRecentUniquePurchases,
   getSmartRestockSuggestions,
@@ -63,11 +69,16 @@ interface ShoppingListProps {
   weeklyBasics: BasicBoardItem[]
   basicCollections: BasicCollection[]
   purchaseHistory: PurchaseRecord[]
+  spendHistory: SpendRecord[]
+  budgetEnabled: boolean
+  weeklyBudget: number
   pantry: PantryInventory
   activeShopper: ActiveShopper | null
   currentMemberName: string
   onChangeSupermarket: (store: SupermarketId) => void
   onUpdateCustomAisleOrder: (order: CategoryId[]) => void
+  onUpdateBudget: (patch: { budgetEnabled?: boolean; weeklyBudget?: number }) => void
+  onResetTrackerHistory: (loadDemo: boolean) => void
   onToggleItem: (itemId: string) => void
   onAddManualItem: (payload: {
     name: string
@@ -97,11 +108,16 @@ export function ShoppingList({
   weeklyBasics,
   basicCollections,
   purchaseHistory,
+  spendHistory,
+  budgetEnabled,
+  weeklyBudget,
   pantry,
   activeShopper,
   currentMemberName,
   onChangeSupermarket,
   onUpdateCustomAisleOrder,
+  onUpdateBudget,
+  onResetTrackerHistory,
   onToggleItem,
   onAddManualItem,
   onUpdateItem,
@@ -128,6 +144,8 @@ export function ShoppingList({
 
   const [showCollections, setShowCollections] = useState(false)
   const [colModal, setColModal] = useState<CollectionModalState | null>(null)
+  const [insightsOpen, setInsightsOpen] = useState(false)
+  const [nowMs] = useState(() => Date.now())
 
   const hasAnyModal = Boolean(
     editingItem || basicModal || colModal || checkoutOpen || shareOpen || aisleModalOpen
@@ -188,6 +206,23 @@ export function ShoppingList({
     [purchaseHistory, items]
   )
 
+  const stapleInsights = useMemo(
+    () => computeConsumptionInsights(purchaseHistory, { onlyStaples: true }).slice(0, 8),
+    [purchaseHistory]
+  )
+
+  const weekSpend = useMemo(() => {
+    const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000
+    return spendHistory
+      .filter((s) => new Date(s.date).getTime() >= sevenDaysAgo)
+      .reduce((acc, s) => acc + s.amount, 0)
+  }, [spendHistory, nowMs])
+
+  const recentSpendTotal = useMemo(
+    () => spendHistory.slice(0, 4).reduce((s, r) => s + r.amount, 0),
+    [spendHistory]
+  )
+
   const [dismissedCurationKeys, setDismissedCurationKeys] = useState<string[]>([])
 
   const basicsCuration = useMemo(() => {
@@ -215,6 +250,9 @@ export function ShoppingList({
     }
   }, [items])
 
+  const showStoreFilter =
+    storeCounts.drogerie > 0 || storeCounts.bakery > 0 || storeFilter !== 'all'
+
   const handleQuickSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     const clean = quickInput.trim()
@@ -239,9 +277,7 @@ export function ShoppingList({
     const storeName = SUPERMARKETS[supermarket].label
     const msg = `🛒 ${currentMemberName} geht jetzt einkaufen (${storeName}, ${storeCounts.all} Artikel auf der Liste). Braucht noch jemand etwas? Einfach schnell in Speisekorb ergänzen!`
     const res = await shareTextOrCopy('Ich gehe jetzt einkaufen', msg)
-    onNotifyToast(
-      res === 'shared' ? 'Nachricht geteilt!' : 'Nachricht kopiert — einfach im Chat einfügen!'
-    )
+    onNotifyToast(res === 'shared' ? 'Nachricht geteilt' : 'Nachricht kopiert')
   }
 
   const handleSaveBasicModal = () => {
@@ -297,47 +333,16 @@ export function ShoppingList({
 
   return (
     <section aria-labelledby="shopping-heading">
+      {/* Calm 1-Line Header */}
       <div className="page-head">
-        <div>
-          <h1 id="shopping-heading" className="page-title">
-            Einkaufsliste
-          </h1>
-          <p className="page-subtitle">
-            {openItems.length} offen · {checkedItems.length} im Wagen
-          </p>
-        </div>
+        <h1 id="shopping-heading" className="page-title">
+          Einkaufen
+        </h1>
 
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-          {!activeShopper && (
-            <button
-              type="button"
-              id="btn-going-shopping"
-              className="btn btn-secondary btn-sm"
-              onClick={onToggleShoppingNow}
-              title="Familie informieren, dass du einkaufen gehst"
-            >
-              <ShoppingCart size={14} />
-              <span className="hide-xs">Losgehen</span>
-            </button>
-          )}
-
-          {openItems.length > 0 && (
-            <button
-              type="button"
-              id="btn-share-list"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setShareOpen(true)}
-              title="Liste teilen oder für Bring! / WhatsApp kopieren"
-            >
-              <Share2 size={14} />
-              <span className="hide-xs">Teilen</span>
-            </button>
-          )}
-
+        <div className="page-head-actions">
           <select
             aria-label="Supermarkt-Reihenfolge"
-            className="select-input"
-            style={{ width: 'auto', padding: '7px 10px', fontSize: '0.82rem' }}
+            className="select-input select-compact"
             value={supermarket}
             onChange={(e) => {
               const val = e.target.value as SupermarketId
@@ -356,7 +361,6 @@ export function ShoppingList({
             <button
               type="button"
               className="btn btn-secondary btn-icon"
-              style={{ width: 34, height: 34 }}
               title="Eigene Abteilungs-Reihenfolge bearbeiten"
               aria-label="Abteilungs-Reihenfolge bearbeiten"
               onClick={() => setAisleModalOpen(true)}
@@ -365,34 +369,51 @@ export function ShoppingList({
             </button>
           )}
 
-          <div className="segment-group" style={{ width: 'auto' }}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            aria-label={viewMode === 'tiles' ? 'Als Liste anzeigen' : 'Als Kacheln anzeigen'}
+            title={viewMode === 'tiles' ? 'Listenansicht' : 'Kachelansicht'}
+            onClick={() => setViewMode((m) => (m === 'tiles' ? 'list' : 'tiles'))}
+          >
+            {viewMode === 'tiles' ? <List size={16} /> : <LayoutGrid size={16} />}
+          </button>
+
+          {openItems.length > 0 && (
             <button
               type="button"
-              className={`segment-btn ${viewMode === 'tiles' ? 'active' : ''}`}
-              aria-label="Kacheln"
-              onClick={() => setViewMode('tiles')}
+              id="btn-share-list"
+              className="btn btn-secondary btn-icon"
+              onClick={() => setShareOpen(true)}
+              aria-label="Liste teilen"
+              title="Liste teilen oder kopieren"
             >
-              <LayoutGrid size={15} />
+              <Share2 size={15} />
             </button>
+          )}
+
+          {!activeShopper && (
             <button
               type="button"
-              className={`segment-btn ${viewMode === 'list' ? 'active' : ''}`}
-              aria-label="Liste"
-              onClick={() => setViewMode('list')}
+              id="btn-going-shopping"
+              className="btn btn-secondary btn-sm"
+              onClick={onToggleShoppingNow}
+              title="Familie informieren, dass du einkaufen gehst"
             >
-              <List size={15} />
+              <ShoppingCart size={14} />
+              <span className="hide-xs">Losgehen</span>
             </button>
-          </div>
+          )}
         </div>
       </div>
 
       {activeShopper && (
         <div className="banner banner-shopper">
           <div className="banner-text">
-            <ShoppingCart size={18} color="var(--sage)" />
+            <ShoppingCart size={17} color="var(--sage)" />
             <span>
-              <strong>{activeShopper.memberName}</strong> ist gerade einkaufen (
-              {SUPERMARKETS[activeShopper.store]?.label ?? 'Supermarkt'}) — neue Artikel landen live auf dem Handy!
+              <strong>{activeShopper.memberName}</strong> kauft gerade ein (
+              {SUPERMARKETS[activeShopper.store]?.label ?? 'Supermarkt'})
             </span>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
@@ -413,13 +434,13 @@ export function ShoppingList({
             id="shopping-quick-add"
             type="text"
             className="text-input"
-            placeholder="Artikel hinzufügen (z. B. Frischkäse, Brot, Spüli)…"
+            placeholder="Artikel hinzufügen (z. B. Milch, Brot)…"
             value={quickInput}
             onChange={(e) => setQuickInput(e.target.value)}
             autoComplete="off"
           />
-          <button type="submit" className="btn btn-primary" aria-label="Hinzufügen">
-            <Plus size={18} />
+          <button type="submit" className="btn btn-primary btn-icon-lg" aria-label="Hinzufügen">
+            <Plus size={19} />
           </button>
         </div>
 
@@ -455,122 +476,58 @@ export function ShoppingList({
         )}
       </form>
 
-      {/* Store Filter Tabs */}
-      <div className="chip-row" style={{ marginBottom: 12 }}>
-        <button
-          type="button"
-          className={`chip ${storeFilter === 'all' ? 'active' : ''}`}
-          onClick={() => setStoreFilter('all')}
-        >
-          Alle ({storeCounts.all})
-        </button>
-        <button
-          type="button"
-          className={`chip ${storeFilter === 'supermarket' ? 'active' : ''}`}
-          onClick={() => setStoreFilter('supermarket')}
-        >
-          Supermarkt ({storeCounts.supermarket})
-        </button>
-        <button
-          type="button"
-          className={`chip ${storeFilter === 'drogerie' ? 'active' : ''}`}
-          onClick={() => setStoreFilter('drogerie')}
-        >
-          Drogerie / dm ({storeCounts.drogerie})
-        </button>
-        <button
-          type="button"
-          className={`chip ${storeFilter === 'bakery' ? 'active' : ''}`}
-          onClick={() => setStoreFilter('bakery')}
-        >
-          Bäcker ({storeCounts.bakery})
-        </button>
-      </div>
-
-      {/* Bring!-style 1-Tap "Zuletzt gekauft" Strip */}
-      {recentQuickItems.length > 0 && (
-        <div className="recent-strip-wrap">
-          <span className="recent-strip-label">
-            <History size={13} />
-            Zuletzt:
-          </span>
-          <div className="recent-strip">
-            {recentQuickItems.map((rec) => (
-              <button
-                key={rec.normalizedKey}
-                type="button"
-                className="recent-quick-pill"
-                onClick={() =>
-                  onAddManualItem({
-                    name: rec.itemName,
-                    unit: rec.unit,
-                    category: rec.category,
-                    sourceType: 'staple',
-                  })
-                }
-              >
-                <ItemIcon name={rec.itemName} fallback={rec.icon} size={16} />
-                <span>{rec.itemName}</span>
-                <Plus size={12} />
-              </button>
-            ))}
-          </div>
+      {/* Store Filter Tabs — only visible if Drogerie or Bäcker items exist */}
+      {showStoreFilter && (
+        <div className="chip-row" style={{ marginBottom: 12 }}>
+          <button
+            type="button"
+            className={`chip ${storeFilter === 'all' ? 'active' : ''}`}
+            onClick={() => setStoreFilter('all')}
+          >
+            Alle ({storeCounts.all})
+          </button>
+          <button
+            type="button"
+            className={`chip ${storeFilter === 'supermarket' ? 'active' : ''}`}
+            onClick={() => setStoreFilter('supermarket')}
+          >
+            Supermarkt ({storeCounts.supermarket})
+          </button>
+          {storeCounts.drogerie > 0 && (
+            <button
+              type="button"
+              className={`chip ${storeFilter === 'drogerie' ? 'active' : ''}`}
+              onClick={() => setStoreFilter('drogerie')}
+            >
+              Drogerie ({storeCounts.drogerie})
+            </button>
+          )}
+          {storeCounts.bakery > 0 && (
+            <button
+              type="button"
+              className={`chip ${storeFilter === 'bakery' ? 'active' : ''}`}
+              onClick={() => setStoreFilter('bakery')}
+            >
+              Bäcker ({storeCounts.bakery})
+            </button>
+          )}
         </div>
       )}
 
-      {/* Isolated Everyday Consumption Suggestions */}
-      {smartSuggestions.length > 0 && (
-        <div style={{ marginBottom: 20 }}>
-          <div className="section-heading" style={{ marginTop: 4 }}>
-            <h2>
-              <Sparkles size={16} color="var(--ochre)" />
-              Wöchentliche Vorschläge (Alltag)
-            </h2>
-            <span className="section-count">Ohne Rezepte analysiert</span>
-          </div>
-          <div className="tile-grid">
-            {smartSuggestions.slice(0, 6).map((s) => (
-              <button
-                key={s.normalizedKey}
-                type="button"
-                className="bring-tile suggestion"
-                onClick={() =>
-                  onAddManualItem({
-                    name: s.itemName,
-                    amount: 1,
-                    category: s.category,
-                    sourceType: 'staple',
-                  })
-                }
-              >
-                <span className="tile-emoji">
-                  <ItemIcon name={s.itemName} fallback={s.icon} size={34} />
-                </span>
-                <span className="tile-name">{s.itemName}</span>
-                <span className="tile-qty">Ø {formatPerWeek(s.perWeek)}</span>
-                <span className="tile-source" style={{ color: 'var(--ochre)', fontWeight: 700 }}>
-                  {s.surplusNote ?? `vor ${Math.round(s.daysSinceLast)} Tagen`}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Active Buy Tiles Grouped by Aisle */}
+      {/* 1. ACTIVE BUY ITEMS FIRST (so you never scroll past suggestions in the store!) */}
       {openItems.length === 0 ? (
-        <div className="empty-state" style={{ marginBottom: 20 }}>
-          <p style={{ margin: '0 0 6px', fontSize: '1.02rem', fontWeight: 700 }}>
-            Aktuell nichts offen!
+        <div className="empty-state" style={{ marginBottom: 18 }}>
+          <p style={{ margin: '0 0 4px', fontSize: '0.98rem', fontWeight: 700 }}>
+            Einkaufsliste ist leer
           </p>
           <p className="muted-note">
-            Tippe unten einfach auf deine Wochen-Basics oder plane Gerichte ein.
+            Tippe unten auf deine Basics oder plane Gerichte ein.
           </p>
         </div>
       ) : (
         groupedOpen.map(({ category, items: catItems }) => (
-          <div key={category.id} style={{ marginBottom: 18 }}>
-            <div className="section-heading" style={{ marginTop: 8, marginBottom: 8 }}>
+          <div key={category.id} style={{ marginBottom: 16 }}>
+            <div className="section-heading" style={{ marginTop: 6, marginBottom: 8 }}>
               <h2>
                 <span>{category.emoji}</span>
                 <span>{category.label}</span>
@@ -667,9 +624,9 @@ export function ShoppingList({
         ))
       )}
 
-      {/* Checked / In Cart Section */}
+      {/* 2. CHECKED / IN CART SECTION */}
       {checkedItems.length > 0 && (
-        <div style={{ marginTop: 22, marginBottom: 24 }}>
+        <div style={{ marginTop: 20, marginBottom: 22 }}>
           <div className="section-heading">
             <h2>
               <CheckCircle2 size={17} color="var(--sage)" />
@@ -708,9 +665,70 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* Fully Editable Wochen-Basics Board */}
-      <div className="section-heading" style={{ marginTop: 28, flexWrap: 'wrap' }}>
-        <h2>Wochen-Basics &amp; Alltag</h2>
+      {/* 3. COMPACT SUGGESTIONS & ZULETZT PILLS */}
+      {smartSuggestions.length > 0 && (
+        <div className="recent-strip-wrap" style={{ marginTop: 10 }}>
+          <span className="recent-strip-label" style={{ color: 'var(--ochre)' }}>
+            <Sparkles size={13} />
+            Fällig:
+          </span>
+          <div className="recent-strip">
+            {smartSuggestions.slice(0, 6).map((s) => (
+              <button
+                key={s.normalizedKey}
+                type="button"
+                className="recent-quick-pill"
+                onClick={() =>
+                  onAddManualItem({
+                    name: s.itemName,
+                    amount: 1,
+                    category: s.category,
+                    sourceType: 'staple',
+                  })
+                }
+              >
+                <ItemIcon name={s.itemName} fallback={s.icon} size={16} />
+                <span>{s.itemName}</span>
+                <Plus size={12} />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {recentQuickItems.length > 0 && (
+        <div className="recent-strip-wrap">
+          <span className="recent-strip-label">
+            <History size={13} />
+            Zuletzt:
+          </span>
+          <div className="recent-strip">
+            {recentQuickItems.map((rec) => (
+              <button
+                key={rec.normalizedKey}
+                type="button"
+                className="recent-quick-pill"
+                onClick={() =>
+                  onAddManualItem({
+                    name: rec.itemName,
+                    unit: rec.unit,
+                    category: rec.category,
+                    sourceType: 'staple',
+                  })
+                }
+              >
+                <ItemIcon name={rec.itemName} fallback={rec.icon} size={16} />
+                <span>{rec.itemName}</span>
+                <Plus size={12} />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 4. WOCHEN-BASICS BOARD */}
+      <div className="section-heading" style={{ marginTop: 24, flexWrap: 'wrap' }}>
+        <h2>Wochen-Basics</h2>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button
             type="button"
@@ -728,7 +746,7 @@ export function ShoppingList({
               })
             }
           >
-            <Plus size={14} /> Basic
+            <Plus size={14} /> Neu
           </button>
           <button
             type="button"
@@ -749,12 +767,6 @@ export function ShoppingList({
         </div>
       </div>
 
-      <p className="muted-note" style={{ marginTop: -4, marginBottom: 12 }}>
-        {editBasicsMode
-          ? 'Tippe eine Kachel an, um Name, Menge, Laden oder Details zu bearbeiten oder zu löschen.'
-          : 'Alles, was ihr alle 1–2 Wochen unabhängig von Gerichten kauft — 1 Tipp setzt es auf die Liste.'}
-      </p>
-
       {/* Smart Wochen-Basics Curation (Add frequent 1-2 week staples / Remove rarely bought ones) */}
       {(basicsCuration.toAdd.length > 0 || basicsCuration.toRemove.length > 0) && (
         <div className="basics-curation-card">
@@ -762,7 +774,7 @@ export function ShoppingList({
             <div className="basics-curation-group">
               <div className="basics-curation-title">
                 <Sparkles size={14} color="var(--sage)" />
-                <span>Häufig gekauft (alle 1–2 Wo.) — zu Wochen-Basics hinzufügen?</span>
+                <span>Häufig gekauft — zu Wochen-Basics aufnehmen?</span>
               </div>
               <div className="basics-curation-list">
                 {basicsCuration.toAdd.map((s) => (
@@ -808,7 +820,7 @@ export function ShoppingList({
             <div className="basics-curation-group">
               <div className="basics-curation-title">
                 <Trash2 size={14} color="var(--ochre)" />
-                <span>Selten gekauft (&gt; 2 Wo.) — aus Wochen-Basics aufräumen?</span>
+                <span>Selten gekauft — aus Wochen-Basics entfernen?</span>
               </div>
               <div className="basics-curation-list">
                 {basicsCuration.toRemove.map((s) => (
@@ -894,7 +906,7 @@ export function ShoppingList({
                 {editBasicsMode
                   ? formatAmount(entry.amount, entry.unit)
                   : onList
-                    ? '✓ Auf Liste (+1)'
+                    ? '✓ Auf Liste'
                     : formatAmount(entry.amount, entry.unit)}
               </span>
               {entry.specification && <span className="tile-pack-hint">{entry.specification}</span>}
@@ -903,9 +915,9 @@ export function ShoppingList({
         })}
       </div>
 
-      {/* Collapsible & Editable Quick-Add Collections */}
+      {/* Collapsible Quick-Add Collections */}
       {showCollections && (
-        <div style={{ marginTop: 12 }}>
+        <div style={{ marginTop: 8, marginBottom: 18 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
             <span className="form-label">Schnell-Sammlungen</span>
             <button
@@ -1000,6 +1012,153 @@ export function ShoppingList({
         </div>
       )}
 
+      {/* 5. QUIET COLLAPSIBLE AUSGABEN & ALLTAGS-VERBRAUCH PANEL */}
+      <div className="surface-card" style={{ marginTop: 8 }}>
+        <button
+          type="button"
+          className="admin-accordion-btn"
+          onClick={() => setInsightsOpen((v) => !v)}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <TrendingUp size={17} color="var(--terracotta)" />
+            <span>Ausgaben &amp; Alltags-Verbrauch</span>
+            {weekSpend > 0 && (
+              <span className="tier-tag" style={{ fontWeight: 700 }}>
+                7 Tage: {formatEuro(weekSpend)}
+              </span>
+            )}
+          </span>
+          {insightsOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+        </button>
+
+        {insightsOpen && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 14 }}>
+            <div className="admin-box">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    fontSize: '0.88rem',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={budgetEnabled}
+                    onChange={(e) => onUpdateBudget({ budgetEnabled: e.target.checked })}
+                    style={{ width: 17, height: 17, accentColor: 'var(--terracotta)' }}
+                  />
+                  Wochenbudget verfolgen
+                </label>
+
+                {budgetEnabled && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>
+                      {formatEuro(weekSpend)} /
+                    </span>
+                    <input
+                      type="number"
+                      min={10}
+                      max={600}
+                      step={5}
+                      className="text-input"
+                      style={{ width: 80, padding: '6px 8px', textAlign: 'right' }}
+                      value={weeklyBudget}
+                      onChange={(e) =>
+                        onUpdateBudget({ weeklyBudget: Math.max(10, Number(e.target.value) || 80) })
+                      }
+                    />
+                    <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>€</span>
+                  </div>
+                )}
+              </div>
+
+              {budgetEnabled && (
+                <div className="budget-track">
+                  <div
+                    className={`budget-fill ${
+                      weekSpend > weeklyBudget
+                        ? 'over'
+                        : weekSpend > weeklyBudget * 0.85
+                          ? 'warn'
+                          : ''
+                    }`}
+                    style={{
+                      width: `${Math.min(100, Math.round((weekSpend / Math.max(1, weeklyBudget)) * 100))}%`,
+                    }}
+                  />
+                </div>
+              )}
+
+              {spendHistory.length > 0 ? (
+                <p className="muted-note">
+                  Letzte {Math.min(4, spendHistory.length)} Einkäufe zusammen:{' '}
+                  <strong>{formatEuro(recentSpendTotal)}</strong>
+                </p>
+              ) : (
+                <p className="muted-note">
+                  Beim Abschließen eines Einkaufs kannst du optional den Kassenbon-Betrag eintragen.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <strong style={{ fontSize: '0.88rem' }}>
+                  Wöchentlicher Alltags-Verbrauch (ohne Rezepte)
+                </strong>
+                {purchaseHistory.length === 0 ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => onResetTrackerHistory(true)}
+                  >
+                    <RefreshCw size={13} /> Vorschau
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => onResetTrackerHistory(false)}
+                  >
+                    <Trash2 size={13} /> Zurücksetzen
+                  </button>
+                )}
+              </div>
+
+              {stapleInsights.length === 0 ? (
+                <p className="muted-note">
+                  Nach 2–3 abgeschlossenen Einkäufen siehst du hier automatisch euren Schnitt pro Woche (z. B. Milch, Eier, Frischkäse).
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {stapleInsights.map((ins) => (
+                    <div key={ins.normalizedKey} className="insight-row">
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+                        <ItemIcon name={ins.itemName} fallback={ins.icon} size={20} />
+                        <span>{ins.itemName}</span>
+                      </span>
+                      <span
+                        style={{
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          color: ins.status === 'overdue' ? 'var(--terracotta)' : 'var(--ink-secondary)',
+                        }}
+                      >
+                        Ø {formatPerWeek(ins.perWeek)} · vor {Math.round(ins.daysSinceLast)} T.
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Extracted Modals */}
       {editingItem && (
         <EditShoppingItemModal
@@ -1071,7 +1230,7 @@ export function ShoppingList({
           currentOrder={customAisleOrder}
           onSaveOrder={(order) => {
             onUpdateCustomAisleOrder(order)
-            onNotifyToast('Eigene Supermarkt-Sortierung gespeichert!')
+            onNotifyToast('Sortierung gespeichert')
           }}
           onClose={() => setAisleModalOpen(false)}
         />

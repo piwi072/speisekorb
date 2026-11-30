@@ -6,32 +6,25 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ListChecks,
   Minus,
   Plus,
-  Settings2,
   Share2,
   ShoppingBasket,
-  SlidersHorizontal,
-  Store,
   Trash2,
   Users,
   Wand2,
   X,
 } from 'lucide-react'
-import { SUPERMARKETS } from '../data/catalog'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import type {
-  BudgetTier,
   MealSlot,
   PlannedMeal,
   PlannerSettings,
   Recipe,
-  SpendRecord,
-  SupermarketId,
   WeekTemplate,
 } from '../types'
 import { formatWeekPlanText, getWeekCalendarDays } from '../utils/exportShare'
-import { formatEuro } from '../utils/ingredients'
 import { shareTextOrCopy } from '../utils/notifications'
 import { DishCover } from './DishCover'
 
@@ -41,10 +34,7 @@ interface WeekPlannerProps {
   recipes: Recipe[]
   plannedMeals: PlannedMeal[]
   weekTemplates: WeekTemplate[]
-  spendHistory: SpendRecord[]
   openShoppingCount: number
-  fridgeCount: number
-  dryCount: number
   onUpdateSettings: (patch: Partial<PlannerSettings>) => void
   onApplyPeopleToAll: (count: number) => void
   onOpenDishDetail: (recipe: Recipe, meal?: PlannedMeal) => void
@@ -58,7 +48,6 @@ interface WeekPlannerProps {
   onLoadWeekTemplate: (templateId: string) => void
   onDeleteWeekTemplate: (templateId: string) => void
   onJumpToShopping: () => void
-  onJumpToKitchen: () => void
   onNotifyToast: (msg: string) => void
 }
 
@@ -74,10 +63,7 @@ export function WeekPlanner({
   recipes,
   plannedMeals,
   weekTemplates,
-  spendHistory,
   openShoppingCount,
-  fridgeCount,
-  dryCount,
   onUpdateSettings,
   onApplyPeopleToAll,
   onOpenDishDetail,
@@ -91,10 +77,9 @@ export function WeekPlanner({
   onLoadWeekTemplate,
   onDeleteWeekTemplate,
   onJumpToShopping,
-  onJumpToKitchen,
   onNotifyToast,
 }: WeekPlannerProps) {
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [peoplePanelOpen, setPeoplePanelOpen] = useState(false)
   const [pickerTarget, setPickerTarget] = useState<{ dayIndex: number; slot: MealSlot } | null>(null)
   const [pickerSearch, setPickerSearch] = useState('')
   const [templatesOpen, setTemplatesOpen] = useState(false)
@@ -127,13 +112,6 @@ export function WeekPlanner({
     [calendarDays, selectedCalDay]
   )
 
-  const weekSpend = useMemo(() => {
-    const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000
-    return spendHistory
-      .filter((s) => new Date(s.date).getTime() >= sevenDaysAgo)
-      .reduce((acc, s) => acc + s.amount, 0)
-  }, [spendHistory, nowMs])
-
   const filteredPickerRecipes = useMemo(() => {
     const q = pickerSearch.trim().toLowerCase()
     return recipes.filter((r) => {
@@ -155,24 +133,79 @@ export function WeekPlanner({
       baseDate: new Date(nowMs),
     })
     const res = await shareTextOrCopy(`Wochenplan ${householdName}`, text)
-    onNotifyToast(
-      res === 'shared' ? 'Wochenplan geteilt!' : 'Wochenplan als Text kopiert!'
-    )
+    onNotifyToast(res === 'shared' ? 'Wochenplan geteilt' : 'Wochenplan kopiert')
   }
 
   return (
     <section aria-labelledby="planner-heading">
+      {/* Calm 1-Line Header with Liste | Kalender Switch */}
       <div className="page-head">
-        <div>
-          <h1 id="planner-heading" className="page-title">
-            Diese Woche
-          </h1>
-          <p className="page-subtitle">
-            Gerichte abhaken, sobald gekocht — oder im Kalender direkt auf Wochentage legen.
-          </p>
-        </div>
+        <h1 id="planner-heading" className="page-title">
+          Wochenplan
+        </h1>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div className="segment-group" style={{ width: 'auto' }} role="tablist" aria-label="Ansicht">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={settings.planLayout === 'flexible'}
+            className={`segment-btn ${settings.planLayout === 'flexible' ? 'active' : ''}`}
+            onClick={() => onUpdateSettings({ planLayout: 'flexible' })}
+          >
+            <ListChecks size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+            Liste
+          </button>
+          <button
+            type="button"
+            id="btn-plan-calendar-view"
+            role="tab"
+            aria-selected={settings.planLayout === 'days'}
+            className={`segment-btn ${settings.planLayout === 'days' ? 'active' : ''}`}
+            onClick={() => onUpdateSettings({ planLayout: 'days' })}
+          >
+            <CalendarDays size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+            Kalender
+          </button>
+        </div>
+      </div>
+
+      {/* Minimal Action Row: Only People + Add / Suggest / Templates */}
+      <div className="plan-toolbar">
+        <button
+          type="button"
+          id="btn-toggle-plan-settings"
+          className={`chip ${peoplePanelOpen ? 'active' : ''}`}
+          onClick={() => setPeoplePanelOpen((v) => !v)}
+          title="Personenzahl & Tage anpassen"
+        >
+          <Users size={14} />
+          <span>{settings.peopleCount} Pers.</span>
+        </button>
+
+        <div className="plan-toolbar-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => {
+              setPickerSearch('')
+              setPickerTarget({
+                dayIndex: openMeals.length % Math.max(1, settings.daysCount),
+                slot: 'main',
+              })
+            }}
+          >
+            <Plus size={15} />
+            Gericht
+          </button>
+          <button
+            type="button"
+            id="btn-autofill-week"
+            className="btn btn-secondary btn-sm"
+            onClick={onAutoFillWeek}
+          >
+            <Wand2 size={14} />
+            Vorschlagen
+          </button>
           <button
             type="button"
             id="btn-week-templates"
@@ -182,183 +215,72 @@ export function WeekPlanner({
             <Bookmark size={14} />
             Vorlagen
           </button>
-          <button
-            type="button"
-            id="btn-autofill-week"
-            className="btn btn-secondary btn-sm"
-            onClick={onAutoFillWeek}
-          >
-            <Wand2 size={15} />
-            Vorschlagen
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={onJumpToShopping}
-          >
-            <ShoppingBasket size={15} />
-            Liste ({openShoppingCount})
-          </button>
         </div>
       </div>
 
-      {/* Ultra-compact 1-row summary bar */}
-      <div className="plan-summary-bar">
-        <div className="plan-summary-pills">
-          <span className="summary-pill">
-            <Users size={13} />
-            {settings.peopleCount} {settings.peopleCount === 1 ? 'Person' : 'Personen'}
-          </span>
-          <span className="summary-pill">📅 {settings.daysCount} Tage</span>
-          <span className="summary-pill">
-            <Store size={13} />
-            {SUPERMARKETS[settings.supermarket]?.label}
-          </span>
-          <span className="summary-pill">
-            {settings.budgetTier === 'basic' ? '€ Günstig' : 'Normal'}
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div className="segment-group" style={{ width: 'auto' }}>
-            <button
-              type="button"
-              className={`segment-btn ${settings.planLayout === 'flexible' ? 'active' : ''}`}
-              onClick={() => onUpdateSettings({ planLayout: 'flexible' })}
-            >
-              Liste
-            </button>
-            <button
-              type="button"
-              id="btn-plan-calendar-view"
-              className={`segment-btn ${settings.planLayout === 'days' ? 'active' : ''}`}
-              onClick={() => onUpdateSettings({ planLayout: 'days' })}
-            >
-              <CalendarDays size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
-              Kalender
-            </button>
+      {/* Optional Slim Inline Adjuster (Only People & Calendar Days — zero store/tier clutter) */}
+      {peoplePanelOpen && (
+        <div className="surface-card plan-inline-panel">
+          <div className="plan-inline-row">
+            <span className="form-label" style={{ margin: 0 }}>
+              Standard-Portionen
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="stepper">
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  onClick={() =>
+                    onUpdateSettings({ peopleCount: Math.max(1, settings.peopleCount - 1) })
+                  }
+                >
+                  <Minus size={14} />
+                </button>
+                <span className="stepper-val">{settings.peopleCount} Pers.</span>
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  onClick={() =>
+                    onUpdateSettings({ peopleCount: Math.min(12, settings.peopleCount + 1) })
+                  }
+                >
+                  <Plus size={14} />
+                </button>
+              </div>
+              {openMeals.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onApplyPeopleToAll(settings.peopleCount)}
+                >
+                  Auf alle anwenden
+                </button>
+              )}
+            </div>
           </div>
-          <button
-            type="button"
-            id="btn-toggle-plan-settings"
-            className={`btn btn-sm ${settingsOpen ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setSettingsOpen((v) => !v)}
-          >
-            <SlidersHorizontal size={14} />
-            Anpassen
-          </button>
-        </div>
-      </div>
 
-      {/* Collapsible Planning Controls */}
-      {settingsOpen && (
-        <div style={{ marginBottom: 18 }}>
-          <div className="planner-bar">
-            <div className="control-box">
-              <div className="control-label">
-                <span>Personen</span>
-                <Users size={14} />
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <div className="stepper">
-                  <button
-                    type="button"
-                    className="stepper-btn"
-                    onClick={() =>
-                      onUpdateSettings({ peopleCount: Math.max(1, settings.peopleCount - 1) })
-                    }
-                  >
-                    <Minus size={14} />
-                  </button>
-                  <span className="stepper-val">{settings.peopleCount}</span>
-                  <button
-                    type="button"
-                    className="stepper-btn"
-                    onClick={() =>
-                      onUpdateSettings({ peopleCount: Math.min(12, settings.peopleCount + 1) })
-                    }
-                  >
-                    <Plus size={14} />
-                  </button>
+          {settings.planLayout === 'days' && (
+            <div className="plan-inline-row">
+              <span className="form-label" style={{ margin: 0 }}>
+                Kalender-Ansicht
+              </span>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <div className="segment-group" style={{ width: 'auto' }}>
+                  {[5, 7].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      className={`segment-btn ${settings.daysCount === d ? 'active' : ''}`}
+                      onClick={() => {
+                        setSelectedCalDay(null)
+                        onUpdateSettings({ daysCount: d })
+                      }}
+                    >
+                      {d} Tage
+                    </button>
+                  ))}
                 </div>
-                {openMeals.length > 0 && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ padding: '4px 8px', fontSize: '0.73rem' }}
-                    onClick={() => onApplyPeopleToAll(settings.peopleCount)}
-                  >
-                    Auf alle
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="control-box">
-              <div className="control-label">
-                <span>Zeitraum</span>
-                <span>{settings.daysCount} Tage</span>
-              </div>
-              <div className="segment-group">
-                {[3, 5, 7].map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    className={`segment-btn ${settings.daysCount === d ? 'active' : ''}`}
-                    onClick={() => {
-                      setSelectedCalDay(null)
-                      onUpdateSettings({ daysCount: d })
-                    }}
-                  >
-                    {d} Tage
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="control-box">
-              <div className="control-label">
-                <span>Stufe</span>
-              </div>
-              <div className="segment-group">
-                {(['basic', 'normal'] as BudgetTier[]).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className={`segment-btn ${settings.budgetTier === t ? 'active' : ''}`}
-                    onClick={() => onUpdateSettings({ budgetTier: t })}
-                  >
-                    {t === 'basic' ? '€ Günstig' : 'Normal'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="control-box">
-              <div className="control-label">
-                <span>Supermarkt</span>
-                <Store size={14} />
-              </div>
-              <select
-                className="select-input"
-                style={{ padding: '7px 10px', fontSize: '0.84rem' }}
-                value={settings.supermarket}
-                onChange={(e) => onUpdateSettings({ supermarket: e.target.value as SupermarketId })}
-              >
-                {Object.values(SUPERMARKETS).map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {settings.planLayout === 'days' && (
-              <div className="control-box">
-                <div className="control-label">
-                  <span>Tages-Raster</span>
-                </div>
-                <div className="segment-group">
+                <div className="segment-group" style={{ width: 'auto' }}>
                   <button
                     type="button"
                     className={`segment-btn ${settings.mealMode === 'single' ? 'active' : ''}`}
@@ -371,140 +293,22 @@ export function WeekPlanner({
                     className={`segment-btn ${settings.mealMode === 'three_meals' ? 'active' : ''}`}
                     onClick={() => onUpdateSettings({ mealMode: 'three_meals' })}
                   >
-                    Früh · Mit · Ab
+                    3 Mahlzeiten
                   </button>
                 </div>
               </div>
-            )}
-          </div>
-
-          <div className="budget-card" style={{ marginBottom: 0 }}>
-            <div className="budget-top" style={{ marginBottom: settings.budgetEnabled ? 8 : 0 }}>
-              <label
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  cursor: 'pointer',
-                  fontWeight: 700,
-                  fontSize: '0.88rem',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={settings.budgetEnabled}
-                  onChange={(e) => onUpdateSettings({ budgetEnabled: e.target.checked })}
-                  style={{ width: 17, height: 17, accentColor: 'var(--terracotta)' }}
-                />
-                Wochenbudget anhand echter Kassenbons verfolgen
-              </label>
-
-              {settings.budgetEnabled && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>
-                    {formatEuro(weekSpend)}
-                  </span>
-                  <span className="muted-note">/</span>
-                  <input
-                    type="number"
-                    min={10}
-                    max={500}
-                    step={5}
-                    className="text-input"
-                    style={{ width: 78, padding: '5px 8px', fontSize: '0.84rem', textAlign: 'right' }}
-                    value={settings.weeklyBudget}
-                    onChange={(e) =>
-                      onUpdateSettings({ weeklyBudget: Math.max(10, Number(e.target.value) || 80) })
-                    }
-                  />
-                  <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>€</span>
-                </div>
-              )}
             </div>
-
-            {settings.budgetEnabled && (
-              <div className="budget-track">
-                <div
-                  className={`budget-fill ${
-                    weekSpend > settings.weeklyBudget
-                      ? 'over'
-                      : weekSpend > settings.weeklyBudget * 0.85
-                        ? 'warn'
-                        : ''
-                  }`}
-                  style={{
-                    width: `${Math.min(100, Math.round((weekSpend / Math.max(1, settings.weeklyBudget)) * 100))}%`,
-                  }}
-                />
-              </div>
-            )}
-          </div>
+          )}
         </div>
       )}
 
-      {settings.budgetEnabled && !settingsOpen && (
-        <div className="budget-card" style={{ padding: '10px 14px' }}>
-          <div className="budget-top" style={{ marginBottom: 6 }}>
-            <span style={{ fontSize: '0.82rem', fontWeight: 700 }}>
-              Ausgaben (7 Tage): {formatEuro(weekSpend)} / {formatEuro(settings.weeklyBudget)}
-            </span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ padding: '2px 8px', fontSize: '0.75rem' }}
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Settings2 size={12} /> Ändern
-            </button>
-          </div>
-          <div className="budget-track">
-            <div
-              className={`budget-fill ${weekSpend > settings.weeklyBudget ? 'over' : ''}`}
-              style={{
-                width: `${Math.min(100, Math.round((weekSpend / Math.max(1, settings.weeklyBudget)) * 100))}%`,
-              }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* MODE A: FLEXIBLE "LISTE" */}
+      {/* MODE A: FLEXIBLE CHECKLIST */}
       {settings.planLayout === 'flexible' ? (
         <div>
-          <div className="section-heading" style={{ marginTop: 6, flexWrap: 'wrap' }}>
-            <h2>Geplante Gerichte ({openMeals.length} offen)</h2>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {openMeals.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={handleShareWeekPlan}
-                >
-                  <Share2 size={14} /> Teilen
-                </button>
-              )}
-              {plannedMeals.length > 0 && (
-                <button type="button" className="btn btn-ghost btn-sm" onClick={onClearWeek}>
-                  <Trash2 size={14} /> Leeren
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  setPickerSearch('')
-                  setPickerTarget({ dayIndex: openMeals.length % settings.daysCount, slot: 'main' })
-                }}
-              >
-                <Plus size={14} /> Gericht
-              </button>
-            </div>
-          </div>
-
           {openMeals.length === 0 ? (
             <div className="empty-state" style={{ marginBottom: 16 }}>
-              <p style={{ margin: '0 0 10px', fontWeight: 700 }}>
-                Noch keine offenen Gerichte für diese Woche.
+              <p style={{ margin: '0 0 12px', fontWeight: 600 }}>
+                Noch keine Gerichte für diese Woche geplant.
               </p>
               <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
                 <button type="button" className="btn btn-primary btn-sm" onClick={onAutoFillWeek}>
@@ -525,12 +329,12 @@ export function WeekPlanner({
                     setPickerTarget({ dayIndex: 0, slot: 'main' })
                   }}
                 >
-                  <Plus size={14} /> Selbst wählen
+                  <Plus size={14} /> Gericht wählen
                 </button>
               </div>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
               {openMeals.map((meal) => {
                 const recipe = recipeMap.get(meal.recipeId)
                 if (!recipe) return null
@@ -541,10 +345,9 @@ export function WeekPlanner({
                   >
                     <div
                       className="flexible-meal-thumb"
-                      style={{ overflow: 'hidden', cursor: 'pointer' }}
                       onClick={() => onOpenDishDetail(recipe, meal)}
                     >
-                      <DishCover recipe={recipe} compact className="flexible-meal-thumb" />
+                      <DishCover recipe={recipe} compact />
                     </div>
                     <div
                       className="planned-meal-info"
@@ -556,8 +359,8 @@ export function WeekPlanner({
                       </div>
                       <div className="planned-meal-sub">
                         {meal.isLeftover
-                          ? `0 Min. · ${meal.servings} Pers. · schon mitgekauft`
-                          : `${recipe.prepMinutes} Min. · ${meal.servings} Pers.${meal.note ? ` · „${meal.note}“` : ''}`}
+                          ? `${meal.servings} Pers. · Reste vom Vortag`
+                          : `${recipe.prepMinutes} Min. · ${meal.servings} Pers.${meal.note ? ` · ${meal.note}` : ''}`}
                       </div>
                     </div>
 
@@ -574,7 +377,7 @@ export function WeekPlanner({
                         >
                           <Minus size={12} />
                         </button>
-                        <span className="stepper-val" style={{ minWidth: 26 }}>
+                        <span className="stepper-val" style={{ minWidth: 24 }}>
                           {meal.servings}
                         </span>
                         <button
@@ -592,11 +395,11 @@ export function WeekPlanner({
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      title="Als gekocht/gegessen abhaken"
+                      title="Als gekocht abhaken"
                       onClick={() => onToggleMealCooked(meal.id)}
                     >
                       <Check size={14} />
-                      {meal.isLeftover ? 'Gegessen' : 'Gekocht'}
+                      <span className="hide-xs">{meal.isLeftover ? 'Gegessen' : 'Gekocht'}</span>
                     </button>
                   </div>
                 )
@@ -605,11 +408,11 @@ export function WeekPlanner({
           )}
 
           {cookedMeals.length > 0 && (
-            <div style={{ marginBottom: 18 }}>
-              <div className="section-heading">
+            <div style={{ marginTop: 18, marginBottom: 14 }}>
+              <div className="section-heading" style={{ marginTop: 0, marginBottom: 8 }}>
                 <h2>
                   <CheckCircle2 size={16} color="var(--sage)" />
-                  Schon gekocht ({cookedMeals.length})
+                  Erledigt ({cookedMeals.length})
                 </h2>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -628,14 +431,14 @@ export function WeekPlanner({
                         >
                           {meal.isLeftover ? `🍱 Reste: ${recipe.title}` : recipe.title}
                         </div>
-                        <div className="planned-meal-sub">{meal.servings} Pers. · erledigt</div>
+                        <div className="planned-meal-sub">{meal.servings} Pers. · gekocht</div>
                       </div>
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
                         onClick={() => onToggleMealCooked(meal.id)}
                       >
-                        Wieder öffnen
+                        Öffnen
                       </button>
                       <button
                         type="button"
@@ -653,7 +456,7 @@ export function WeekPlanner({
           )}
         </div>
       ) : (
-        /* MODE B: SIMPLER IN-APP WOCHENKALENDER */
+        /* MODE B: CLEAN IN-APP WEEK CALENDAR */
         <div>
           <div className="calendar-nav-bar">
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -695,29 +498,13 @@ export function WeekPlanner({
                 </button>
               )}
             </div>
-
-            <div style={{ display: 'flex', gap: 6 }}>
-              {openMeals.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={handleShareWeekPlan}
-                >
-                  <Share2 size={14} /> Plan teilen
-                </button>
-              )}
-              {plannedMeals.length > 0 && (
-                <button type="button" className="btn btn-ghost btn-sm" onClick={onClearWeek}>
-                  <Trash2 size={14} /> Leeren
-                </button>
-              )}
-            </div>
           </div>
 
-          {/* Compact 7-day visual calendar strip */}
           <div className="calendar-week-strip" role="tablist" aria-label="Wochentage">
             {calendarDays.map((day) => {
-              const count = plannedMeals.filter((m) => m.dayIndex === day.dayIndex && !m.cooked).length
+              const count = plannedMeals.filter(
+                (m) => m.dayIndex === day.dayIndex && !m.cooked
+              ).length
               const selected = selectedCalDay === day.dayIndex
               return (
                 <button
@@ -752,7 +539,7 @@ export function WeekPlanner({
             </div>
           )}
 
-          <div className="days-list" style={{ marginBottom: 18 }}>
+          <div className="days-list" style={{ marginBottom: 16 }}>
             {visibleCalendarDays.map((day) => {
               const dayMeals = plannedMeals.filter((m) => m.dayIndex === day.dayIndex)
               const slotsToShow =
@@ -767,9 +554,9 @@ export function WeekPlanner({
                       {day.weekdayLong}, {day.dateLabel}
                       {day.isToday && <span className="today-badge">Heute</span>}
                     </span>
-                    <span className="section-count">
-                      {dayMeals.length === 0 ? 'Frei' : `${dayMeals.length} geplant`}
-                    </span>
+                    {dayMeals.length > 0 && (
+                      <span className="section-count">{dayMeals.length} geplant</span>
+                    )}
                   </div>
 
                   {slotsToShow.map((slotObj) => {
@@ -797,8 +584,8 @@ export function WeekPlanner({
                               className="planned-meal-item"
                               style={{ opacity: meal.cooked ? 0.58 : 1 }}
                             >
-                              <div className="planned-meal-thumb" style={{ overflow: 'hidden' }}>
-                                <DishCover recipe={recipe} compact className="planned-meal-thumb" />
+                              <div className="planned-meal-thumb">
+                                <DishCover recipe={recipe} compact />
                               </div>
                               <div
                                 className="planned-meal-info"
@@ -816,7 +603,7 @@ export function WeekPlanner({
                                 <div className="planned-meal-sub">
                                   {meal.isLeftover
                                     ? `${meal.servings} Pers. · Reste vom Vortag`
-                                    : `${meal.servings} Pers.${meal.note ? ` · „${meal.note}“` : ''}`}
+                                    : `${meal.servings} Pers.${meal.note ? ` · ${meal.note}` : ''}`}
                                 </div>
                               </div>
                               <button
@@ -860,20 +647,30 @@ export function WeekPlanner({
         </div>
       )}
 
-      {/* Clean link card to Kitchen Pantry */}
-      <div className="surface-card planned-banner-card" style={{ marginBottom: 0 }}>
-        <div>
-          <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
-            🥬 Frisches &amp; Vorrat ({fridgeCount}) &amp; 🧂 Gewürzregal ({dryCount})
+      {/* Quiet Bottom Actions Row */}
+      {(plannedMeals.length > 0 || openShoppingCount > 0) && (
+        <div className="plan-footer-actions">
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {openMeals.length > 0 && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={handleShareWeekPlan}>
+                <Share2 size={14} /> Plan teilen
+              </button>
+            )}
+            {plannedMeals.length > 0 && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onClearWeek}>
+                <Trash2 size={14} /> Woche leeren
+              </button>
+            )}
           </div>
-          <p className="muted-note" style={{ marginTop: 2 }}>
-            Gelernte Gewürze &amp; vorhandene Vorräte werden automatisch abgezogen — Nudeln &amp; Reis kommen normal auf die Liste.
-          </p>
+
+          {openShoppingCount > 0 && (
+            <button type="button" className="btn btn-sage btn-sm" onClick={onJumpToShopping}>
+              <ShoppingBasket size={14} />
+              Zur Einkaufsliste ({openShoppingCount})
+            </button>
+          )}
         </div>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={onJumpToKitchen}>
-          Küche prüfen →
-        </button>
-      </div>
+      )}
 
       {/* Week Templates Modal */}
       {templatesOpen && (
@@ -885,6 +682,7 @@ export function WeekPlanner({
           aria-labelledby="tpl-modal-title"
         >
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-grabber" aria-hidden="true" />
             <div className="modal-header">
               <h2 id="tpl-modal-title" className="modal-title">
                 Wochenvorlagen
@@ -910,13 +708,13 @@ export function WeekPlanner({
                   }}
                 >
                   <span className="form-label">
-                    Aktuellen Plan ({openMeals.length} Gerichte) als Vorlage merken
+                    Aktuellen Plan ({openMeals.length} Gerichte) als Vorlage speichern
                   </span>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input
                       type="text"
                       className="text-input"
-                      placeholder="z. B. Normale Woche, Prüfungsphase…"
+                      placeholder="z. B. Lieblingswoche…"
                       value={newTemplateName}
                       onChange={(e) => setNewTemplateName(e.target.value)}
                     />
@@ -974,7 +772,7 @@ export function WeekPlanner({
                           setTemplatesOpen(false)
                         }}
                       >
-                        Vorlage für diese Woche übernehmen
+                        Vorlage übernehmen
                       </button>
                     </div>
                   )
@@ -994,8 +792,9 @@ export function WeekPlanner({
           aria-modal="true"
         >
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-grabber" aria-hidden="true" />
             <div className="modal-header">
-              <h2 className="modal-title">Gericht hinzufügen</h2>
+              <h2 className="modal-title">Gericht wählen</h2>
               <button
                 type="button"
                 className="btn btn-secondary btn-icon"
@@ -1011,7 +810,6 @@ export function WeekPlanner({
                 placeholder="Gericht suchen…"
                 value={pickerSearch}
                 onChange={(e) => setPickerSearch(e.target.value)}
-                autoFocus
               />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {filteredPickerRecipes.map((r) => (
@@ -1030,14 +828,14 @@ export function WeekPlanner({
                       onSelectRecipeForCheck(r, target.dayIndex, target.slot)
                     }}
                   >
-                    <div className="planned-meal-thumb" style={{ overflow: 'hidden' }}>
-                      <DishCover recipe={r} compact className="planned-meal-thumb" />
+                    <div className="planned-meal-thumb">
+                      <DishCover recipe={r} compact />
                     </div>
                     <div className="planned-meal-info">
                       <div className="planned-meal-title">{r.title}</div>
                       <div className="planned-meal-sub">
-                        {r.prepMinutes} Min. · {r.tier === 'basic' ? '€ Günstig' : 'Normal'}
-                        {r.proteinGrams >= 25 ? ` · 💪 ${r.proteinGrams} g Protein` : ''}
+                        {r.prepMinutes} Min.
+                        {r.proteinGrams >= 28 ? ` · 💪 ${r.proteinGrams} g Protein` : ''}
                       </div>
                     </div>
                     <Plus size={18} color="var(--terracotta)" />

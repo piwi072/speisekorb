@@ -5,7 +5,6 @@ import {
   RefreshCw,
   Refrigerator,
   ShoppingBasket,
-  Users,
   UtensilsCrossed,
   X,
 } from 'lucide-react'
@@ -21,6 +20,8 @@ import { useSpeisekorbStore } from './store/useSpeisekorbStore'
 import type { MealSlot, PlannedMeal, Recipe, TabId } from './types'
 import { getActiveReminderNow } from './utils/notifications'
 import { getJoinParamsFromUrl } from './utils/sync'
+
+type MainTabId = Exclude<TabId, 'household'>
 
 export function App() {
   const store = useSpeisekorbStore()
@@ -38,6 +39,21 @@ export function App() {
     }
     return 'dishes'
   })
+
+  const [lastMainTab, setLastMainTab] = useState<MainTabId>('dishes')
+
+  const switchMainTab = (tab: MainTabId) => {
+    setLastMainTab(tab)
+    setActiveTab(tab)
+  }
+
+  const toggleProfileView = () => {
+    if (activeTab === 'household') {
+      setActiveTab(lastMainTab)
+    } else {
+      setActiveTab('household')
+    }
+  }
 
   const [detailTarget, setDetailTarget] = useState<{ recipe: Recipe; meal?: PlannedMeal } | null>(
     null
@@ -88,69 +104,66 @@ export function App() {
 
   return (
     <div className="app-shell">
-      {/* Service Worker Update Banner */}
-      {waitingWorker && (
-        <div className="update-banner" role="status">
-          <span>Neue Speisekorb-Version verfügbar!</span>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => waitingWorker.postMessage({ type: 'SKIP_WAITING' })}
-          >
-            <RefreshCw size={13} /> Aktualisieren
-          </button>
-        </div>
-      )}
-
-      {/* Active In-App Shopping Reminder Banner */}
-      {showReminderBanner && activeReminder && (
-        <div className="reminder-top-banner" role="status">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-            <Bell size={15} color="var(--ochre)" />
-            <span>
-              <strong>{activeReminder.label}</strong> · {openShoppingCount} Artikel offen
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      {/* Minimalist Sticky Top Header (handles iOS Dynamic Island safe-area-inset-top cleanly) */}
+      <header className="app-header">
+        {waitingWorker && (
+          <div className="update-banner" role="status">
+            <span>Update verfügbar</span>
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => setActiveTab('shopping')}
+              onClick={() => waitingWorker.postMessage({ type: 'SKIP_WAITING' })}
             >
-              Zur Liste
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-icon"
-              style={{ width: 28, height: 28 }}
-              aria-label="Erinnerung ausblenden"
-              onClick={() => setDismissedReminderId(activeReminder.id)}
-            >
-              <X size={14} />
+              <RefreshCw size={13} /> Aktualisieren
             </button>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Sticky Top Header */}
-      <header className="app-header">
-        <div className="app-header-inner">
-          <div className="brand">
-            <img src="./icon-192.png" alt="Speisekorb Logo" className="brand-logo" />
-            <div className="brand-text">
-              <span className="brand-name">Speisekorb</span>
-              <span className="brand-sub">
-                {store.state.household.name} · {store.state.settings.peopleCount}{' '}
-                {store.state.settings.peopleCount === 1 ? 'Person' : 'Personen'}
+        {showReminderBanner && activeReminder && (
+          <div className="reminder-top-banner" role="status">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <Bell size={15} color="var(--ochre)" />
+              <span>
+                <strong>{activeReminder.label}</strong> · {openShoppingCount} offen
               </span>
             </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => switchMainTab('shopping')}
+              >
+                Zur Liste
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                style={{ width: 28, height: 28 }}
+                aria-label="Erinnerung ausblenden"
+                onClick={() => setDismissedReminderId(activeReminder.id)}
+              >
+                <X size={14} />
+              </button>
+            </div>
           </div>
+        )}
+
+        <div className="app-header-inner">
+          <button
+            type="button"
+            className="brand brand-btn"
+            onClick={() => switchMainTab('dishes')}
+            aria-label="Speisekorb Startseite"
+          >
+            <img src="./icon-192.png" alt="" className="brand-logo" />
+            <span className="brand-name">Speisekorb</span>
+          </button>
 
           <nav className="desktop-nav" aria-label="Hauptnavigation">
             <button
               type="button"
               className={`desktop-nav-btn ${activeTab === 'dishes' ? 'active' : ''}`}
-              onClick={() => setActiveTab('dishes')}
+              onClick={() => switchMainTab('dishes')}
             >
               <UtensilsCrossed size={16} />
               Gerichte
@@ -158,7 +171,7 @@ export function App() {
             <button
               type="button"
               className={`desktop-nav-btn ${activeTab === 'plan' ? 'active' : ''}`}
-              onClick={() => setActiveTab('plan')}
+              onClick={() => switchMainTab('plan')}
             >
               <CalendarDays size={16} />
               Plan
@@ -166,7 +179,7 @@ export function App() {
             <button
               type="button"
               className={`desktop-nav-btn ${activeTab === 'kitchen' ? 'active' : ''}`}
-              onClick={() => setActiveTab('kitchen')}
+              onClick={() => switchMainTab('kitchen')}
             >
               <Refrigerator size={16} />
               Küche
@@ -174,7 +187,7 @@ export function App() {
             <button
               type="button"
               className={`desktop-nav-btn ${activeTab === 'shopping' ? 'active' : ''}`}
-              onClick={() => setActiveTab('shopping')}
+              onClick={() => switchMainTab('shopping')}
             >
               <ShoppingBasket size={16} />
               Einkaufen
@@ -182,39 +195,27 @@ export function App() {
                 <span className="nav-badge-inline">{openShoppingCount}</span>
               )}
             </button>
-            <button
-              type="button"
-              className={`desktop-nav-btn ${activeTab === 'household' ? 'active' : ''}`}
-              onClick={() => setActiveTab('household')}
-            >
-              <Users size={16} />
-              Haushalt
-            </button>
           </nav>
 
           <div className="header-actions">
             <button
               type="button"
-              className="sync-pill"
-              onClick={() => setActiveTab('household')}
-              title="Sync-Status"
-            >
-              <span className={`sync-dot ${store.syncStatus}`} />
-              <span>{store.syncStatus === 'synced' ? 'Live' : 'Lokal'}</span>
-            </button>
-            <button
-              type="button"
-              className="member-pill"
-              onClick={() => setActiveTab('household')}
-              title="Profil wechseln"
+              id="btn-open-profile"
+              className={`member-pill ${activeTab === 'household' ? 'active' : ''}`}
+              onClick={toggleProfileView}
+              title="Profil & Haushalt öffnen"
             >
               <span
                 className="member-avatar-sm"
-                style={{ background: `${store.currentMember.color}22` }}
+                style={{ background: `${store.currentMember.color}20` }}
               >
                 {store.currentMember.avatar}
               </span>
-              <span>{store.currentMember.name}</span>
+              <span className="member-pill-name">{store.currentMember.name}</span>
+              <span
+                className={`sync-dot ${store.syncStatus}`}
+                title={store.syncStatus === 'synced' ? 'Live synchronisiert' : 'Lokal gespeichert'}
+              />
             </button>
           </div>
         </div>
@@ -230,7 +231,6 @@ export function App() {
             votes={store.state.votes}
             members={store.state.household.members}
             currentMemberId={store.currentMember.id}
-            defaultServings={store.state.settings.peopleCount}
             budgetTier={store.state.settings.budgetTier}
             onOpenDetail={(recipe) => {
               const existing = store.livePlannedMeals.find(
@@ -244,7 +244,7 @@ export function App() {
             onToggleVote={store.toggleVote}
             onToggleFavorite={store.toggleFavorite}
             onOpenNewRecipe={() => setEditorTarget({ open: true, recipe: null, shareDraft: null })}
-            onJumpToShopping={() => setActiveTab('shopping')}
+            onJumpToShopping={() => switchMainTab('shopping')}
           />
         )}
 
@@ -255,10 +255,7 @@ export function App() {
             recipes={store.liveRecipes}
             plannedMeals={store.livePlannedMeals}
             weekTemplates={store.liveWeekTemplates}
-            spendHistory={store.state.spendHistory}
             openShoppingCount={openShoppingCount}
-            fridgeCount={store.state.pantry.fridgeKeys.length}
-            dryCount={store.state.pantry.dryStapleKeys.length}
             onUpdateSettings={store.updateSettings}
             onApplyPeopleToAll={store.applyPeopleToAll}
             onOpenDishDetail={(recipe, meal) => setDetailTarget({ recipe, meal })}
@@ -273,8 +270,7 @@ export function App() {
             onSaveWeekTemplate={store.saveWeekTemplate}
             onLoadWeekTemplate={store.loadWeekTemplate}
             onDeleteWeekTemplate={store.deleteWeekTemplate}
-            onJumpToShopping={() => setActiveTab('shopping')}
-            onJumpToKitchen={() => setActiveTab('kitchen')}
+            onJumpToShopping={() => switchMainTab('shopping')}
             onNotifyToast={(msg) => store.showToast(msg)}
           />
         )}
@@ -292,7 +288,7 @@ export function App() {
             onMarkEmptyAndBuy={store.markEmptyAndBuy}
             onAddMissingToShopping={(names) => {
               names.forEach((n) => store.addShoppingItem({ name: n, sourceType: 'recipe' }))
-              store.showToast(`${names.length} fehlende Zutaten auf der Einkaufsliste`)
+              store.showToast(`${names.length} Zutaten auf der Liste`)
             }}
             onOpenRecipeDetail={(recipe) => setDetailTarget({ recipe })}
             onSaveDynamicRecipe={(recipe) => store.saveRecipe(recipe)}
@@ -308,6 +304,9 @@ export function App() {
             weeklyBasics={store.liveWeeklyBasics}
             basicCollections={store.liveBasicCollections}
             purchaseHistory={store.state.purchaseHistory}
+            spendHistory={store.state.spendHistory}
+            budgetEnabled={store.state.settings.budgetEnabled}
+            weeklyBudget={store.state.settings.weeklyBudget}
             pantry={store.state.pantry}
             activeShopper={store.state.household.activeShopper}
             currentMemberName={store.currentMember.name}
@@ -315,6 +314,8 @@ export function App() {
             onUpdateCustomAisleOrder={(order) =>
               store.updateSettings({ supermarket: 'custom', customAisleOrder: order })
             }
+            onUpdateBudget={(patch) => store.updateSettings(patch)}
+            onResetTrackerHistory={store.resetTrackerHistory}
             onToggleItem={store.toggleShoppingItem}
             onAddManualItem={store.addShoppingItem}
             onUpdateItem={store.updateShoppingItem}
@@ -338,6 +339,7 @@ export function App() {
             syncStatus={store.syncStatus}
             syncError={store.syncError}
             theme={store.theme}
+            onBack={() => setActiveTab(lastMainTab)}
             onSelectMember={store.selectMember}
             onUpdateHouseholdName={store.updateHouseholdName}
             onUpdateGeminiKey={store.updateHouseholdGeminiKey}
@@ -349,7 +351,6 @@ export function App() {
             onUpdateReminder={store.updateReminder}
             onAddReminder={store.addReminder}
             onDeleteReminder={store.deleteReminder}
-            onResetTrackerHistory={store.resetTrackerHistory}
             onRestoreBackup={store.restoreFromBackup}
             onToggleTheme={store.toggleTheme}
             onNotifyToast={(msg) => store.showToast(msg)}
@@ -357,12 +358,12 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile 5-Tab Bottom Navigation */}
+      {/* Mobile 4-Tab Bottom Navigation (Haushalt moved to Top-Right Profile Tap!) */}
       <nav className="bottom-nav" aria-label="Mobile Navigation">
         <button
           type="button"
           className={`bottom-nav-btn ${activeTab === 'dishes' ? 'active' : ''}`}
-          onClick={() => setActiveTab('dishes')}
+          onClick={() => switchMainTab('dishes')}
         >
           <UtensilsCrossed size={20} />
           <span>Gerichte</span>
@@ -370,7 +371,7 @@ export function App() {
         <button
           type="button"
           className={`bottom-nav-btn ${activeTab === 'plan' ? 'active' : ''}`}
-          onClick={() => setActiveTab('plan')}
+          onClick={() => switchMainTab('plan')}
         >
           <CalendarDays size={20} />
           <span>Plan</span>
@@ -378,7 +379,7 @@ export function App() {
         <button
           type="button"
           className={`bottom-nav-btn ${activeTab === 'kitchen' ? 'active' : ''}`}
-          onClick={() => setActiveTab('kitchen')}
+          onClick={() => switchMainTab('kitchen')}
         >
           <Refrigerator size={20} />
           <span>Küche</span>
@@ -386,19 +387,11 @@ export function App() {
         <button
           type="button"
           className={`bottom-nav-btn ${activeTab === 'shopping' ? 'active' : ''}`}
-          onClick={() => setActiveTab('shopping')}
+          onClick={() => switchMainTab('shopping')}
         >
           <ShoppingBasket size={20} />
           <span>Einkaufen</span>
           {openShoppingCount > 0 && <span className="nav-badge">{openShoppingCount}</span>}
-        </button>
-        <button
-          type="button"
-          className={`bottom-nav-btn ${activeTab === 'household' ? 'active' : ''}`}
-          onClick={() => setActiveTab('household')}
-        >
-          <Users size={20} />
-          <span>Haushalt</span>
         </button>
       </nav>
 
@@ -466,10 +459,11 @@ export function App() {
         />
       )}
 
-      {/* Toast with Optional Undo Action */}
+      {/* Soft Apple-Style Frosted Floating Toast */}
       {store.toast && (
         <div className="toast" role="status" aria-live="polite">
-          <span>{store.toast.message}</span>
+          <span className="toast-dot" aria-hidden="true" />
+          <span className="toast-text">{store.toast.message}</span>
           {store.toast.canUndo && (
             <button type="button" className="toast-undo" onClick={store.handleUndo}>
               Rückgängig
