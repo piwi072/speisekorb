@@ -248,8 +248,14 @@ export function App() {
               </span>
               <span className="member-pill-name">{store.currentMember.name}</span>
               <span
-                className={`sync-dot ${store.syncStatus}`}
-                title={store.syncStatus === 'synced' ? 'Live synchronisiert' : 'Lokal gespeichert'}
+                className={`sync-dot ${!store.isOnline ? 'offline' : store.syncStatus}`}
+                title={
+                  !store.isOnline || store.syncStatus === 'offline'
+                    ? 'Offline — lokal gespeichert'
+                    : store.syncStatus === 'synced'
+                      ? 'Live synchronisiert'
+                      : 'Lokal gespeichert'
+                }
               />
             </button>
           </div>
@@ -263,6 +269,8 @@ export function App() {
             recipes={store.liveRecipes}
             plannedMeals={store.livePlannedMeals}
             pantry={store.state.pantry}
+            purchaseHistory={store.state.purchaseHistory}
+            shoppingItems={store.liveShoppingItems}
             votes={store.state.votes}
             members={store.state.household.members}
             currentMemberId={store.currentMember.id}
@@ -318,16 +326,14 @@ export function App() {
               pantry={store.state.pantry}
               recipes={store.liveRecipes}
               openShoppingItems={store.liveShoppingItems}
+              purchaseHistory={store.state.purchaseHistory}
               defaultServings={store.state.settings.peopleCount}
               geminiApiKey={store.effectiveGeminiKey}
               onToggleDryStaple={store.toggleDryStaple}
               onToggleFridgeItem={store.toggleFridgeItem}
               onAddFridgeItemsBulk={store.addFridgeItemsBulk}
               onMarkEmptyAndBuy={store.markEmptyAndBuy}
-              onAddMissingToShopping={(names) => {
-                names.forEach((n) => store.addShoppingItem({ name: n, sourceType: 'recipe' }))
-                store.showToast(`${names.length} Zutaten auf der Liste`)
-              }}
+              onAddMissingToShopping={(names) => store.addShoppingItemsBulk(names, 'recipe')}
               onOpenRecipeDetail={(recipe) => setDetailTarget({ recipe })}
               onSaveDynamicRecipe={(recipe) => store.saveRecipe(recipe)}
               onNotifyToast={(msg) => store.showToast(msg)}
@@ -351,6 +357,10 @@ export function App() {
             activeShopper={store.state.household.activeShopper}
             currentMemberName={store.currentMember.name}
             geminiApiKey={store.effectiveGeminiKey}
+            isOnline={store.isOnline}
+            syncStatus={store.syncStatus}
+            hasPendingSync={store.hasPendingSync}
+            onRetrySync={store.syncNow}
             onChangeSupermarket={(s) => store.updateSettings({ supermarket: s })}
             onUpdateCustomAisleOrder={(order) =>
               store.updateSettings({ supermarket: 'custom', customAisleOrder: order })

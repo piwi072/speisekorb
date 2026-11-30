@@ -1,13 +1,16 @@
 {
   "name": "speisekorb",
   "private": true,
-  "version": "3.1.0",
+  "version": "3.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
+    "check:security": "node scripts/security-check.mjs",
+    "check:dist": "node scripts/security-check.mjs --dist",
+    "check": "npm run check:security && npm run lint && npm test && npm run build && npm run check:dist",
     "preview": "vite preview"
   },
   "dependencies": {

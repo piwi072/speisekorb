@@ -83,6 +83,10 @@ export function useSpeisekorbStore() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadTheme())
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local')
   const [syncError, setSyncError] = useState<string | null>(null)
+  const [hasPendingSync, setHasPendingSync] = useState(false)
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false
+  )
   const [syncVersion, setSyncVersion] = useState(0)
   const [toast, setToast] = useState<ToastState | null>(() => {
     const code = getJoinParamsFromUrl().code
@@ -98,6 +102,18 @@ export function useSpeisekorbStore() {
     stateRef.current = state
     saveLocalState(state)
   }, [state])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onOnline = () => setIsOnline(true)
+    const onOffline = () => setIsOnline(false)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -157,6 +173,15 @@ export function useSpeisekorbStore() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), canUndo ? 3200 : 2000)
   }, [])
 
+  const handleSyncStatus = useCallback(
+    (status: SyncStatus, error?: string, pending?: boolean) => {
+      setSyncStatus(status)
+      setSyncError(error ?? null)
+      if (pending !== undefined) setHasPendingSync(pending)
+    },
+    []
+  )
+
   // Hardened RPC + Broadcast Realtime sync
   useEffect(() => {
     const client = new HouseholdSyncClient()
@@ -188,34 +213,33 @@ export function useSpeisekorbStore() {
         } else if (!shopper) {
           lastNotifiedShopperRef.current = null
         }
+        stateRef.current = merged
         setState(merged)
       },
-      (status, error) => {
-        setSyncStatus(status)
-        setSyncError(error ?? null)
-      }
+      handleSyncStatus
     )
     return () => {
       client.disconnect()
       syncClientRef.current = null
     }
-  }, [state.household.code, syncVersion, showToast])
+  }, [state.household.code, syncVersion, showToast, handleSyncStatus])
 
   const commit = useCallback(
-    (updater: (prev: AppState) => AppState, opts?: { undoable?: boolean }) => {
-      setState((prev) => {
-        if (opts?.undoable) {
-          undoSnapshotRef.current = prev
-        }
-        const next: AppState = {
-          ...updater(prev),
-          updatedAt: new Date().toISOString(),
-        }
-        syncClientRef.current?.schedulePush(next, currentMember.name, setSyncStatus)
-        return next
-      })
+    (updater: (prev: AppState) => AppState, opts?: { undoable?: boolean }): AppState => {
+      const prev = stateRef.current
+      if (opts?.undoable) {
+        undoSnapshotRef.current = prev
+      }
+      const next: AppState = {
+        ...updater(prev),
+        updatedAt: new Date().toISOString(),
+      }
+      stateRef.current = next
+      setState(next)
+      syncClientRef.current?.schedulePush(next, currentMember.name, handleSyncStatus)
+      return next
     },
-    [currentMember.name]
+    [currentMember.name, handleSyncStatus]
   )
 
   const handleUndo = useCallback(() => {
@@ -223,12 +247,13 @@ export function useSpeisekorbStore() {
     if (!snap) return
     undoSnapshotRef.current = null
     const restored: AppState = { ...snap, updatedAt: new Date().toISOString() }
+    stateRef.current = restored
     setState(restored)
-    syncClientRef.current?.schedulePush(restored, currentMember.name, setSyncStatus)
+    syncClientRef.current?.schedulePush(restored, currentMember.name, handleSyncStatus)
     setToast({ message: 'Rückgängig gemacht' })
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
     toastTimerRef.current = window.setTimeout(() => setToast(null), 1800)
-  }, [currentMember.name])
+  }, [currentMember.name, handleSyncStatus])
 
   // Live filtered arrays (excluding CRDT delete tombstones)
   const liveRecipes = useMemo(
@@ -560,22 +585,52 @@ export function useSpeisekorbStore() {
     [commit, currentMember.name, showToast]
   )
 
+  const addShoppingItemsBulk = useCallback(
+    (names: string[], sourceType: 'staple' | 'manual' | 'recipe' = 'recipe') => {
+      const cleanNames = names.map((n) => n.trim()).filter(Boolean)
+      if (cleanNames.length === 0) return
+      const now = new Date().toISOString()
+      commit(
+        (prev) => {
+          let next = prev
+          for (const name of cleanNames) {
+            next = applyAddShoppingItem(next, { name, sourceType }, currentMember.name, now).nextState
+          }
+          return next
+        },
+        { undoable: true }
+      )
+      showToast(`${cleanNames.length} Zutaten auf der Liste`, true)
+    },
+    [commit, currentMember.name, showToast]
+  )
+
   const markEmptyAndBuy = useCallback(
     (name: string, from: 'dry' | 'fridge') => {
       const key = normalizeKey(name)
       const now = new Date().toISOString()
-      commit((prev) => ({
-        ...prev,
-        pantry: updatePantryWithTimestamps(
-          prev.pantry,
-          from === 'dry' ? { removeDry: [key] } : { removeFridge: [key] },
-          now
-        ),
-      }))
-      addShoppingItem({ name, sourceType: 'staple' })
-      showToast(`${name} auf der Liste`)
+      commit(
+        (prev) => {
+          const withoutPantry: AppState = {
+            ...prev,
+            pantry: updatePantryWithTimestamps(
+              prev.pantry,
+              from === 'dry' ? { removeDry: [key] } : { removeFridge: [key] },
+              now
+            ),
+          }
+          return applyAddShoppingItem(
+            withoutPantry,
+            { name, sourceType: 'staple' },
+            currentMember.name,
+            now
+          ).nextState
+        },
+        { undoable: true }
+      )
+      showToast(`${name} auf der Liste`, true)
     },
-    [commit, addShoppingItem, showToast]
+    [commit, currentMember.name, showToast]
   )
 
   const toggleShoppingItem = useCallback(
@@ -920,6 +975,12 @@ export function useSpeisekorbStore() {
 
   const reconnectSync = useCallback(() => setSyncVersion((v) => v + 1), [])
 
+  const syncNow = useCallback(() => {
+    void syncClientRef.current?.syncNow().then((ok) => {
+      if (ok) showToast('Synchronisiert')
+    })
+  }, [showToast])
+
   const updateReminder = useCallback(
     (id: string, patch: Partial<ReminderSetting>) => {
       commit((prev) => ({
@@ -1005,8 +1066,10 @@ export function useSpeisekorbStore() {
     currentMember,
     effectiveGeminiKey,
     theme,
+    isOnline,
     syncStatus,
     syncError,
+    hasPendingSync,
     toast,
     showToast,
     handleUndo,
@@ -1031,6 +1094,7 @@ export function useSpeisekorbStore() {
     addFridgeItemsBulk,
     markEmptyAndBuy,
     addShoppingItem,
+    addShoppingItemsBulk,
     toggleShoppingItem,
     updateShoppingItem,
     deleteShoppingItem,
@@ -1051,6 +1115,7 @@ export function useSpeisekorbStore() {
     removeMember,
     joinHouseholdCode,
     reconnectSync,
+    syncNow,
     updateReminder,
     addReminder,
     deleteReminder,

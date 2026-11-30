@@ -14,13 +14,14 @@
   * **Wochenvorlagen & Kalenderexport (`.ics`):** Beliebte Wochenpläne speichern/laden und bei Bedarf in den Smartphone-Kalender exportieren.
 * **Küche & „Was koche ich jetzt?“:**
   * **Lernendes Gewürz- & Dauer-Basis-Regal:** Nur echte Dauer-Basics (Gewürze, Öle, Zucker, Backpulver) werden automatisch gelernt und nie doppelt auf die Liste gesetzt; Verbrauchswaren wie Nudeln oder Reis landen regulär auf der Einkaufsliste.
-  * **Frisches & Foto-Check:** Obst, Gemüse, Milchprodukte & Proteine abhaken oder abfotografieren (optional mit kostenloser Gemini-Vision-Erkennung).
+  * **Frisches, Foto-Check & „Zuletzt gekauft“-Verzahnung:** Obst, Gemüse, Milchprodukte & Proteine abhaken oder abfotografieren (optional mit kostenloser Gemini-Vision-Erkennung). Frisch abgehakte Artikel („Im Wagen“), abgeschlossene Einkäufe und gescannte Kassenbons fließen automatisch mit Frische-Boost in passende Rezeptvorschläge ein.
   * **Ziel-Matching & dynamischer Reste-Bauer:** Nach *♻️ Reste verwerten*, *💪 Nach dem Sport / Protein*, *⚡ Schnell*, *€ Günstig* oder *🥦 Vegetarisch* filtern.
-* **Visuelle Kachel-Einkaufsliste (Bring!-Stil) mit Packungs-Mathematik:**
-  * Eigene Vektor-Illustrationen (u. a. Frischkäse-Becher, Butter, Milchkarton, Quark/Skyr), Listen-Toggle, **Rückgängig-Funktion**, **„Zuletzt gekauft“-Schnellleiste**, **Laden-Filter** (*Supermarkt*, *Drogerie / dm*, *Bäcker*) sowie Ketten- und **eigene Abteilungs-Sortierung**.
+* **Visuelle Kachel-Einkaufsliste (Bring!-Stil) mit Ein-Daumen-Laden-Modus & Packungs-Mathematik:**
+  * **Echter Laden-Modus („Im Laden“):** Große 2-Spalten-Abhak-Zonen, schnelles Gang-Springen nach Supermarkt-Reihenfolge, Fortschrittsbalken, aktives Display (*Wake Lock*), Haptik-Feedback, Ein-Daumen-Aktionsleiste unten und klare Offline-/Sync-Rückmeldung.
+  * Eigene Vektor-Illustrationen (u. a. Frischkäse-Becher, Butter, Milchkarton, Quark/Skyr, Deo/Sprühdeo), Listen-Toggle, **Rückgängig-Funktion**, **„Zuletzt gekauft“-Schnellleiste**, **Laden-Filter** (*Supermarkt*, *Drogerie / dm*, *Bäcker*) sowie Ketten- und **eigene Abteilungs-Sortierung**.
   * **Smarte Kombination & Packungsgrößen:** Führt Rezepte + Alltags-Basics zusammen und rechnet auf reale Packungsgrößen um (z. B. `375 g Butter → 2 Pack. · ~125 g Rest`).
-  * **Editierbare Wochen-Basics, Sammlungen, Teilen & isolierte Alltags-Analyse:** Trennt Alltagsartikel sauber von Einzelrezepten und berechnet den wöchentlichen Durchschnitt (z. B. *Ø 1,5× / Woche*).
-* **Abgesicherter Echtzeit-Sync & Backup (0 €):** Offline-first lokal (inkl. 1-Klick JSON-Backup & Wiederherstellung) sowie optionaler Echtzeit-Sync über Supabase Free Tier mit gehärteten RPC-Funktionen, privatem Broadcast-Kanal und konfliktfreiem Item-Merge.
+  * **Kassenbon-Scanner, editierbare Wochen-Basics, Sammlungen, Teilen & isolierte Alltags-Analyse:** Trennt Alltagsartikel sauber von Einzelrezepten und berechnet den wöchentlichen Durchschnitt (z. B. *Ø 1,5× / Woche*).
+* **Abgesicherter Echtzeit-Sync & Backup (0 €):** Offline-first lokal mit automatischer Wiederverbindung nach Funklöchern im Supermarkt (inkl. 1-Klick JSON-Backup & Wiederherstellung) sowie optionaler Echtzeit-Sync über Supabase Free Tier mit gehärteten RPC-Funktionen, privatem Broadcast-Kanal und konfliktfreiem Item-Merge.
 
 ---
 
@@ -31,13 +32,13 @@ npm install
 npm run dev
 ```
 
-Prüfung, automatisierte Tests & Produktions-Build:
+Vollständige Prüfung (Secret-/Release-Check, Lint, Tests, Produktions-Build & Dist-Check):
 
 ```bash
-npm run lint
-npm test
-npm run build
+npm run check
 ```
+
+Einzeln ausführbar: `npm run check:security`, `npm run lint`, `npm test`, `npm run build`.
 
 ---
 
@@ -45,7 +46,7 @@ npm run build
 
 ### 1. GitHub Pages (PWA)
 1. Im Repository unter **Settings → Pages** als Source **GitHub Actions** wählen.
-2. Der Workflow in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) prüft (`lint` + `test`) und veröffentlicht die App bei jedem Push auf `main` automatisch.
+2. Der Workflow in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) prüft (`check:security` + `lint` + `test` + `build` + `check:dist`) bei Pull Requests und veröffentlicht die App bei jedem Push auf `main` automatisch.
 3. Auf dem Smartphone öffnen und über **„Zum Home-Bildschirm“** (iOS Safari) bzw. **„App installieren“** (Android Chrome) ablegen.
 
 ### 2. Optional: Abgesicherter Echtzeit-Sync (Supabase Free Tier)

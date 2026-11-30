@@ -18,6 +18,7 @@ import type { ReceiptScanCommitPayload } from '../store/stateActions'
 import type {
   BasicBoardItem,
   CategoryId,
+  CustomItemTemplate,
   ShoppingItem,
   StoreType,
   SupermarketId,
@@ -25,7 +26,8 @@ import type {
 } from '../types'
 import { formatShoppingListText, resolveAisleOrder } from '../utils/exportShare'
 import { createId } from '../utils/id'
-import { compressImageFile, formatAmount, inferItemMeta, normalizeKey } from '../utils/ingredients'
+import { formatAmount, inferItemMeta, normalizeKey } from '../utils/ingredients'
+import { compressImageFile } from '../utils/image'
 import { shareTextOrCopy } from '../utils/notifications'
 import {
   extractReceiptWithGemini,
@@ -400,6 +402,7 @@ export function BasicBoardModal({
 export function CheckoutModal({
   checkedCount,
   allShoppingItems,
+  customItems,
   geminiApiKey,
   onClose,
   onConfirm,
@@ -407,6 +410,7 @@ export function CheckoutModal({
 }: {
   checkedCount: number
   allShoppingItems: ShoppingItem[]
+  customItems?: CustomItemTemplate[]
   geminiApiKey: string
   onClose: () => void
   onConfirm: (spend?: number) => void
@@ -444,7 +448,12 @@ export function CheckoutModal({
       for (const file of files) {
         const compressed = await compressImageFile(file, 1280, 0.82)
         newThumbs.push(compressed)
-        const result = await extractReceiptWithGemini(compressed, geminiApiKey, allShoppingItems)
+        const result = await extractReceiptWithGemini(
+          compressed,
+          geminiApiKey,
+          allShoppingItems,
+          customItems
+        )
         if (result.store) latestStore = result.store
         if (result.totalAmount && !latestTotal) latestTotal = result.totalAmount
 
@@ -484,8 +493,9 @@ export function CheckoutModal({
     e.preventDefault()
     const clean = manualAddText.trim()
     if (!clean) return
-    const meta = inferItemMeta(clean)
-    const displayName = meta.catalog?.name ?? clean.charAt(0).toUpperCase() + clean.slice(1)
+    const meta = inferItemMeta(clean, undefined, customItems)
+    const displayName =
+      meta.customItem?.name ?? meta.catalog?.name ?? clean.charAt(0).toUpperCase() + clean.slice(1)
     const norm = normalizeKey(displayName)
     if (!norm) return
 
@@ -498,8 +508,8 @@ export function CheckoutModal({
           rawLabel: clean,
           name: displayName,
           normalizedKey: norm,
-          quantity: meta.catalog?.defaultAmount ?? 1,
-          unit: meta.catalog?.defaultUnit ?? 'Stk',
+          quantity: meta.defaultAmount,
+          unit: meta.defaultUnit,
           category: meta.category,
           icon: meta.icon,
           selected: true,

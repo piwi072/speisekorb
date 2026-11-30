@@ -4,6 +4,7 @@ import './styles/index.css'
 import './styles/v23.css'
 import './styles/v30.css'
 import App from './App'
+import { AppErrorBoundary } from './components/AppErrorBoundary'
 import { captureInstallPrompt } from './utils/pwaInstall'
 
 captureInstallPrompt()
@@ -50,6 +51,8 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <AppErrorBoundary>
+      <App />
+    </AppErrorBoundary>
   </StrictMode>
 )

@@ -10,6 +10,47 @@ const STORAGE_SUPABASE_KEY = 'speisekorb_supabase_cfg_v1'
 const STORAGE_GEMINI_KEY = 'speisekorb_gemini_key_v1'
 const STORAGE_THEME_KEY = 'speisekorb_theme_v1'
 const STORAGE_ACTIVE_TAB_KEY = 'speisekorb_active_tab_v1'
+const STORAGE_SHOPPING_PREFS_KEY = 'speisekorb_shopping_prefs_v1'
+
+export interface ShoppingUiPrefs {
+  viewMode: 'tiles' | 'list'
+  storeMode: boolean
+}
+
+let memoryShoppingPrefs: ShoppingUiPrefs = { viewMode: 'tiles', storeMode: false }
+
+export function loadShoppingUiPrefs(): ShoppingUiPrefs {
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
+      const raw = localStorage.getItem(STORAGE_SHOPPING_PREFS_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<ShoppingUiPrefs>
+        memoryShoppingPrefs = {
+          viewMode: parsed.viewMode === 'list' ? 'list' : 'tiles',
+          storeMode: Boolean(parsed.storeMode),
+        }
+        return memoryShoppingPrefs
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return memoryShoppingPrefs
+}
+
+export function saveShoppingUiPrefs(prefs: ShoppingUiPrefs): void {
+  memoryShoppingPrefs = {
+    viewMode: prefs.viewMode === 'list' ? 'list' : 'tiles',
+    storeMode: Boolean(prefs.storeMode),
+  }
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+      localStorage.setItem(STORAGE_SHOPPING_PREFS_KEY, JSON.stringify(memoryShoppingPrefs))
+    }
+  } catch {
+    // ignore
+  }
+}
 
 const VALID_TABS = new Set<TabId>(['dishes', 'plan', 'kitchen', 'shopping', 'household'])
 let memoryActiveTab: TabId | null = null
@@ -234,6 +275,10 @@ export function buildInviteLink(code: string, includeLocalConfig = false): strin
   return url.toString()
 }
 
+function isNetworkFailure(msg: string): boolean {
+  return /fetch|network|offline|timeout|aborted|load failed|connection/i.test(msg)
+}
+
 export class HouseholdSyncClient {
   private client: SupabaseClient | null = null
   private channel: RealtimeChannel | null = null
@@ -242,36 +287,81 @@ export class HouseholdSyncClient {
   private lastPushedTimestamp = ''
   private cleanupListeners: (() => void) | null = null
   private disposed = false
+  private pendingPush = false
+  private getLocalStateRef: (() => AppState) | null = null
+  private onMergedUpdateRef: ((merged: AppState) => void) | null = null
+  private onStatusRef: ((status: SyncStatus, error?: string, pending?: boolean) => void) | null = null
+
+  private notifyStatus(status: SyncStatus, error?: string): void {
+    this.onStatusRef?.(status, error, this.pendingPush)
+  }
+
+  private ensureChannelSubscribed(): void {
+    if (!this.client || !this.activeCode || this.channel || this.disposed) return
+    const client = this.client
+    const cleanCode = this.activeCode
+
+    this.channel = client
+      .channel(`speisekorb-sync-${cleanCode}`, {
+        config: { broadcast: { self: false } },
+      })
+      .on('broadcast', { event: 'household_sync' }, (msg) => {
+        if (this.disposed) return
+        const ts = (msg?.payload as { updatedAt?: string } | undefined)?.updatedAt
+        if (ts && ts === this.lastPushedTimestamp) return
+        void this.syncNow()
+      })
+      .subscribe((status) => {
+        if (this.disposed) return
+        if (status === 'SUBSCRIBED') {
+          this.notifyStatus(this.pendingPush ? 'connecting' : 'synced')
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          this.notifyStatus('offline')
+        }
+      })
+  }
 
   private async pullAndMerge(
     client: SupabaseClient,
     cleanCode: string,
     getLocalState: () => AppState,
-    onMergedUpdate: (merged: AppState) => void,
-    onStatus: (status: SyncStatus, error?: string) => void
+    onMergedUpdate: (merged: AppState) => void
   ): Promise<boolean> {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.notifyStatus('offline')
+      return false
+    }
+
     let remoteRaw: unknown = null
     let pullError: string | null = null
 
-    const rpcRes = await client.rpc('get_household_by_code', { p_code: cleanCode })
-    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
-      remoteRaw = rpcRes.data[0]?.data ?? null
-    } else {
-      const fallback = await client
-        .from('households')
-        .select('data, updated_at')
-        .eq('code', cleanCode)
-        .maybeSingle()
-      if (fallback.error && rpcRes.error) {
-        pullError = rpcRes.error.message
-      } else if (fallback.data?.data) {
-        remoteRaw = fallback.data.data
+    try {
+      const rpcRes = await client.rpc('get_household_by_code', { p_code: cleanCode })
+      if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+        remoteRaw = rpcRes.data[0]?.data ?? null
+      } else {
+        const fallback = await client
+          .from('households')
+          .select('data, updated_at')
+          .eq('code', cleanCode)
+          .maybeSingle()
+        if (fallback.error && rpcRes.error) {
+          pullError = rpcRes.error.message
+        } else if (fallback.data?.data) {
+          remoteRaw = fallback.data.data
+        }
       }
+    } catch (err) {
+      pullError = err instanceof Error ? err.message : 'Verbindungsfehler'
     }
 
     if (this.disposed) return false
     if (pullError) {
-      onStatus('error', pullError)
+      if (isNetworkFailure(pullError)) {
+        this.notifyStatus('offline')
+      } else {
+        this.notifyStatus('error', pullError)
+      }
       return false
     }
 
@@ -280,52 +370,93 @@ export class HouseholdSyncClient {
 
     if (!remoteData) {
       // First device creating this household in the cloud -> seed it immediately!
-      this.schedulePush(localState, 'Haushalt', onStatus)
+      this.schedulePush(localState, 'Haushalt')
       return true
     }
 
-    if (remoteData.updatedAt && remoteData.updatedAt === this.lastPushedTimestamp) {
+    if (
+      !this.pendingPush &&
+      remoteData.updatedAt &&
+      remoteData.updatedAt === this.lastPushedTimestamp
+    ) {
       return true
     }
 
     const merged = mergeAppStates(localState, remoteData)
-    const needsWriteBack = mergedDiffersFromRemote(merged, remoteData)
+    const needsWriteBack = this.pendingPush || mergedDiffersFromRemote(merged, remoteData)
     const finalMerged = needsWriteBack
       ? { ...merged, updatedAt: new Date().toISOString() }
       : merged
 
-    this.lastPushedTimestamp = finalMerged.updatedAt
+    if (!needsWriteBack) {
+      this.lastPushedTimestamp = finalMerged.updatedAt
+    }
     onMergedUpdate(finalMerged)
 
     // Write back converged state if local had offline edits missing on remote!
     if (needsWriteBack) {
-      this.schedulePush(finalMerged, 'Sync', onStatus)
+      this.schedulePush(finalMerged, 'Sync')
     }
     return true
+  }
+
+  async syncNow(): Promise<boolean> {
+    if (
+      this.disposed ||
+      !this.client ||
+      !this.activeCode ||
+      !this.getLocalStateRef ||
+      !this.onMergedUpdateRef
+    ) {
+      return false
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.notifyStatus('offline')
+      return false
+    }
+    const ok = await this.pullAndMerge(
+      this.client,
+      this.activeCode,
+      this.getLocalStateRef,
+      this.onMergedUpdateRef
+    )
+    if (ok && !this.disposed) {
+      this.ensureChannelSubscribed()
+      if (!this.pendingPush) {
+        this.notifyStatus('synced')
+      }
+    }
+    return ok
   }
 
   connect(
     code: string,
     getLocalState: () => AppState,
     onMergedUpdate: (merged: AppState) => void,
-    onStatus: (status: SyncStatus, error?: string) => void
+    onStatus: (status: SyncStatus, error?: string, pending?: boolean) => void
   ): void {
     this.disconnect()
     this.disposed = false
+    this.getLocalStateRef = getLocalState
+    this.onMergedUpdateRef = onMergedUpdate
+    this.onStatusRef = onStatus
+
     const cfg = getSupabaseConfig()
     if (!cfg) {
-      onStatus('local')
+      this.notifyStatus('local')
       return
     }
 
     const cleanCode = code.trim().toUpperCase()
     if (cleanCode.length < 8) {
-      onStatus('error', 'Haushalts-Code muss mindestens 8 Zeichen lang sein.')
+      this.notifyStatus('error', 'Haushalts-Code muss mindestens 8 Zeichen lang sein.')
       return
     }
 
     this.activeCode = cleanCode
-    onStatus('connecting')
+    this.notifyStatus(
+      typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'connecting'
+    )
 
     void import('@supabase/supabase-js')
       .then(async ({ createClient }) => {
@@ -335,110 +466,121 @@ export class HouseholdSyncClient {
         })
         this.client = client
 
-        // 1. Initial pull + convergence write-back
-        const ok = await this.pullAndMerge(
-          client,
-          cleanCode,
-          getLocalState,
-          onMergedUpdate,
-          onStatus
-        )
-        if (!ok || this.disposed) return
-        onStatus('synced')
-
-        // 2. Private code-scoped Broadcast channel (works with revoked direct table SELECT & avoids WS size limits)
-        this.channel = client
-          .channel(`speisekorb-sync-${cleanCode}`, {
-            config: { broadcast: { self: false } },
-          })
-          .on('broadcast', { event: 'household_sync' }, (msg) => {
-            if (this.disposed) return
-            const ts = (msg?.payload as { updatedAt?: string } | undefined)?.updatedAt
-            if (ts && ts === this.lastPushedTimestamp) return
-            void this.pullAndMerge(client, cleanCode, getLocalState, onMergedUpdate, onStatus).then(
-              (pulled) => {
-                if (pulled && !this.disposed) onStatus('synced')
-              }
-            )
-          })
-          .subscribe((status) => {
-            if (this.disposed) return
-            if (status === 'SUBSCRIBED') onStatus('synced')
-            else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onStatus('offline')
-          })
-
-        // 3. Refresh immediately when unlocking phone in the supermarket or regaining signal
+        // Attach wake/network listeners unconditionally so opening the app offline in a supermarket
+        // automatically recovers & flushes offline check-offs the moment reception returns!
         const handleWake = () => {
           if (this.disposed || document.visibilityState === 'hidden') return
-          void this.pullAndMerge(client, cleanCode, getLocalState, onMergedUpdate, onStatus).then(
-            (pulled) => {
-              if (pulled && !this.disposed) onStatus('synced')
-            }
-          )
+          void this.syncNow()
+        }
+        const handleOffline = () => {
+          if (this.disposed) return
+          this.notifyStatus('offline')
         }
         window.addEventListener('online', handleWake)
+        window.addEventListener('offline', handleOffline)
         document.addEventListener('visibilitychange', handleWake)
         this.cleanupListeners = () => {
           window.removeEventListener('online', handleWake)
+          window.removeEventListener('offline', handleOffline)
           document.removeEventListener('visibilitychange', handleWake)
+        }
+
+        // Initial pull + convergence write-back (if offline right now, stays ready for `online` event)
+        const ok = await this.pullAndMerge(client, cleanCode, getLocalState, onMergedUpdate)
+        if (!ok || this.disposed) return
+
+        this.ensureChannelSubscribed()
+        if (!this.pendingPush) {
+          this.notifyStatus('synced')
         }
       })
       .catch((err) => {
         if (this.disposed) return
-        onStatus('error', err instanceof Error ? err.message : 'Verbindungsfehler')
+        const msg = err instanceof Error ? err.message : 'Verbindungsfehler'
+        this.notifyStatus(isNetworkFailure(msg) ? 'offline' : 'error', msg)
       })
   }
 
-  schedulePush(state: AppState, actorName?: string, onStatus?: (status: SyncStatus) => void): void {
-    if (!this.client || !this.activeCode) return
+  schedulePush(
+    state: AppState,
+    actorName?: string,
+    onStatus?: (status: SyncStatus, error?: string, pending?: boolean) => void
+  ): void {
+    if (onStatus) this.onStatusRef = onStatus
+    if (!this.activeCode) return
+
+    this.pendingPush = true
     if (this.pushTimer) window.clearTimeout(this.pushTimer)
+
+    if (!this.client || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      this.notifyStatus('offline')
+      return
+    }
 
     const code = this.activeCode
     const client = this.client
 
     this.pushTimer = window.setTimeout(async () => {
       if (this.disposed) return
-      this.lastPushedTimestamp = state.updatedAt
-      const actor = actorName ?? 'Haushalt'
-
-      // Primary path: hardened SECURITY DEFINER RPC
-      const rpcRes = await client.rpc('upsert_household_by_code', {
-        p_code: code,
-        p_data: state,
-        p_updated_at: state.updatedAt,
-        p_updated_by: actor,
-      })
-
-      let pushFailed = Boolean(rpcRes.error)
-
-      // Legacy fallback if user has not re-run updated supabase/schema.sql yet
-      if (rpcRes.error) {
-        const legacyRes = await client.from('households').upsert(
-          {
-            code,
-            data: state,
-            updated_at: state.updatedAt,
-            updated_by: actor,
-          },
-          { onConflict: 'code' }
-        )
-        pushFailed = Boolean(legacyRes.error)
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        this.pendingPush = true
+        this.notifyStatus('offline')
+        return
       }
 
+      const actor = actorName ?? 'Haushalt'
+      let pushFailed = false
+
+      try {
+        // Primary path: hardened SECURITY DEFINER RPC
+        const rpcRes = await client.rpc('upsert_household_by_code', {
+          p_code: code,
+          p_data: state,
+          p_updated_at: state.updatedAt,
+          p_updated_by: actor,
+        })
+
+        pushFailed = Boolean(rpcRes.error)
+
+        // Legacy fallback if user has not re-run updated supabase/schema.sql yet
+        if (rpcRes.error) {
+          const legacyRes = await client.from('households').upsert(
+            {
+              code,
+              data: state,
+              updated_at: state.updatedAt,
+              updated_by: actor,
+            },
+            { onConflict: 'code' }
+          )
+          pushFailed = Boolean(legacyRes.error)
+        }
+      } catch {
+        pushFailed = true
+      }
+
+      if (this.disposed) return
+
       if (!pushFailed) {
+        this.pendingPush = false
+        this.lastPushedTimestamp = state.updatedAt
+        this.ensureChannelSubscribed()
         void this.channel?.send({
           type: 'broadcast',
           event: 'household_sync',
           payload: { updatedAt: state.updatedAt, actor },
         })
+        this.notifyStatus('synced')
+      } else {
+        this.pendingPush = true
+        this.notifyStatus('offline')
       }
-
-      onStatus?.(pushFailed ? 'offline' : 'synced')
     }, 320)
   }
 
   disconnect(): void {
     this.disposed = true
+    this.pendingPush = false
     if (this.cleanupListeners) {
       this.cleanupListeners()
       this.cleanupListeners = null

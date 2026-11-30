@@ -18,10 +18,17 @@ import type {
   NutritionLabel,
   PantryInventory,
   PlannedMeal,
+  PurchaseRecord,
   Recipe,
+  ShoppingItem,
 } from '../types'
 import { secureRandomIndex } from '../utils/id'
-import { normalizeKey } from '../utils/ingredients'
+import {
+  buildCanonicalKeySet,
+  normalizeKey,
+  resolveCanonicalCatalogKey,
+} from '../utils/ingredients'
+import { getRecentlyBoughtItems } from '../utils/tracker'
 import { DishCover } from './DishCover'
 
 const NUTRITION_EMOJI: Record<NutritionLabel, string> = {
@@ -43,6 +50,8 @@ interface DishOverviewProps {
   recipes: Recipe[]
   plannedMeals: PlannedMeal[]
   pantry: PantryInventory
+  purchaseHistory?: PurchaseRecord[]
+  shoppingItems?: ShoppingItem[]
   votes: Record<string, string[]>
   members: HouseholdMember[]
   currentMemberId: string
@@ -84,6 +93,8 @@ export function DishOverview({
   recipes,
   plannedMeals,
   pantry,
+  purchaseHistory = [],
+  shoppingItems = [],
   votes,
   members,
   currentMemberId,
@@ -101,10 +112,12 @@ export function DishOverview({
   const [filter, setFilter] = useState<FilterId>('all')
 
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
-  const allPantrySet = useMemo(
-    () => new Set([...pantry.dryStapleKeys, ...pantry.fridgeKeys]),
-    [pantry]
-  )
+  const allPantrySet = useMemo(() => {
+    const recentKeys = getRecentlyBoughtItems(purchaseHistory, shoppingItems, pantry, {
+      maxAgeDays: 7,
+    }).map((r) => r.normalizedKey)
+    return buildCanonicalKeySet([...pantry.dryStapleKeys, ...pantry.fridgeKeys, ...recentKeys])
+  }, [pantry, purchaseHistory, shoppingItems])
 
   const plannedByRecipe = useMemo(() => {
     const map = new Map<string, PlannedMeal[]>()
@@ -121,7 +134,10 @@ export function DishOverview({
     const map = new Map<string, { have: number; total: number; ratio: number }>()
     for (const r of recipes) {
       const total = Math.max(1, r.ingredients.length)
-      const have = r.ingredients.filter((ing) => allPantrySet.has(normalizeKey(ing.name))).length
+      const have = r.ingredients.filter((ing) => {
+        const k = normalizeKey(ing.name)
+        return allPantrySet.has(k) || allPantrySet.has(resolveCanonicalCatalogKey(k))
+      }).length
       map.set(r.id, { have, total, ratio: have / total })
     }
     return map

@@ -184,6 +184,118 @@ export function getRecentUniquePurchases(
   return result
 }
 
+export interface RecentBoughtItem {
+  normalizedKey: string
+  itemName: string
+  category: PurchaseRecord['category']
+  icon: string
+  purchasedAt: string
+  daysAgo: number
+  source: 'cart' | 'history'
+  isPerishable: boolean
+}
+
+const NON_KITCHEN_CATEGORIES = new Set<PurchaseRecord['category']>(['household', 'drinks'])
+const PERISHABLE_CATEGORIES = new Set<PurchaseRecord['category']>([
+  'produce',
+  'meat',
+  'dairy',
+  'bakery',
+])
+
+/**
+ * Unifies freshly checked-off cart items ("Im Wagen") and recently completed purchases / receipt scans
+ * (within `maxAgeDays`, default 7 days) so Kitchen recipe suggestions immediately reflect what you just bought —
+ * without mutating `purchaseHistory` prematurely and while respecting pantry consumption timestamps.
+ */
+export function getRecentlyBoughtItems(
+  history: PurchaseRecord[],
+  currentShoppingItems: ShoppingItem[],
+  pantry?: PantryInventory,
+  options: { maxAgeDays?: number; cartMaxAgeDays?: number; now?: Date } = {}
+): RecentBoughtItem[] {
+  const { maxAgeDays = 7, cartMaxAgeDays = 2, now = new Date() } = options
+  const nowMs = now.getTime()
+  const fridgeSet = new Set(pantry?.fridgeKeys ?? [])
+  const drySet = new Set(pantry?.dryStapleKeys ?? [])
+  const tsMap = pantry?.itemTimestamps ?? {}
+
+  const openListKeys = new Set(
+    currentShoppingItems.filter((i) => !i.deletedAt && !i.checked).map((i) => i.normalizedKey)
+  )
+
+  const byKey = new Map<string, RecentBoughtItem>()
+
+  const upsert = (candidate: RecentBoughtItem) => {
+    const existing = byKey.get(candidate.normalizedKey)
+    if (
+      !existing ||
+      candidate.purchasedAt > existing.purchasedAt ||
+      (candidate.purchasedAt === existing.purchasedAt && candidate.source === 'cart')
+    ) {
+      byKey.set(candidate.normalizedKey, candidate)
+    }
+  }
+
+  // 1. Freshly checked-off edible items currently in cart ("Im Wagen")
+  for (const item of currentShoppingItems) {
+    if (item.deletedAt || !item.checked) continue
+    if (NON_KITCHEN_CATEGORIES.has(item.category)) continue
+    const tsIso = item.checkedAt ?? item.updatedAt
+    const tsMs = new Date(tsIso).getTime()
+    if (!Number.isFinite(tsMs)) continue
+    const daysAgo = Math.max(0, (nowMs - tsMs) / MS_PER_DAY)
+    if (daysAgo > cartMaxAgeDays) continue
+
+    upsert({
+      normalizedKey: item.normalizedKey,
+      itemName: item.name,
+      category: item.category,
+      icon: item.icon,
+      purchasedAt: tsIso,
+      daysAgo: Math.round(daysAgo * 10) / 10,
+      source: 'cart',
+      isPerishable: PERISHABLE_CATEGORIES.has(item.category),
+    })
+  }
+
+  // 2. Recent purchases from completed trips & scanned Kassenbons
+  for (const rec of history) {
+    if (NON_KITCHEN_CATEGORIES.has(rec.category)) continue
+    if (openListKeys.has(rec.normalizedKey)) continue
+
+    const tsMs = new Date(rec.purchasedAt).getTime()
+    if (!Number.isFinite(tsMs)) continue
+    const daysAgo = Math.max(0, (nowMs - tsMs) / MS_PER_DAY)
+    if (daysAgo > maxAgeDays) continue
+
+    // If the user explicitly consumed or removed this item from Kitchen AFTER buying it, respect that!
+    const inPantry = fridgeSet.has(rec.normalizedKey) || drySet.has(rec.normalizedKey)
+    if (!inPantry) {
+      const fridgeTs = tsMap[`fridge:${rec.normalizedKey}`]
+      const dryTs = tsMap[`dry:${rec.normalizedKey}`]
+      const latestPantryAction =
+        fridgeTs && dryTs ? (fridgeTs > dryTs ? fridgeTs : dryTs) : (fridgeTs ?? dryTs)
+      if (latestPantryAction && latestPantryAction > rec.purchasedAt) {
+        continue
+      }
+    }
+
+    upsert({
+      normalizedKey: rec.normalizedKey,
+      itemName: rec.itemName,
+      category: rec.category,
+      icon: rec.icon,
+      purchasedAt: rec.purchasedAt,
+      daysAgo: Math.round(daysAgo * 10) / 10,
+      source: 'history',
+      isPerishable: PERISHABLE_CATEGORIES.has(rec.category),
+    })
+  }
+
+  return Array.from(byKey.values()).sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt))
+}
+
 export interface BasicAddSuggestion {
   normalizedKey: string
   itemName: string

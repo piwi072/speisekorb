@@ -23,36 +23,114 @@ export function normalizeKey(name: string): string {
     .replace(/^-+|-+$/g, '')
 }
 
+export interface CatalogIndexEntry {
+  item: CatalogItem
+  normKey: string
+  lowerName: string
+  keywordsLower: string[]
+  keywordsNorm: string[]
+}
+
+const CATALOG_INDEX: CatalogIndexEntry[] = []
+const CATALOG_ENTRY_MAP = new WeakMap<CatalogItem, CatalogIndexEntry>()
+const CATALOG_BY_NAME_NORM = new Map<string, CatalogItem>()
+const CATALOG_BY_EXACT_NORM = new Map<string, CatalogItem>()
+const CATALOG_BY_EXACT_LOWER = new Map<string, CatalogItem>()
+
+for (const item of GROCERY_CATALOG) {
+  const lowerName = item.name.toLowerCase()
+  const normKey = normalizeKey(item.name)
+  const keywordsLower = (item.keywords ?? []).map((kw) => kw.toLowerCase())
+  const keywordsNorm = (item.keywords ?? []).map((kw) => normalizeKey(kw))
+  const entry: CatalogIndexEntry = { item, normKey, lowerName, keywordsLower, keywordsNorm }
+  CATALOG_INDEX.push(entry)
+  CATALOG_ENTRY_MAP.set(item, entry)
+
+  if (!CATALOG_BY_NAME_NORM.has(normKey)) {
+    CATALOG_BY_NAME_NORM.set(normKey, item)
+  }
+  if (!CATALOG_BY_EXACT_NORM.has(normKey)) {
+    CATALOG_BY_EXACT_NORM.set(normKey, item)
+  }
+  if (!CATALOG_BY_EXACT_LOWER.has(lowerName)) {
+    CATALOG_BY_EXACT_LOWER.set(lowerName, item)
+  }
+  for (let i = 0; i < keywordsLower.length; i++) {
+    if (!CATALOG_BY_EXACT_LOWER.has(keywordsLower[i])) {
+      CATALOG_BY_EXACT_LOWER.set(keywordsLower[i], item)
+    }
+    if (!CATALOG_BY_EXACT_NORM.has(keywordsNorm[i])) {
+      CATALOG_BY_EXACT_NORM.set(keywordsNorm[i], item)
+    }
+  }
+}
+
+export const CATALOG_SEARCH_INDEX: readonly CatalogIndexEntry[] = CATALOG_INDEX
+
+export function getCatalogItemByNormKey(normKey: string): CatalogItem | undefined {
+  return CATALOG_BY_NAME_NORM.get(normKey)
+}
+
+/**
+ * Resolves exact German catalog synonyms (e.g. "lachs" -> "lachsfilet", "karotten" -> "moehren",
+ * "haehnchen" -> "haehnchenbrust") in O(1) while leaving non-catalog/custom keys untouched.
+ */
+export function resolveCanonicalCatalogKey(nameOrKey: string): string {
+  const norm = normalizeKey(nameOrKey)
+  if (!norm) return ''
+  const exact = CATALOG_BY_EXACT_NORM.get(norm)
+  if (!exact) return norm
+  return CATALOG_ENTRY_MAP.get(exact)?.normKey ?? norm
+}
+
+export function buildCanonicalKeySet(keys: Iterable<string>): Set<string> {
+  const set = new Set<string>()
+  for (const k of keys) {
+    if (!k) continue
+    set.add(k)
+    const canonical = resolveCanonicalCatalogKey(k)
+    if (canonical) set.add(canonical)
+  }
+  return set
+}
+
 export function lookupCatalogItem(name: string): CatalogItem | undefined {
   const clean = name.toLowerCase().trim()
   if (!clean) return undefined
   const norm = normalizeKey(name)
 
-  // 1. Exact name or exact keyword match
-  const exact = GROCERY_CATALOG.find(
-    (c) =>
-      normalizeKey(c.name) === norm ||
-      c.name.toLowerCase() === clean ||
-      c.keywords?.some((kw) => kw === clean || normalizeKey(kw) === norm)
-  )
+  // 1. O(1) exact name or exact keyword match
+  const exact = CATALOG_BY_EXACT_LOWER.get(clean) ?? CATALOG_BY_EXACT_NORM.get(norm)
   if (exact) return exact
 
   // 2. Clean singular/plural or word-boundary match (never match 1-2 char substrings like "ei" in "reis")
   if (clean.length < 3) return undefined
-  return GROCERY_CATALOG.find((c) => {
-    const cLower = c.name.toLowerCase()
-    if (clean.length >= 4 && cLower.includes(clean)) return true
-    if (cLower.length >= 4 && clean.includes(cLower)) return true
-    return c.keywords?.some(
-      (kw) => (kw.length >= 4 && clean.includes(kw)) || (clean.length >= 4 && kw.includes(clean))
-    )
-  })
+  for (const entry of CATALOG_INDEX) {
+    const cLower = entry.lowerName
+    if (clean.length >= 4 && cLower.includes(clean)) return entry.item
+    if (cLower.length >= 4 && clean.includes(cLower)) return entry.item
+    for (const kw of entry.keywordsLower) {
+      if ((kw.length >= 4 && clean.includes(kw)) || (clean.length >= 4 && kw.includes(clean))) {
+        return entry.item
+      }
+    }
+  }
+  return undefined
 }
 
 export function isExactCatalogMatch(name: string, catalog?: CatalogItem): boolean {
   if (!catalog) return false
   const clean = name.toLowerCase().trim()
   const norm = normalizeKey(name)
+  const indexed = CATALOG_ENTRY_MAP.get(catalog)
+  if (indexed) {
+    return (
+      indexed.normKey === norm ||
+      indexed.lowerName === clean ||
+      indexed.keywordsLower.includes(clean) ||
+      indexed.keywordsNorm.includes(norm)
+    )
+  }
   return (
     normalizeKey(catalog.name) === norm ||
     catalog.name.toLowerCase() === clean ||
@@ -202,9 +280,9 @@ export function buildSyncedShoppingList(
   existingItems: ShoppingItem[],
   dismissedAutoKeys: string[]
 ): ShoppingItem[] {
-  const drySet = new Set(pantry.dryStapleKeys)
-  const fridgeSet = new Set(pantry.fridgeKeys)
-  const dismissedSet = new Set(dismissedAutoKeys)
+  const drySet = buildCanonicalKeySet(pantry.dryStapleKeys)
+  const fridgeSet = buildCanonicalKeySet(pantry.fridgeKeys)
+  const dismissedSet = buildCanonicalKeySet(dismissedAutoKeys)
   const recipeMap = new Map(recipes.filter((r) => !r.deletedAt).map((r) => [r.id, r]))
   const nowIso = new Date().toISOString()
 
@@ -240,19 +318,20 @@ export function buildSyncedShoppingList(
     if (meal.deletedAt || meal.cooked || meal.isLeftover) continue
     const recipe = recipeMap.get(meal.recipeId)
     if (!recipe) continue
-    const mealOwnedSet = new Set(meal.ownedIngredientKeys ?? [])
+    const mealOwnedSet = buildCanonicalKeySet(meal.ownedIngredientKeys ?? [])
     const factor = meal.servings / Math.max(1, recipe.defaultServings)
 
     for (const ing of recipe.ingredients) {
       const key = normalizeKey(ing.name)
+      const canonicalKey = resolveCanonicalCatalogKey(key)
       // User ticked "Hab ich für dieses Gericht noch da" (e.g. Nudeln, Reis, Zwiebeln)
-      if (mealOwnedSet.has(key)) continue
+      if (mealOwnedSet.has(key) || mealOwnedSet.has(canonicalKey)) continue
 
       const meta = inferItemMeta(ing.name, ing.category)
       const longLasting = Boolean(meta.catalog?.longLasting || (ing.category || meta.category) === 'spices')
 
       // Learned spices / long-lasting basics currently in stock -> skip!
-      if (drySet.has(key)) continue
+      if (drySet.has(key) || drySet.has(canonicalKey)) continue
 
       const scaledAmount = ing.amount * factor
       const converted = convertToPackBase(scaledAmount, ing.unit, meta.catalog?.pack)
@@ -298,10 +377,11 @@ export function buildSyncedShoppingList(
 
   // 3. Merge recipe requirements (combining with any existing manual/staple item!)
   for (const [key, need] of recipeNeed.entries()) {
+    const canonicalKey = resolveCanonicalCatalogKey(key)
     const manualItem = resultByKey.get(key)
     const prevAuto = existingByKey.get(key)
 
-    if (!manualItem && dismissedSet.has(key)) {
+    if (!manualItem && (dismissedSet.has(key) || dismissedSet.has(canonicalKey))) {
       continue
     }
 
@@ -347,7 +427,7 @@ export function buildSyncedShoppingList(
     let fridgeReduced = false
 
     // If the item is currently in the Kühlschrank (e.g. Butter ist da!) and NOT manually requested:
-    if (fridgeSet.has(key) && !manualItem) {
+    if ((fridgeSet.has(key) || fridgeSet.has(canonicalKey)) && !manualItem) {
       if (pack?.pantryCoversUpTo && need.baseUnit === pack.baseUnit) {
         if (effectiveBaseNeeded <= pack.pantryCoversUpTo) {
           continue
@@ -451,19 +531,3 @@ export function buildSyncedShoppingList(
 
   return [...Array.from(resultByKey.values()), ...tombstones]
 }
-
-export {
-  buildDynamicFridgeRecipe,
-  compressImageFile,
-  detectFridgeItemsWithGemini,
-  matchRecipesToKitchen,
-  type KitchenRecipeMatch,
-} from './kitchenMatcher'
-export {
-  importRecipeFromImage,
-  importRecipeFromTextSmart,
-  importRecipeFromUrl,
-  parseIngredientLine,
-  parseRecipeFromText,
-  type ImportedRecipeDraft,
-} from './recipeImport'

@@ -213,7 +213,7 @@ export function HouseholdHub({
         </div>
 
         <div className="page-head-actions">
-          <span className="tier-tag">v3.1</span>
+          <span className="tier-tag">v3.2</span>
           <button
             type="button"
             id="btn-theme-toggle"
@@ -348,7 +348,11 @@ export function HouseholdHub({
                 ? 'Live'
                 : syncStatus === 'connecting'
                   ? 'Verbindet…'
-                  : 'Lokal'}
+                  : syncStatus === 'offline'
+                    ? 'Offline'
+                    : syncStatus === 'error'
+                      ? 'Fehler'
+                      : 'Lokal'}
             </span>
           </div>
 

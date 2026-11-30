@@ -24,16 +24,30 @@ import {
   resolveAisleOrder,
 } from '../utils/exportShare'
 import { GEMINI_MODELS, sanitizeGeminiRecipe } from '../utils/gemini'
-import { buildSyncedShoppingList, inferItemMeta, normalizeKey } from '../utils/ingredients'
+import {
+  buildSyncedShoppingList,
+  getCatalogItemByNormKey,
+  inferItemMeta,
+  lookupCatalogItem,
+  normalizeKey,
+} from '../utils/ingredients'
+import { buildDynamicFridgeRecipe, matchRecipesToKitchen } from '../utils/kitchenMatcher'
 import { mergeAppStates, mergedDiffersFromRemote } from '../utils/merge'
 import { migrateAppState, parseBackupJson, serializeBackup } from '../utils/migrate'
 import { sanitizeReceiptExtraction } from '../utils/receipt'
 import { extractRecipeFromJsonLd, parseIngredientLine, parseRecipeFromText } from '../utils/recipeImport'
 import { parseQuickAddEntries } from '../utils/smartItemMeta'
-import { generateHouseholdCode, loadActiveTab, saveActiveTab } from '../utils/sync'
+import {
+  generateHouseholdCode,
+  loadActiveTab,
+  loadShoppingUiPrefs,
+  saveActiveTab,
+  saveShoppingUiPrefs,
+} from '../utils/sync'
 import {
   computeConsumptionInsights,
   createSamplePurchaseHistory,
+  getRecentlyBoughtItems,
   getRecentUniquePurchases,
   getWeeklyBasicsRecommendations,
 } from '../utils/tracker'
@@ -813,3 +827,453 @@ describe('Speisekorb v2.3 — Import, Templates, Tracker & Backup', () => {
     expect(syncedCustom?.defaultUnit).toBe('Pack.')
   })
 })
+
+describe('Speisekorb v3.2 — speisekorb_state_v2 Migrations & Backup Integrity', () => {
+  it('migrates legacy v1 payloads cleanly to v2, rebuilds shopping items, clamps settings, and populates missing defaults', () => {
+    const legacyV1 = {
+      version: 1,
+      household: {
+        name: 'Alte WG',
+        code: 'wg-legacy99',
+        members: [],
+      },
+      settings: {
+        peopleCount: 42,
+        daysCount: -2,
+        planLayout: 'invalid',
+        mealMode: 'three_meals',
+        budgetEnabled: true,
+        weeklyBudget: 2,
+        budgetTier: 'basic',
+        supermarket: 'unknown-chain',
+      },
+      plannedMeals: [
+        {
+          id: 'p-legacy-1',
+          recipeId: 'spaghetti-bolognese',
+          dayIndex: 0,
+          slot: 'main',
+          servings: 4,
+          updatedAt: '2026-01-10T10:00:00.000Z',
+        },
+      ],
+      shoppingItems: [
+        {
+          id: 'manual-init-2',
+          name: 'Küchenrolle',
+          normalizedKey: 'kuechenrolle',
+          amount: 1,
+          unit: 'Pack.',
+          category: 'household',
+          store: 'drogerie',
+          checked: false,
+          sourceRecipes: [],
+          sourceType: 'staple',
+          isManual: true,
+          icon: '🧻',
+          updatedAt: '2026-01-10T10:00:00.000Z',
+        },
+      ],
+      pantry: {
+        dryStapleKeys: ['salz'],
+        fridgeKeys: ['butter'],
+      },
+      purchaseHistory: Array.from({ length: 650 }, (_, i) => ({
+        id: `h-${i}`,
+        itemName: 'Milch',
+        normalizedKey: 'milch',
+        category: 'dairy',
+        icon: '🥛',
+        quantity: 1,
+        sourceType: 'staple',
+        purchasedAt: new Date(Date.UTC(2026, 0, 1) + i * 3600_000).toISOString(),
+      })),
+      spendHistory: Array.from({ length: 80 }, (_, i) => ({
+        id: `s-${i}`,
+        date: new Date(Date.UTC(2026, 0, 1) + i * 86400_000).toISOString(),
+        amount: 25,
+        store: 'rewe',
+        itemCount: 8,
+      })),
+    }
+
+    const migrated = migrateAppState(legacyV1)!
+    expect(migrated).not.toBeNull()
+    expect(migrated.version).toBe(2)
+    expect(migrated.household.code).toBe('WG-LEGACY99')
+    expect(migrated.household.members).toHaveLength(1)
+    expect(migrated.settings.peopleCount).toBe(12)
+    expect(migrated.settings.daysCount).toBe(1)
+    expect(migrated.settings.planLayout).toBe('flexible')
+    expect(migrated.settings.mealMode).toBe('three_meals')
+    expect(migrated.settings.weeklyBudget).toBe(10)
+    expect(migrated.settings.supermarket).toBe('rewe')
+    expect(migrated.pantry.itemTimestamps).toEqual({})
+    expect(migrated.customItems).toEqual([])
+    expect(migrated.weekTemplates.length).toBeGreaterThan(0)
+    expect(migrated.purchaseHistory).toHaveLength(600)
+    expect(migrated.spendHistory).toHaveLength(60)
+    // v1 migration rebuilt recipe auto items AND migrated Küchenrolle to supermarket
+    expect(migrated.shoppingItems.some((i) => i.normalizedKey === 'spaghetti')).toBe(true)
+    expect(migrated.shoppingItems.find((i) => i.id === 'manual-init-2')?.store).toBe('supermarket')
+  })
+
+  it('preserves user-edited starter recipes while rejecting corrupt or incomplete backup payloads', () => {
+    const base = createInitialState('KORB-MIGR22')
+    const editedBolo = {
+      ...base.recipes.find((r) => r.id === 'spaghetti-bolognese')!,
+      tags: ['Pasta', 'Süß'],
+      familyNote: 'Immer mit extra Knoblauch',
+      updatedAt: '2026-10-01T12:00:00.000Z',
+    }
+    const stateWithEditedStarter = {
+      ...base,
+      recipes: base.recipes.map((r) => (r.id === 'spaghetti-bolognese' ? editedBolo : r)),
+    }
+
+    const envelope = serializeBackup(stateWithEditedStarter)
+    const restored = parseBackupJson(envelope)
+    const bolo = restored.recipes.find((r) => r.id === 'spaghetti-bolognese')!
+    expect(bolo.familyNote).toBe('Immer mit extra Knoblauch')
+    expect(bolo.tags).toEqual(['Pasta', 'Süß'])
+
+    expect(migrateAppState({})).toBeNull()
+    expect(migrateAppState({ household: { name: 'X' } })).toBeNull()
+    expect(() => parseBackupJson('{not valid json')).toThrow('Ungültige JSON-Datei.')
+    expect(() => parseBackupJson('{"foo":"bar"}')).toThrow('kein gültiges Speisekorb-Backup')
+  })
+})
+
+describe('Speisekorb v3.2 — Advanced CRDT Merge & Offline Convergence', () => {
+  it('converges deterministically in both directions across concurrent shopping, basics, collections & templates edits', () => {
+    const t0 = '2026-11-28T09:00:00.000Z'
+    const t1 = '2026-12-01T10:00:00.000Z'
+    const t2 = '2026-12-01T10:05:00.000Z'
+
+    const rawBase = createInitialState('KORB-CRDT32')
+    const base = {
+      ...rawBase,
+      updatedAt: t0,
+      shoppingItems: rawBase.shoppingItems.map((i) => ({ ...i, updatedAt: t0 })),
+      plannedMeals: rawBase.plannedMeals.map((m) => ({ ...m, updatedAt: t0 })),
+    }
+    const phoneA = structuredClone(base)
+    const phoneB = structuredClone(base)
+
+    // Phone A checks off Frischkäse and adds a vote
+    const fk = phoneA.shoppingItems.find((i) => i.normalizedKey === 'frischkaese')!
+    phoneA.shoppingItems = phoneA.shoppingItems.map((i) =>
+      i.id === fk.id ? { ...i, checked: true, checkedAt: t1, updatedAt: t1 } : i
+    )
+    phoneA.votes = { ...phoneA.votes, 'ofengemuese-feta': ['m1'] }
+    phoneA.updatedAt = t1
+
+    // Phone B adds a custom collection and edits Küchenrolle amount
+    const kr = phoneB.shoppingItems.find((i) => i.normalizedKey === 'kuechenrolle')!
+    phoneB.shoppingItems = phoneB.shoppingItems.map((i) =>
+      i.id === kr.id ? { ...i, amount: 2, displayAmount: '2 Pack.', updatedAt: t2 } : i
+    )
+    phoneB.basicCollections = [
+      {
+        id: 'col-grill',
+        name: 'Grillabend',
+        description: '2 Basics',
+        emoji: '🔥',
+        items: [{ name: 'Baguette', category: 'bakery', icon: '🥖', amount: 2, unit: 'Stk' }],
+        updatedAt: t2,
+      },
+      ...phoneB.basicCollections,
+    ]
+    phoneB.updatedAt = t2
+
+    const mergedAB = mergeAppStates(phoneA, phoneB)
+    const mergedBA = mergeAppStates(phoneB, phoneA)
+
+    expect(mergedAB.shoppingItems.find((i) => i.id === fk.id)?.checked).toBe(true)
+    expect(mergedBA.shoppingItems.find((i) => i.id === fk.id)?.checked).toBe(true)
+    expect(mergedAB.shoppingItems.find((i) => i.id === kr.id)?.amount).toBe(2)
+    expect(mergedBA.shoppingItems.find((i) => i.id === kr.id)?.amount).toBe(2)
+    expect(mergedAB.basicCollections.some((c) => c.id === 'col-grill')).toBe(true)
+    expect(mergedBA.basicCollections.some((c) => c.id === 'col-grill')).toBe(true)
+    expect(mergedAB.votes['ofengemuese-feta']).toEqual(['m1'])
+    expect(mergedBA.votes['ofengemuese-feta']).toEqual(['m1'])
+
+    // Order-independent convergence check: AB and BA must have identical fingerprints!
+    expect(mergedDiffersFromRemote(mergedAB, mergedBA)).toBe(false)
+    expect(mergedDiffersFromRemote(mergedAB, phoneB)).toBe(true)
+  })
+
+  it('prevents stale offline dismissedAutoKeys from swallowing newly replanned meals and resolves tombstone ties safely', () => {
+    const t0 = '2026-11-28T08:00:00.000Z'
+    const t1 = '2026-11-28T09:00:00.000Z'
+    const t2 = '2026-11-29T10:00:00.000Z'
+    const oldTombstone = '2026-10-01T10:00:00.000Z'
+
+    const base = { ...createInitialState('KORB-DISM32'), updatedAt: t0, plannedMeals: [], shoppingItems: [] }
+
+    // Phone A (older offline state at t1) still had 'spaghetti' dismissed from last week + a >14d old tombstone
+    const phoneA = {
+      ...structuredClone(base),
+      updatedAt: t1,
+      dismissedAutoKeys: ['spaghetti'],
+      shoppingItems: [
+        {
+          id: 'manual-old-tomb',
+          name: 'Alt',
+          normalizedKey: 'alt',
+          category: 'pantry' as const,
+          store: 'supermarket' as const,
+          checked: false,
+          sourceRecipes: [],
+          sourceType: 'manual' as const,
+          isManual: true,
+          icon: '📦',
+          updatedAt: oldTombstone,
+          deletedAt: oldTombstone,
+        },
+      ],
+    }
+
+    // Phone B at t2 plans Spaghetti Bolognese fresh (dismissedAutoKeys cleared for its ingredients)
+    const phoneB = {
+      ...applySavePlanFromDetail(
+        structuredClone(base),
+        { recipeId: 'spaghetti-bolognese', servings: 4, dayIndex: 0, slot: 'main', note: '' },
+        'Person 1',
+        t2
+      ),
+      updatedAt: t2,
+    }
+
+    const merged = mergeAppStates(phoneA, phoneB)
+    expect(merged.dismissedAutoKeys).not.toContain('spaghetti')
+    expect(merged.shoppingItems.some((i) => !i.deletedAt && i.normalizedKey === 'spaghetti')).toBe(
+      true
+    )
+    // >14 day tombstone pruned cleanly
+    expect(merged.shoppingItems.some((i) => i.id === 'manual-old-tomb')).toBe(false)
+
+    // Exact timestamp tie: tombstone wins over non-tombstone in both merge orders
+    const itemLive = {
+      id: 'tie-item',
+      name: 'Kaffee',
+      normalizedKey: 'kaffee',
+      category: 'pantry' as const,
+      store: 'supermarket' as const,
+      checked: false,
+      sourceRecipes: [],
+      sourceType: 'manual' as const,
+      isManual: true,
+      icon: '☕',
+      updatedAt: t2,
+    }
+    const itemDeleted = { ...itemLive, deletedAt: t2 }
+    const tieA = { ...structuredClone(base), updatedAt: t2, shoppingItems: [itemLive] }
+    const tieB = { ...structuredClone(base), updatedAt: t2, shoppingItems: [itemDeleted] }
+    expect(mergeAppStates(tieA, tieB).shoppingItems.find((i) => i.id === 'tie-item')?.deletedAt).toBe(t2)
+    expect(mergeAppStates(tieB, tieA).shoppingItems.find((i) => i.id === 'tie-item')?.deletedAt).toBe(t2)
+  })
+})
+
+describe('Speisekorb v3.2 — Purchase History, Receipt & Kitchen Matcher Integration', () => {
+  it('feeds freshly checked-off cart items and recent purchases directly into recipe matches & dynamic fridge ideas', () => {
+    const now = new Date('2026-11-30T14:00:00.000Z')
+    const oneHourAgo = '2026-11-30T13:00:00.000Z'
+    const twoDaysAgo = '2026-11-28T13:00:00.000Z'
+    const yesterday = '2026-11-29T18:00:00.000Z'
+
+    let state = createInitialState('KORB-FRESH32')
+    state = {
+      ...state,
+      plannedMeals: [],
+      shoppingItems: [],
+      purchaseHistory: [],
+      pantry: {
+        dryStapleKeys: ['salz', 'pfeffer', 'olivenoel'],
+        fridgeKeys: [],
+        itemTimestamps: {},
+        updatedAt: twoDaysAgo,
+      },
+    }
+
+    // 1. User checks off Lachs, Brokkoli & Toilettenpapier in the store ("Im Wagen") without completing yet
+    state = applyAddShoppingItem(state, { name: 'Lachs', sourceType: 'staple' }, 'Person 1', oneHourAgo).nextState
+    state = applyAddShoppingItem(state, { name: 'Brokkoli', sourceType: 'staple' }, 'Person 1', oneHourAgo).nextState
+    state = applyAddShoppingItem(state, { name: 'Toilettenpapier', sourceType: 'staple' }, 'Person 1', oneHourAgo).nextState
+    state = {
+      ...state,
+      shoppingItems: state.shoppingItems.map((i) => ({
+        ...i,
+        checked: true,
+        checkedAt: oneHourAgo,
+        updatedAt: oneHourAgo,
+      })),
+    }
+
+    // 2. Also add a 2-day-old purchase of Paprika that was ALREADY cooked/removed yesterday
+    state = {
+      ...state,
+      purchaseHistory: [
+        {
+          id: 'hist-paprika-old',
+          itemName: 'Paprika',
+          normalizedKey: 'paprika',
+          category: 'produce',
+          icon: '🫑',
+          quantity: 2,
+          unit: 'Stk',
+          sourceType: 'staple',
+          purchasedAt: twoDaysAgo,
+        },
+      ],
+      pantry: updatePantryWithTimestamps(state.pantry, { removeFridge: ['paprika'] }, yesterday),
+    }
+
+    const recent = getRecentlyBoughtItems(state.purchaseHistory, state.shoppingItems, state.pantry, {
+      now,
+    })
+    expect(recent.map((r) => r.normalizedKey)).toContain('lachs')
+    expect(recent.map((r) => r.normalizedKey)).toContain('brokkoli')
+    // Non-edible household items and already-consumed pantry items are cleanly excluded!
+    expect(recent.map((r) => r.normalizedKey)).not.toContain('toilettenpapier')
+    expect(recent.map((r) => r.normalizedKey)).not.toContain('paprika')
+
+    // 3. Kitchen matcher immediately boosts "Lachs mit Reis & Brokkoli" and highlights fresh buys!
+    const matches = matchRecipesToKitchen(state.recipes, state.pantry, ['leftovers'], {
+      purchaseHistory: state.purchaseHistory,
+      shoppingItems: state.shoppingItems,
+      now,
+    })
+    const salmonMatch = matches.find((m) => m.recipe.id === 'lachs-reis-brokkoli')!
+    expect(salmonMatch.haveRecentCount).toBeGreaterThanOrEqual(2)
+    expect(salmonMatch.reasons.some((r) => r.includes('Frisch:'))).toBe(true)
+    expect(matches[0].recipe.id).toBe('lachs-reis-brokkoli')
+
+    // 4. Dynamic fridge recipe also builds immediately from freshly checked items!
+    const dynamic = buildDynamicFridgeRecipe(state.pantry, ['leftovers'], 2, {
+      purchaseHistory: state.purchaseHistory,
+      shoppingItems: state.shoppingItems,
+      now,
+    })
+    expect(dynamic).not.toBeNull()
+    expect(dynamic?.title).toContain('Lachs')
+    expect(dynamic?.title).toContain('Brokkoli')
+  })
+
+  it('recognizes household customItems on scanned receipts, uses O(1) catalog index, and persists shopping UI prefs', () => {
+    const customItems = [
+      {
+        id: 'barista-haferdrink',
+        name: 'Barista Haferdrink',
+        icon: '🥛',
+        defaultAmount: 2,
+        defaultUnit: 'l' as const,
+        category: 'dairy' as const,
+        store: 'supermarket' as const,
+        updatedAt: '2026-11-30T10:00:00.000Z',
+      },
+    ]
+
+    const extracted = sanitizeReceiptExtraction(
+      {
+        store: 'REWE',
+        totalAmount: 12.5,
+        items: [{ rawLabel: 'OATLY BARISTA', name: 'Barista Haferdrink', quantity: 2 }],
+      },
+      [],
+      customItems
+    )
+    expect(extracted.items[0].name).toBe('Barista Haferdrink')
+    expect(extracted.items[0].category).toBe('dairy')
+    expect(extracted.items[0].unit).toBe('l')
+
+    // Pre-indexed catalog lookups match exact names & German synonyms accurately
+    expect(getCatalogItemByNormKey('frischkaese')?.name).toBe('Frischkäse')
+    expect(lookupCatalogItem('Karotten')?.name).toBe('Möhren')
+    expect(lookupCatalogItem('ei')).toBeUndefined()
+
+    // Shopping UI preferences (Laden-Modus + Listen-/Kachel-Ansicht) round-trip cleanly
+    saveShoppingUiPrefs({ viewMode: 'list', storeMode: true })
+    expect(loadShoppingUiPrefs()).toEqual({ viewMode: 'list', storeMode: true })
+    saveShoppingUiPrefs({ viewMode: 'tiles', storeMode: false })
+    expect(loadShoppingUiPrefs()).toEqual({ viewMode: 'tiles', storeMode: false })
+  })
+
+  it('keeps German catalog synonyms consistent across auto shopping list, quick-add pantry sync, and cooking', () => {
+    const t0 = '2026-11-30T10:00:00.000Z'
+    const t1 = '2026-11-30T10:05:00.000Z'
+    const t2 = '2026-11-30T10:10:00.000Z'
+
+    let state = createInitialState('KORB-SYNONYM')
+    state = {
+      ...state,
+      plannedMeals: [],
+      shoppingItems: [],
+      pantry: {
+        dryStapleKeys: ['salz', 'pfeffer', 'olivenoel'],
+        fridgeKeys: ['lachs', 'karotten'],
+        itemTimestamps: { lachs: t0, karotten: t0 },
+        updatedAt: t0,
+      },
+    }
+
+    // 1. Planning "Lachs mit Reis & Brokkoli" while "lachs" is in fridge suppresses duplicate "Lachsfilet"
+    const plannedMeal: PlannedMeal = {
+      id: 'plan-syn-1',
+      recipeId: 'lachs-reis-brokkoli',
+      dayIndex: 0,
+      slot: 'main',
+      servings: 2,
+      addedBy: 'Person 1',
+      cooked: false,
+      updatedAt: t0,
+    }
+    const synced = buildSyncedShoppingList(
+      [plannedMeal],
+      state.recipes,
+      state.pantry,
+      [],
+      []
+    )
+    expect(synced.some((i) => i.normalizedKey === 'lachsfilet')).toBe(false)
+    expect(synced.some((i) => i.normalizedKey === 'brokkoli')).toBe(true)
+
+    // 2. Cooking the planned meal with "Lachsfilet" consumes synonym "lachs" from fridgeKeys
+    const cookedState = applyToggleMealCooked(
+      { ...state, plannedMeals: [plannedMeal], shoppingItems: synced },
+      plannedMeal.id,
+      t1
+    )
+    expect(cookedState.pantry.fridgeKeys).not.toContain('lachs')
+    expect(cookedState.pantry.fridgeKeys).toContain('karotten')
+
+    // 3. Adding "Möhren" to shopping list removes synonym "karotten" from fridgeKeys
+    const afterAddMoehren = applyAddShoppingItem(
+      cookedState,
+      { name: 'Möhren', sourceType: 'staple' },
+      'Person 1',
+      t2
+    ).nextState
+    expect(afterAddMoehren.pantry.fridgeKeys).not.toContain('karotten')
+
+    // 4. Unchecking "Hab ich da" for "Lachsfilet" in plan detail removes synonym "lachs" from fridgeKeys
+    const afterPlanRemove = applySavePlanFromDetail(
+      state,
+      {
+        recipeId: 'lachs-reis-brokkoli',
+        servings: 2,
+        dayIndex: 1,
+        slot: 'main',
+        note: '',
+        fridgeKeysToRemove: ['lachsfilet'],
+      },
+      'Person 1',
+      t2
+    )
+    expect(afterPlanRemove.pantry.fridgeKeys).not.toContain('lachs')
+    expect(
+      afterPlanRemove.shoppingItems.some((i) => !i.deletedAt && i.normalizedKey === 'lachsfilet')
+    ).toBe(true)
+  })
+})
+

@@ -29,28 +29,44 @@ Deno.serve(async (req: Request) => {
     }
 
     const parsedTarget = new URL(targetUrl)
-    if (
-      parsedTarget.hostname === 'localhost' ||
-      parsedTarget.hostname.startsWith('127.') ||
-      parsedTarget.hostname.startsWith('10.') ||
-      parsedTarget.hostname.startsWith('192.168.')
-    ) {
+    const host = parsedTarget.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    const isPrivateHost =
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      /^(fc|fd|fe80)/i.test(host)
+
+    if (isPrivateHost) {
       return new Response(JSON.stringify({ error: 'Ziel nicht erlaubt' }), {
         status: 403,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
     }
 
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 8000)
+
     const upstream = await fetch(targetUrl, {
+      signal: controller.signal,
+      redirect: 'follow',
       headers: {
         'User-Agent':
-          'Mozilla/5.0 (compatible; SpeisekorbRecipeReader/3.0; +https://github.com/piwi072/speisekorb)',
+          'Mozilla/5.0 (compatible; SpeisekorbRecipeReader/3.2; +https://github.com/piwi072/speisekorb)',
         Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
         'Accept-Language': 'de-DE,de;q=0.9,en;q=0.7',
       },
     })
+    clearTimeout(timer)
 
-    const html = await upstream.text()
+    const rawText = await upstream.text()
+    const html = rawText.length > 2_000_000 ? rawText.slice(0, 2_000_000) : rawText
     return new Response(JSON.stringify({ ok: upstream.ok, status: upstream.status, html }), {
       status: 200,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   ChefHat,
+  ChevronDown,
+  ChevronUp,
   Clock,
   CopyPlus,
   ExternalLink,
@@ -30,7 +32,14 @@ import type {
 } from '../types'
 import { extractStepTimers, formatTimerCountdown, playTimerChime } from '../utils/cookingTimers'
 import { createId } from '../utils/id'
-import { formatAmount, inferItemMeta, isLongLastingIngredient, normalizeKey } from '../utils/ingredients'
+import {
+  buildCanonicalKeySet,
+  formatAmount,
+  inferItemMeta,
+  isLongLastingIngredient,
+  normalizeKey,
+  resolveCanonicalCatalogKey,
+} from '../utils/ingredients'
 import { sendLocalNotification } from '../utils/notifications'
 import { DishCover } from './DishCover'
 import { ItemIcon } from './ItemIcon'
@@ -115,15 +124,19 @@ export function DishDetailSheet({
   const [note, setNote] = useState(existingPlan?.note ?? '')
   const [editingFamilyNote, setEditingFamilyNote] = useState(false)
   const [familyNoteDraft, setFamilyNoteDraft] = useState(recipe.familyNote ?? '')
+  const [showCookIngredients, setShowCookIngredients] = useState(false)
 
   const [timers, setTimers] = useState<ActiveCookTimer[]>([])
   const [nowMs, setNowMs] = useState(() => Date.now())
   const rangIdsRef = useRef<Set<string>>(new Set())
 
-  const drySet = useMemo(() => new Set(pantry.dryStapleKeys), [pantry.dryStapleKeys])
-  const fridgeSet = useMemo(() => new Set(pantry.fridgeKeys), [pantry.fridgeKeys])
+  const drySet = useMemo(() => buildCanonicalKeySet(pantry.dryStapleKeys), [pantry.dryStapleKeys])
+  const fridgeSet = useMemo(() => buildCanonicalKeySet(pantry.fridgeKeys), [pantry.fridgeKeys])
   const onListSet = useMemo(
-    () => new Set(openShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)),
+    () =>
+      buildCanonicalKeySet(
+        openShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)
+      ),
     [openShoppingItems]
   )
   const [ownedKeys, setOwnedKeys] = useState<string[]>(() => {
@@ -131,7 +144,10 @@ export function DishDetailSheet({
     for (const ing of recipe.ingredients) {
       if (isLongLastingIngredient(ing.name, ing.category)) continue
       const k = normalizeKey(ing.name)
-      if (fridgeSet.has(k) && !onListSet.has(k)) initial.add(k)
+      const canon = resolveCanonicalCatalogKey(k)
+      if ((fridgeSet.has(k) || fridgeSet.has(canon)) && !onListSet.has(k) && !onListSet.has(canon)) {
+        initial.add(k)
+      }
     }
     return Array.from(initial)
   })
@@ -139,16 +155,19 @@ export function DishDetailSheet({
   const [doneSteps, setDoneSteps] = useState<number[]>([])
   const factor = servings / Math.max(1, recipe.defaultServings)
 
+  const hasRunningTimers = timers.some((t) => t.endTimeMs !== null && !t.finished)
+
   useEffect(() => {
-    const hasRunning = timers.some((t) => t.endTimeMs !== null && !t.finished)
-    if (!hasRunning) return
+    if (!hasRunningTimers) return
 
     const id = window.setInterval(() => {
       const curr = Date.now()
       setNowMs(curr)
-      setTimers((prev) =>
-        prev.map((t) => {
+      setTimers((prev) => {
+        let changed = false
+        const next = prev.map((t) => {
           if (t.endTimeMs !== null && !t.finished && curr >= t.endTimeMs) {
+            changed = true
             if (!rangIdsRef.current.has(t.id)) {
               rangIdsRef.current.add(t.id)
               playTimerChime()
@@ -162,11 +181,12 @@ export function DishDetailSheet({
           }
           return t
         })
-      )
+        return changed ? next : prev
+      })
     }, 500)
 
     return () => window.clearInterval(id)
-  }, [timers, recipe.title])
+  }, [hasRunningTimers, recipe.title])
 
   const startStepTimer = (stepNumber: number, label: string, seconds: number) => {
     const curr = Date.now()
@@ -229,17 +249,29 @@ export function DishDetailSheet({
     if (viewMode !== 'cook' || !('wakeLock' in navigator)) return
     let sentinel: WakeLockSentinel | null = null
     let cancelled = false
-    navigator.wakeLock
-      .request('screen')
-      .then((lock) => {
-        if (cancelled) void lock.release()
-        else sentinel = lock
-      })
-      .catch(() => {
-        // Ignore if battery saver blocks wake lock
-      })
+
+    const acquire = () => {
+      if (cancelled || document.visibilityState === 'hidden') return
+      navigator.wakeLock
+        .request('screen')
+        .then((lock) => {
+          if (cancelled) void lock.release()
+          else sentinel = lock
+        })
+        .catch(() => {
+          // Ignore if battery saver blocks wake lock
+        })
+    }
+
+    acquire()
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') acquire()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
     return () => {
       cancelled = true
+      document.removeEventListener('visibilitychange', onVisibility)
       if (sentinel) void sentinel.release()
     }
   }, [viewMode])
@@ -608,10 +640,11 @@ export function DishDetailSheet({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {recipe.ingredients.map((ing, idx) => {
                     const key = normalizeKey(ing.name)
+                    const canon = resolveCanonicalCatalogKey(key)
                     const isSpice = isLongLastingIngredient(ing.name, ing.category)
-                    const inDry = drySet.has(key)
+                    const inDry = drySet.has(key) || drySet.has(canon)
                     const ownedThisMeal = ownedKeys.includes(key)
-                    const onList = onListSet.has(key)
+                    const onList = onListSet.has(key) || onListSet.has(canon)
                     const have = isSpice ? inDry : ownedThisMeal
                     const iconFallback = inferItemMeta(ing.name, ing.category).icon
 
@@ -673,11 +706,11 @@ export function DishDetailSheet({
                 </div>
               </div>
 
-              {recipe.sourceUrl && (
+              {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (
                 <a
                   href={recipe.sourceUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   style={{
                     fontSize: '0.82rem',
                     color: 'var(--terracotta)',
@@ -692,6 +725,32 @@ export function DishDetailSheet({
             </>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="cook-ingredients-panel">
+                <button
+                  type="button"
+                  className="cook-ingredients-toggle"
+                  aria-expanded={showCookIngredients}
+                  onClick={() => setShowCookIngredients((v) => !v)}
+                >
+                  <span>
+                    Zutaten für <strong>{servings} Pers.</strong> ({recipe.ingredients.length})
+                  </span>
+                  {showCookIngredients ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                </button>
+                {showCookIngredients && (
+                  <div className="cook-ingredients-grid">
+                    {recipe.ingredients.map((ing, idx) => (
+                      <div key={`cook-ing-${ing.name}-${idx}`} className="cook-ing-chip">
+                        <span className="cook-ing-amount">
+                          {formatAmount(ing.amount * factor, ing.unit)}
+                        </span>
+                        <span className="cook-ing-name">{ing.name}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <p className="muted-note">
                 Tippe Schritte beim Kochen ab — alle Mengen oben sind bereits auf{' '}
                 <strong>{servings} Personen</strong> umgerechnet.
@@ -773,7 +832,10 @@ export function DishDetailSheet({
               const fridgeKeysToRemove = recipe.ingredients
                 .filter((i) => !isLongLastingIngredient(i.name, i.category))
                 .map((i) => normalizeKey(i.name))
-                .filter((k) => fridgeSet.has(k) && !ownedKeys.includes(k))
+                .filter((k) => {
+                  const canon = resolveCanonicalCatalogKey(k)
+                  return (fridgeSet.has(k) || fridgeSet.has(canon)) && !ownedKeys.includes(k)
+                })
 
               onSavePlan({
                 mealId: existingPlan?.id,

@@ -2,7 +2,14 @@ import { useMemo, useState } from 'react'
 import { Check, CopyPlus, Minus, Plus, ShoppingBasket, Sparkles, Users, X } from 'lucide-react'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import type { MealMode, MealSlot, PantryInventory, Recipe, ShoppingItem } from '../types'
-import { formatAmount, inferItemMeta, isLongLastingIngredient, normalizeKey } from '../utils/ingredients'
+import {
+  buildCanonicalKeySet,
+  formatAmount,
+  inferItemMeta,
+  isLongLastingIngredient,
+  normalizeKey,
+  resolveCanonicalCatalogKey,
+} from '../utils/ingredients'
 import { ItemIcon } from './ItemIcon'
 
 interface PlanQuickCheckModalProps {
@@ -44,10 +51,13 @@ export function PlanQuickCheckModal({
   const [cookForTwoDays, setCookForTwoDays] = useState(false)
   const [note, setNote] = useState('')
 
-  const drySet = useMemo(() => new Set(pantry.dryStapleKeys), [pantry.dryStapleKeys])
-  const fridgeSet = useMemo(() => new Set(pantry.fridgeKeys), [pantry.fridgeKeys])
+  const drySet = useMemo(() => buildCanonicalKeySet(pantry.dryStapleKeys), [pantry.dryStapleKeys])
+  const fridgeSet = useMemo(() => buildCanonicalKeySet(pantry.fridgeKeys), [pantry.fridgeKeys])
   const onListSet = useMemo(
-    () => new Set(openShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)),
+    () =>
+      buildCanonicalKeySet(
+        openShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)
+      ),
     [openShoppingItems]
   )
 
@@ -67,13 +77,19 @@ export function PlanQuickCheckModal({
   const [ownedKeys, setOwnedKeys] = useState<string[]>(() =>
     consumables
       .map((i) => normalizeKey(i.name))
-      .filter((k) => fridgeSet.has(k) && !onListSet.has(k))
+      .filter((k) => {
+        const canon = resolveCanonicalCatalogKey(k)
+        return (fridgeSet.has(k) || fridgeSet.has(canon)) && !onListSet.has(k) && !onListSet.has(canon)
+      })
   )
 
   const [buySpiceKeys, setBuySpiceKeys] = useState<string[]>(() =>
     longLastingItems
       .map((i) => normalizeKey(i.name))
-      .filter((k) => !drySet.has(k) && !onListSet.has(k))
+      .filter((k) => {
+        const canon = resolveCanonicalCatalogKey(k)
+        return !drySet.has(k) && !drySet.has(canon) && !onListSet.has(k) && !onListSet.has(canon)
+      })
   )
 
   const factor = servings / Math.max(1, recipe.defaultServings)

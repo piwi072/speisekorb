@@ -4,142 +4,240 @@ import type {
   CookingGoal,
   IngredientSpec,
   PantryInventory,
+  PurchaseRecord,
   Recipe,
+  ShoppingItem,
   Unit,
 } from '../types'
 import { callGeminiJson } from './gemini'
 import { createId } from './id'
-import { normalizeKey } from './ingredients'
+import {
+  getCatalogItemByNormKey,
+  normalizeKey,
+  resolveCanonicalCatalogKey,
+} from './ingredients'
+import { getRecentlyBoughtItems } from './tracker'
 
 export interface KitchenRecipeMatch {
   recipe: Recipe
   haveCount: number
   totalCount: number
   haveFreshCount: number
+  haveRecentCount: number
+  recentMatchedNames: string[]
   missingIngredients: IngredientSpec[]
   score: number
   reasons: string[]
 }
 
+export interface KitchenMatchOptions {
+  purchaseHistory?: PurchaseRecord[]
+  shoppingItems?: ShoppingItem[]
+  maxRecentDays?: number
+  now?: Date
+}
+
 /**
- * Matches recipes against your fresh items at home + learned Gewürzregal
- * weighted by chosen cooking goals (e.g. "Nach dem Sport / Protein", "Reste verwerten", "Schnell").
+ * Matches recipes against your fresh items at home + learned Gewürzregal + recently bought /
+ * freshly checked-off items, weighted by chosen cooking goals.
  */
 export function matchRecipesToKitchen(
   recipes: Recipe[],
   pantry: PantryInventory,
-  goals: CookingGoal[]
+  goals: CookingGoal[],
+  options: KitchenMatchOptions = {}
 ): KitchenRecipeMatch[] {
-  const drySet = new Set(pantry.dryStapleKeys)
-  const fridgeSet = new Set(pantry.fridgeKeys)
+  const drySet = new Set<string>()
+  for (const k of pantry.dryStapleKeys) {
+    drySet.add(k)
+    drySet.add(resolveCanonicalCatalogKey(k))
+  }
+  const fridgeSet = new Set<string>()
+  for (const k of pantry.fridgeKeys) {
+    fridgeSet.add(k)
+    fridgeSet.add(resolveCanonicalCatalogKey(k))
+  }
+
+  const recentItems = getRecentlyBoughtItems(
+    options.purchaseHistory ?? [],
+    options.shoppingItems ?? [],
+    pantry,
+    { maxAgeDays: options.maxRecentDays ?? 7, now: options.now }
+  )
+  const recentByKey = new Map<string, (typeof recentItems)[number]>()
+  for (const r of recentItems) {
+    recentByKey.set(r.normalizedKey, r)
+    const canonical = resolveCanonicalCatalogKey(r.normalizedKey)
+    if (!recentByKey.has(canonical)) recentByKey.set(canonical, r)
+  }
 
   const matches: KitchenRecipeMatch[] = recipes
     .filter((recipe) => !recipe.deletedAt)
     .map((recipe) => {
-    const missingIngredients: IngredientSpec[] = []
-    let haveCount = 0
-    let haveFreshCount = 0
+      const missingIngredients: IngredientSpec[] = []
+      const recentMatchedNames: string[] = []
+      let haveCount = 0
+      let haveFreshCount = 0
+      let haveRecentCount = 0
+      let recentFreshnessBonus = 0
 
-    for (const ing of recipe.ingredients) {
-      const key = normalizeKey(ing.name)
-      if (fridgeSet.has(key)) {
-        haveCount++
-        haveFreshCount++
-      } else if (drySet.has(key)) {
-        haveCount++
-      } else {
-        missingIngredients.push(ing)
-      }
-    }
+      for (const ing of recipe.ingredients) {
+        const key = normalizeKey(ing.name)
+        const canonicalKey = resolveCanonicalCatalogKey(key)
+        const recent = recentByKey.get(key) ?? recentByKey.get(canonicalKey)
 
-    const totalCount = Math.max(1, recipe.ingredients.length)
-    const coverage = haveCount / totalCount
-    let score = coverage * 55 + haveFreshCount * 14
-    const reasons: string[] = []
+        if (fridgeSet.has(key) || fridgeSet.has(canonicalKey)) {
+          haveCount++
+          haveFreshCount++
+          if (recent) {
+            haveRecentCount++
+            recentMatchedNames.push(ing.name)
+            recentFreshnessBonus += recent.isPerishable && recent.daysAgo <= 5 ? 12 : 6
+          }
+        } else if (drySet.has(key) || drySet.has(canonicalKey)) {
+          haveCount++
+          if (recent && recent.source === 'cart') {
+            haveRecentCount++
+            recentMatchedNames.push(ing.name)
+            recentFreshnessBonus += 4
+          }
+        } else if (recent) {
+          // Freshly checked-off in cart ("Im Wagen") or bought recently & not yet marked consumed
+          haveCount++
+          if (recent.isPerishable || ing.category !== 'spices') {
+            haveFreshCount++
+          }
+          haveRecentCount++
+          recentMatchedNames.push(ing.name)
+          recentFreshnessBonus += recent.isPerishable && recent.daysAgo <= 5 ? 14 : 7
+        } else {
+          missingIngredients.push(ing)
+        }
+      }
 
-    if (haveFreshCount > 0) {
-      reasons.push(`Nutzt ${haveFreshCount}× Frisches`)
-    }
-    if (missingIngredients.length === 0) {
-      score += 30
-      reasons.unshift('Alles da!')
-    } else if (missingIngredients.length === 1) {
-      score += 15
-    }
+      const totalCount = Math.max(1, recipe.ingredients.length)
+      const coverage = haveCount / totalCount
+      let score = coverage * 55 + haveFreshCount * 14 + recentFreshnessBonus
+      const reasons: string[] = []
 
-    if (goals.includes('leftovers')) {
-      score += haveFreshCount * 18 + coverage * 25
-    }
-    if (goals.includes('protein')) {
-      const effectiveProt = recipe.nutrition?.protein ?? recipe.proteinGrams
-      const hasProtLabel =
-        Boolean(recipe.nutritionLabels?.includes('Proteinreich')) ||
-        recipe.tags.includes('Proteinreich')
-      if (effectiveProt >= 30 || hasProtLabel) {
-        score += 38
-        reasons.push(
-          recipe.nutrition?.protein
-            ? `💪 ${recipe.nutrition.protein} g Protein`
-            : !recipe.isCustom && effectiveProt >= 30
-              ? `💪 ${effectiveProt} g Protein`
-              : '💪 Proteinreich'
-        )
-      } else if (effectiveProt >= 22) {
-        score += 16
-      } else {
-        score -= 15
+      if (recentMatchedNames.length > 0) {
+        const label =
+          recentMatchedNames.length === 1
+            ? `🛒 Frisch: ${recentMatchedNames[0]}`
+            : `🛒 Frisch: ${recentMatchedNames.slice(0, 2).join(' & ')}`
+        reasons.push(label)
+      } else if (haveFreshCount > 0) {
+        reasons.push(`Nutzt ${haveFreshCount}× Frisches`)
       }
-    }
-    if (goals.includes('quick')) {
-      if (recipe.prepMinutes <= 20) {
-        score += 32
-        reasons.push(`⚡ ${recipe.prepMinutes} Min.`)
-      } else if (recipe.prepMinutes <= 25) {
-        score += 12
-      } else {
-        score -= 18
-      }
-    }
-    if (goals.includes('basic')) {
-      if (recipe.tier === 'basic') {
-        score += 24
-        reasons.push('€ Günstig')
-      }
-    }
-    if (goals.includes('veggie')) {
-      if (recipe.tags.includes('Vegetarisch')) {
-        score += 35
-      } else {
-        score -= 50
-      }
-    }
 
-    return {
-      recipe,
-      haveCount,
-      totalCount,
-      haveFreshCount,
-      missingIngredients,
-      score,
-      reasons: reasons.slice(0, 3),
-    }
-  })
+      if (missingIngredients.length === 0) {
+        score += 30
+        reasons.unshift('Alles da!')
+      } else if (missingIngredients.length === 1) {
+        score += 15
+      }
+
+      if (goals.includes('leftovers')) {
+        score += haveFreshCount * 18 + haveRecentCount * 6 + coverage * 25
+      }
+      if (goals.includes('protein')) {
+        const effectiveProt = recipe.nutrition?.protein ?? recipe.proteinGrams
+        const hasProtLabel =
+          Boolean(recipe.nutritionLabels?.includes('Proteinreich')) ||
+          recipe.tags.includes('Proteinreich')
+        if (effectiveProt >= 30 || hasProtLabel) {
+          score += 38
+          reasons.push(
+            recipe.nutrition?.protein
+              ? `💪 ${recipe.nutrition.protein} g Protein`
+              : !recipe.isCustom && effectiveProt >= 30
+                ? `💪 ${effectiveProt} g Protein`
+                : '💪 Proteinreich'
+          )
+        } else if (effectiveProt >= 22) {
+          score += 16
+        } else {
+          score -= 15
+        }
+      }
+      if (goals.includes('quick')) {
+        if (recipe.prepMinutes <= 20) {
+          score += 32
+          reasons.push(`⚡ ${recipe.prepMinutes} Min.`)
+        } else if (recipe.prepMinutes <= 25) {
+          score += 12
+        } else {
+          score -= 18
+        }
+      }
+      if (goals.includes('basic')) {
+        if (recipe.tier === 'basic') {
+          score += 24
+          reasons.push('€ Günstig')
+        }
+      }
+      if (goals.includes('veggie')) {
+        if (recipe.tags.includes('Vegetarisch')) {
+          score += 35
+        } else {
+          score -= 50
+        }
+      }
+
+      return {
+        recipe,
+        haveCount,
+        totalCount,
+        haveFreshCount,
+        haveRecentCount,
+        recentMatchedNames,
+        missingIngredients,
+        score,
+        reasons: reasons.slice(0, 3),
+      }
+    })
 
   return matches.sort((a, b) => b.score - a.score)
 }
 
 /**
  * Dynamically composes a custom "Küche-Gericht" directly from fresh items at home
- * + learned spices, tailored to the user's cooking goals.
+ * + recently bought/checked items + learned spices, prioritizing freshest purchases first.
  */
 export function buildDynamicFridgeRecipe(
   pantry: PantryInventory,
   goals: CookingGoal[],
-  servings: number
+  servings: number,
+  options: KitchenMatchOptions = {}
 ): Recipe | null {
-  const fridgeItems = pantry.fridgeKeys
-    .map((k) => GROCERY_CATALOG.find((c) => normalizeKey(c.name) === k))
+  const recentItems = getRecentlyBoughtItems(
+    options.purchaseHistory ?? [],
+    options.shoppingItems ?? [],
+    pantry,
+    { maxAgeDays: options.maxRecentDays ?? 7, now: options.now }
+  )
+  const recentRank = new Map<string, number>()
+  recentItems.forEach((item, idx) => {
+    const canonical = resolveCanonicalCatalogKey(item.normalizedKey)
+    if (!recentRank.has(canonical)) recentRank.set(canonical, idx)
+  })
+
+  // Prioritize recently bought/checked items first, followed by existing fridge keys
+  const combinedKeys = Array.from(
+    new Set([
+      ...recentItems.map((r) => resolveCanonicalCatalogKey(r.normalizedKey)),
+      ...pantry.fridgeKeys.map((k) => resolveCanonicalCatalogKey(k)),
+    ])
+  )
+
+  const fridgeItems = combinedKeys
+    .map((k) => getCatalogItemByNormKey(k))
     .filter((x): x is CatalogItem => Boolean(x))
+    .sort((a, b) => {
+      const ra = recentRank.get(normalizeKey(a.name)) ?? Number.MAX_SAFE_INTEGER
+      const rb = recentRank.get(normalizeKey(b.name)) ?? Number.MAX_SAFE_INTEGER
+      return ra - rb
+    })
 
   if (fridgeItems.length < 2) return null
 
@@ -264,38 +362,7 @@ export function buildDynamicFridgeRecipe(
   }
 }
 
-export function compressImageFile(file: File, maxWidth = 480, quality = 0.68): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onerror = () => reject(new Error('Bild konnte nicht gelesen werden.'))
-    reader.onload = () => {
-      const img = new Image()
-      img.onerror = () => reject(new Error('Ungültiges Bildformat.'))
-      img.onload = () => {
-        const scale = Math.min(1, maxWidth / Math.max(1, img.width))
-        const w = Math.round(img.width * scale)
-        const h = Math.round(img.height * scale)
-        const canvas = document.createElement('canvas')
-        canvas.width = w
-        canvas.height = h
-        const ctx = canvas.getContext('2d')
-        if (!ctx) {
-          resolve(String(reader.result))
-          return
-        }
-        ctx.drawImage(img, 0, 0, w, h)
-        const webp = canvas.toDataURL('image/webp', quality)
-        if (webp.startsWith('data:image/webp')) {
-          resolve(webp)
-        } else {
-          resolve(canvas.toDataURL('image/jpeg', quality))
-        }
-      }
-      img.src = String(reader.result)
-    }
-    reader.readAsDataURL(file)
-  })
-}
+export { compressImageFile } from './image'
 
 export async function detectFridgeItemsWithGemini(
   imageDataUrl: string,

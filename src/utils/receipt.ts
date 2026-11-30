@@ -1,5 +1,5 @@
 import { GROCERY_CATALOG } from '../data/catalog'
-import type { CategoryId, ShoppingItem, SupermarketId, Unit } from '../types'
+import type { CategoryId, CustomItemTemplate, ShoppingItem, SupermarketId, Unit } from '../types'
 import { callGeminiJson } from './gemini'
 import { createId } from './id'
 import {
@@ -127,7 +127,8 @@ export function matchReceiptItemToShoppingList(
 
 export function sanitizeReceiptExtraction(
   raw: RawGeminiReceipt,
-  currentShoppingItems: ShoppingItem[]
+  currentShoppingItems: ShoppingItem[],
+  customItems?: CustomItemTemplate[]
 ): ScannedReceiptResult {
   const rawStore = String(raw.store ?? '')
     .trim()
@@ -164,26 +165,31 @@ export function sanitizeReceiptExtraction(
       if (!rawName || rawName.length < 2) continue
       if (RECEIPT_NOISE_RE.test(rawName) || RECEIPT_NOISE_RE.test(rawLabel)) continue
 
-      const meta = inferItemMeta(rawName)
+      const meta = inferItemMeta(rawName, undefined, customItems)
       const displayName =
-        meta.catalog && (isExactCatalogMatch(rawName, meta.catalog) || rawName.length <= 22)
+        meta.customItem?.name ??
+        (meta.catalog && (isExactCatalogMatch(rawName, meta.catalog) || rawName.length <= 22)
           ? meta.catalog.name
-          : rawName.charAt(0).toUpperCase() + rawName.slice(1)
+          : rawName.charAt(0).toUpperCase() + rawName.slice(1))
 
       const normalizedKey = normalizeKey(displayName)
       if (!normalizedKey) continue
 
       const rawCat = String(o.category ?? '').trim() as CategoryId
-      const category: CategoryId = meta.catalog
-        ? meta.category
-        : VALID_CATEGORIES.has(rawCat)
-          ? rawCat
-          : meta.category
+      const category: CategoryId =
+        meta.customItem || meta.catalog
+          ? meta.category
+          : VALID_CATEGORIES.has(rawCat)
+            ? rawCat
+            : meta.category
 
       const qtyRaw = Number(String(o.quantity ?? '1').replace(',', '.'))
       const quantity =
         Number.isFinite(qtyRaw) && qtyRaw > 0 && qtyRaw <= 50 ? Math.round(qtyRaw * 100) / 100 : 1
-      const unit = normalizeReceiptUnit(o.unit, meta.catalog?.defaultUnit ?? 'Stk')
+      const unit = normalizeReceiptUnit(
+        o.unit,
+        meta.customItem?.defaultUnit ?? meta.catalog?.defaultUnit ?? 'Stk'
+      )
 
       const priceRaw = Number(String(o.price ?? '').replace(',', '.'))
       const price =
@@ -232,7 +238,8 @@ export function sanitizeReceiptExtraction(
 export async function extractReceiptWithGemini(
   imageDataUrl: string,
   apiKey: string,
-  currentShoppingItems: ShoppingItem[]
+  currentShoppingItems: ShoppingItem[],
+  customItems?: CustomItemTemplate[]
 ): Promise<ScannedReceiptResult> {
   const cleanKey = apiKey.trim()
   if (!cleanKey) {
@@ -249,6 +256,11 @@ export async function extractReceiptWithGemini(
   const mimeType = mimeMatch?.[1] ?? 'image/jpeg'
 
   const catalogHints = GROCERY_CATALOG.map((c) => c.name).join(', ')
+  const customHints = (customItems ?? [])
+    .filter((c) => !c.deletedAt)
+    .map((c) => c.name)
+    .slice(0, 25)
+    .join(', ')
   const openListHints = currentShoppingItems
     .filter((i) => !i.deletedAt)
     .map((i) => i.name)
@@ -258,7 +270,7 @@ export async function extractReceiptWithGemini(
   const prompt = `Du bist ein präziser deutscher Kassenbon- & eBon-Leser für eine Familien-Einkaufs-App.
 Lies alle gekauften Produkte sowie die Endsumme (SUMME / GESAMT / ZU ZAHLEN in EUR) aus diesem Kassenbon-Foto oder digitalen Kassenbon-Screenshot aus.
 Übersetze kryptische Supermarkt-Abkürzungen (z. B. "JA! FRISCHK. D.RAHM" -> "Frischkäse", "BIO HAFERDRINK" -> "Hafermilch", "RISPENTOMATEN" -> "Tomaten", "DTSCH. MARKENBUTTER" -> "Butter", "TOILETTENPAPIER 3-LAG" -> "Toilettenpapier") in saubere deutsche Lebensmittel-/Haushaltsnamen!
-Nutze wenn passend exakt diese bekannten Standardnamen: ${catalogHints}
+Nutze wenn passend exakt diese bekannten Standardnamen: ${catalogHints}${customHints ? `, ${customHints}` : ''}
 ${openListHints ? `Auf unserer Einkaufsliste standen aktuell: ${openListHints}` : ''}
 
 Ignoriere komplett: Pfand, Leergut, Rabattzeilen, Payback/Bonus, MwSt-Aufschlüsselung, EC-/Kartenzahlungs-Belegzeilen und Tragetaschen.
@@ -285,7 +297,7 @@ Hinweis zu quantity: Wenn auf dem Bon z. B. "2 x 1,29" steht, ist quantity = 2 u
     { inline_data: { mime_type: mimeType, data: base64 } },
   ])
 
-  const sanitized = sanitizeReceiptExtraction(data, currentShoppingItems)
+  const sanitized = sanitizeReceiptExtraction(data, currentShoppingItems, customItems)
   if (sanitized.items.length === 0 && !sanitized.totalAmount) {
     throw new Error(
       'Auf dem Bild konnten keine Kassenbon-Artikel erkannt werden. Bitte achte auf gute Lesbarkeit.'

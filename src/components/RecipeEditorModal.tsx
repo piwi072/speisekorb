@@ -12,14 +12,14 @@ import type {
   Unit,
 } from '../types'
 import { createId } from '../utils/id'
+import { inferItemMeta } from '../utils/ingredients'
+import { compressImageFile } from '../utils/image'
 import {
-  compressImageFile,
   importRecipeFromImage,
   importRecipeFromTextSmart,
   importRecipeFromUrl,
-  inferItemMeta,
   type ImportedRecipeDraft,
-} from '../utils/ingredients'
+} from '../utils/recipeImport'
 import { DISH_ART_PRESETS, inferDishArtId, type DishArtId } from '../utils/dishArt'
 import { uploadRecipePhotoIfPossible } from '../utils/photoStorage'
 import { loadGeminiApiKey } from '../utils/sync'

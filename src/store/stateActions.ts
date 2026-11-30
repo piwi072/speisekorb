@@ -14,15 +14,32 @@ import type {
 import { createId, secureRandomIndex } from '../utils/id'
 import type { ScannedReceiptItem } from '../utils/receipt'
 import {
+  buildCanonicalKeySet,
   buildSyncedShoppingList,
   formatAmount,
   inferItemMeta,
   isExactCatalogMatch,
   isLongLastingIngredient,
   normalizeKey,
+  resolveCanonicalCatalogKey,
 } from '../utils/ingredients'
 import { parseSingleQuickEntry } from '../utils/smartItemMeta'
 import { updatePantryWithTimestamps } from './pantryHelpers'
+
+function expandPantryRemovalKeys(
+  existingKeys: string[],
+  targetKeys: string[] | undefined
+): string[] | undefined {
+  if (!targetKeys || targetKeys.length === 0) return targetKeys
+  const targetCanonical = buildCanonicalKeySet(targetKeys)
+  const expanded = new Set<string>(targetKeys)
+  for (const existing of existingKeys) {
+    if (targetCanonical.has(existing) || targetCanonical.has(resolveCanonicalCatalogKey(existing))) {
+      expanded.add(existing)
+    }
+  }
+  return Array.from(expanded)
+}
 
 export interface SavePlanPayload {
   mealId?: string
@@ -45,15 +62,17 @@ export function applySavePlanFromDetail(
   now = new Date().toISOString()
 ): AppState {
   const recipe = prev.recipes.find((r) => r.id === payload.recipeId && !r.deletedAt)
-  const ingKeys = new Set(recipe?.ingredients.map((i) => normalizeKey(i.name)) ?? [])
-  const dismissedAutoKeys = prev.dismissedAutoKeys.filter((k) => !ingKeys.has(k))
+  const ingKeys = buildCanonicalKeySet(recipe?.ingredients.map((i) => normalizeKey(i.name)) ?? [])
+  const dismissedAutoKeys = prev.dismissedAutoKeys.filter(
+    (k) => !ingKeys.has(k) && !ingKeys.has(resolveCanonicalCatalogKey(k))
+  )
 
   const pantry = updatePantryWithTimestamps(
     prev.pantry,
     {
       addDry: payload.learnedSpicesToAdd,
-      removeDry: payload.spicesToBuy,
-      removeFridge: payload.fridgeKeysToRemove,
+      removeDry: expandPantryRemovalKeys(prev.pantry.dryStapleKeys, payload.spicesToBuy),
+      removeFridge: expandPantryRemovalKeys(prev.pantry.fridgeKeys, payload.fridgeKeysToRemove),
     },
     now
   )
@@ -167,23 +186,29 @@ export function applyToggleMealCooked(
 
       for (const ing of recipe.ingredients) {
         const k = normalizeKey(ing.name)
+        const canonK = resolveCanonicalCatalogKey(k)
         if (isLongLastingIngredient(ing.name, ing.category)) {
           if (!openOnList.has(k)) learnedSpices.push(k)
           continue
         }
 
-        // Remove consumed ingredients from Kitchen pantry when the meal is cooked
-        if (!targetMeal.isLeftover && prev.pantry.fridgeKeys.includes(k)) {
-          const meta = inferItemMeta(ing.name, ing.category)
-          const pack = meta.catalog?.pack
-          const scaled = toBaseAmount(ing.amount * factor, ing.unit)
-          const isSmallMultiUseAmount = Boolean(
-            pack?.pantryCoversUpTo &&
-              scaled.baseUnit === pack.baseUnit &&
-              scaled.baseAmount <= pack.pantryCoversUpTo
+        // Remove consumed ingredients (including exact catalog synonyms like lachs/lachsfilet) when cooked
+        if (!targetMeal.isLeftover) {
+          const matchingFridgeKeys = prev.pantry.fridgeKeys.filter(
+            (fk) => fk === k || resolveCanonicalCatalogKey(fk) === canonK
           )
-          if (!isSmallMultiUseAmount) {
-            consumedFridgeKeys.push(k)
+          if (matchingFridgeKeys.length > 0) {
+            const meta = inferItemMeta(ing.name, ing.category)
+            const pack = meta.catalog?.pack
+            const scaled = toBaseAmount(ing.amount * factor, ing.unit)
+            const isSmallMultiUseAmount = Boolean(
+              pack?.pantryCoversUpTo &&
+                scaled.baseUnit === pack.baseUnit &&
+                scaled.baseAmount <= pack.pantryCoversUpTo
+            )
+            if (!isSmallMultiUseAmount) {
+              consumedFridgeKeys.push(...matchingFridgeKeys)
+            }
           }
         }
       }
@@ -481,11 +506,20 @@ export function applyAddShoppingItem(
   const store = payload.store ?? meta.store
   const icon = payload.icon ?? meta.icon
 
-  const dismissedAutoKeys = prev.dismissedAutoKeys.filter((k) => k !== key)
+  const canonKey = resolveCanonicalCatalogKey(key)
+  const dismissedAutoKeys = prev.dismissedAutoKeys.filter(
+    (k) => k !== key && resolveCanonicalCatalogKey(k) !== canonKey
+  )
 
-  // Putting an item on the shopping list means it's needed/empty -> sync out of Kitchen pantry!
-  const removeDry = longLasting && prev.pantry.dryStapleKeys.includes(key) ? [key] : []
-  const removeFridge = prev.pantry.fridgeKeys.includes(key) ? [key] : []
+  // Putting an item on the shopping list means it's needed/empty -> sync out of Kitchen pantry (including catalog synonyms)!
+  const removeDry = longLasting
+    ? prev.pantry.dryStapleKeys.filter(
+        (k) => k === key || resolveCanonicalCatalogKey(k) === canonKey
+      )
+    : []
+  const removeFridge = prev.pantry.fridgeKeys.filter(
+    (k) => k === key || resolveCanonicalCatalogKey(k) === canonKey
+  )
   const pantry =
     removeDry.length > 0 || removeFridge.length > 0
       ? updatePantryWithTimestamps(prev.pantry, { removeDry, removeFridge }, now)

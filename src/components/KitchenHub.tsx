@@ -10,16 +10,20 @@ import {
   X,
 } from 'lucide-react'
 import { DRY_DRAWER_STAPLES, GROCERY_CATALOG } from '../data/catalog'
-import type { CookingGoal, PantryInventory, Recipe, ShoppingItem } from '../types'
+import type { CookingGoal, PantryInventory, PurchaseRecord, Recipe, ShoppingItem } from '../types'
+import {
+  getCatalogItemByNormKey,
+  inferItemMeta,
+  normalizeKey,
+} from '../utils/ingredients'
 import {
   buildDynamicFridgeRecipe,
   compressImageFile,
   detectFridgeItemsWithGemini,
-  inferItemMeta,
   matchRecipesToKitchen,
-  normalizeKey,
-} from '../utils/ingredients'
+} from '../utils/kitchenMatcher'
 import { loadGeminiApiKey } from '../utils/sync'
+import { getRecentlyBoughtItems } from '../utils/tracker'
 import { DishCover } from './DishCover'
 import { ItemIcon } from './ItemIcon'
 
@@ -27,6 +31,7 @@ interface KitchenHubProps {
   pantry: PantryInventory
   recipes: Recipe[]
   openShoppingItems: ShoppingItem[]
+  purchaseHistory: PurchaseRecord[]
   defaultServings: number
   geminiApiKey?: string
   onToggleDryStaple: (name: string) => void
@@ -46,10 +51,12 @@ const GOALS: Array<{ id: CookingGoal; label: string; emoji: string }> = [
   { id: 'veggie', label: 'Vegetarisch', emoji: '🥦' },
 ]
 
+const DRY_DRAWER_BY_KEY = new Map(DRY_DRAWER_STAPLES.map((d) => [normalizeKey(d.name), d]))
+
 function prettyLabelForKey(key: string): { name: string; icon: string } {
-  const catMatch = GROCERY_CATALOG.find((c) => normalizeKey(c.name) === key)
+  const catMatch = getCatalogItemByNormKey(key)
   if (catMatch) return { name: catMatch.name, icon: catMatch.icon }
-  const dryMatch = DRY_DRAWER_STAPLES.find((d) => normalizeKey(d.name) === key)
+  const dryMatch = DRY_DRAWER_BY_KEY.get(key)
   if (dryMatch) return { name: dryMatch.name, icon: dryMatch.icon }
 
   const readable = key
@@ -66,6 +73,7 @@ export function KitchenHub({
   pantry,
   recipes,
   openShoppingItems,
+  purchaseHistory,
   defaultServings,
   geminiApiKey,
   onToggleDryStaple,
@@ -92,6 +100,11 @@ export function KitchenHub({
   const onListSet = useMemo(
     () => new Set(openShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)),
     [openShoppingItems]
+  )
+
+  const recentBoughtItems = useMemo(
+    () => getRecentlyBoughtItems(purchaseHistory, openShoppingItems, pantry, { maxAgeDays: 7 }),
+    [purchaseHistory, openShoppingItems, pantry]
   )
 
   const freshGroups = useMemo(() => {
@@ -130,13 +143,21 @@ export function KitchenHub({
   }, [pantry.dryStapleKeys])
 
   const matches = useMemo(
-    () => matchRecipesToKitchen(recipes, pantry, goals).slice(0, 6),
-    [recipes, pantry, goals]
+    () =>
+      matchRecipesToKitchen(recipes, pantry, goals, {
+        purchaseHistory,
+        shoppingItems: openShoppingItems,
+      }).slice(0, 6),
+    [recipes, pantry, goals, purchaseHistory, openShoppingItems]
   )
 
   const dynamicIdea = useMemo(
-    () => buildDynamicFridgeRecipe(pantry, goals, defaultServings),
-    [pantry, goals, defaultServings]
+    () =>
+      buildDynamicFridgeRecipe(pantry, goals, defaultServings, {
+        purchaseHistory,
+        shoppingItems: openShoppingItems,
+      }),
+    [pantry, goals, defaultServings, purchaseHistory, openShoppingItems]
   )
 
   const toggleGoal = (id: CookingGoal) => {
@@ -228,6 +249,36 @@ export function KitchenHub({
               </button>
             ))}
           </div>
+
+          {recentBoughtItems.length > 0 && (
+            <div className="recent-kitchen-card" style={{ marginBottom: 14 }}>
+              <div className="recent-kitchen-head">
+                <span className="recent-kitchen-title">
+                  <ShoppingBasket size={14} color="var(--sage)" />
+                  <span>Zuletzt gekauft · fließt direkt ein</span>
+                </span>
+                <span className="section-count">{recentBoughtItems.length}</span>
+              </div>
+              <div className="recent-strip">
+                {recentBoughtItems.slice(0, 10).map((item) => (
+                  <span
+                    key={item.normalizedKey}
+                    className={`recent-kitchen-pill ${item.source === 'cart' ? 'from-cart' : ''}`}
+                  >
+                    <ItemIcon name={item.itemName} fallback={item.icon} size={16} />
+                    <span>{item.itemName}</span>
+                    <span className="recent-kitchen-age">
+                      {item.source === 'cart'
+                        ? 'Im Wagen'
+                        : item.daysAgo < 1
+                          ? 'Heute'
+                          : `vor ${Math.round(item.daysAgo)} T.`}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           {dynamicIdea && (
             <div className="match-card dynamic-idea" style={{ marginBottom: 16 }}>

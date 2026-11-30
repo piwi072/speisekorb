@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpDown,
-  Bookmark,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  History,
+  CloudOff,
   LayoutGrid,
   List,
   Pencil,
@@ -15,16 +12,15 @@ import {
   RefreshCw,
   Send,
   Share2,
+  ShoppingBag,
   ShoppingCart,
   SlidersHorizontal,
-  Sparkles,
-  Trash2,
-  TrendingUp,
+  Sun,
+  WifiOff,
   X,
 } from 'lucide-react'
 import {
   CATEGORIES,
-  GROCERY_CATALOG,
   STORE_LABELS,
   SUPERMARKETS,
 } from '../data/catalog'
@@ -46,16 +42,15 @@ import type {
 } from '../types'
 import { resolveAisleOrder } from '../utils/exportShare'
 import { createId } from '../utils/id'
-import { formatAmount, formatEuro, inferItemMeta, normalizeKey } from '../utils/ingredients'
+import {
+  CATALOG_SEARCH_INDEX,
+  formatAmount,
+  inferItemMeta,
+  normalizeKey,
+} from '../utils/ingredients'
 import { shareTextOrCopy } from '../utils/notifications'
 import { parseQuickAddEntries } from '../utils/smartItemMeta'
-import {
-  computeConsumptionInsights,
-  formatPerWeek,
-  getRecentUniquePurchases,
-  getSmartRestockSuggestions,
-  getWeeklyBasicsRecommendations,
-} from '../utils/tracker'
+import { loadShoppingUiPrefs, saveShoppingUiPrefs, type SyncStatus } from '../utils/sync'
 import { ItemIcon } from './ItemIcon'
 import {
   AisleOrderModal,
@@ -67,6 +62,7 @@ import {
   type BasicModalState,
   type CollectionModalState,
 } from './ShoppingModals'
+import { ShoppingPlanningPanels } from './ShoppingPlanningPanels'
 
 interface ShoppingListProps {
   items: ShoppingItem[]
@@ -83,6 +79,10 @@ interface ShoppingListProps {
   activeShopper: ActiveShopper | null
   currentMemberName: string
   geminiApiKey: string
+  isOnline: boolean
+  syncStatus: SyncStatus
+  hasPendingSync: boolean
+  onRetrySync: () => void
   onChangeSupermarket: (store: SupermarketId) => void
   onUpdateCustomAisleOrder: (order: CategoryId[]) => void
   onUpdateBudget: (patch: { budgetEnabled?: boolean; weeklyBudget?: number }) => void
@@ -125,6 +125,16 @@ interface SearchCandidate {
   score: number
 }
 
+function triggerHapticTap(): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(12)
+    }
+  } catch {
+    // ignore on unsupported devices
+  }
+}
+
 export function ShoppingList({
   items,
   supermarket,
@@ -140,6 +150,10 @@ export function ShoppingList({
   activeShopper,
   currentMemberName,
   geminiApiKey,
+  isOnline,
+  syncStatus,
+  hasPendingSync,
+  onRetrySync,
   onChangeSupermarket,
   onUpdateCustomAisleOrder,
   onUpdateBudget,
@@ -159,30 +173,76 @@ export function ShoppingList({
   onToggleShoppingNow,
   onNotifyToast,
 }: ShoppingListProps) {
+  const initialPrefs = useMemo(() => loadShoppingUiPrefs(), [])
   const [quickInput, setQuickInput] = useState('')
-  const [viewMode, setViewMode] = useState<'tiles' | 'list'>('tiles')
+  const [viewMode, setViewMode] = useState<'tiles' | 'list'>(initialPrefs.viewMode)
+  const [storeMode, setStoreMode] = useState<boolean>(initialPrefs.storeMode)
+  const [showQuickAddInStore, setShowQuickAddInStore] = useState(false)
+  const [showPlanningInStore, setShowPlanningInStore] = useState(false)
+  const [wakeLockActive, setWakeLockActive] = useState(false)
   const [storeFilter, setStoreFilter] = useState<'all' | StoreType>('all')
   const [editingItem, setEditingItem] = useState<ShoppingItem | null>(null)
   const [checkoutOpen, setCheckoutOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [aisleModalOpen, setAisleModalOpen] = useState(false)
-
-  const [editBasicsMode, setEditBasicsMode] = useState(false)
-  const [editCustomMode, setEditCustomMode] = useState(false)
   const [basicModal, setBasicModal] = useState<BasicModalState | null>(null)
-
-  const [showCollections, setShowCollections] = useState(false)
   const [colModal, setColModal] = useState<CollectionModalState | null>(null)
-  const [insightsOpen, setInsightsOpen] = useState(false)
   const [justAddedKey, setJustAddedKey] = useState<string | null>(null)
+
   const justAddedTimerRef = useRef<number | null>(null)
-  const [nowMs] = useState(() => Date.now())
+  const quickInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    saveShoppingUiPrefs({ viewMode, storeMode })
+  }, [viewMode, storeMode])
 
   useEffect(() => {
     return () => {
       if (justAddedTimerRef.current) window.clearTimeout(justAddedTimerRef.current)
     }
   }, [])
+
+  // Keep phone screen awake in Laden-Modus (automatically re-acquires when unlocking in the aisle)
+  useEffect(() => {
+    if (!storeMode || typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+      return
+    }
+    let sentinel: WakeLockSentinel | null = null
+    let cancelled = false
+
+    const requestLock = () => {
+      if (cancelled || document.visibilityState === 'hidden') return
+      navigator.wakeLock
+        .request('screen')
+        .then((lock) => {
+          if (cancelled) {
+            void lock.release()
+            return
+          }
+          sentinel = lock
+          setWakeLockActive(true)
+          lock.addEventListener('release', () => {
+            if (!cancelled) setWakeLockActive(false)
+          })
+        })
+        .catch(() => {
+          if (!cancelled) setWakeLockActive(false)
+        })
+    }
+
+    requestLock()
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') requestLock()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      cancelled = true
+      setWakeLockActive(false)
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (sentinel) void sentinel.release()
+    }
+  }, [storeMode])
 
   const armQuickAdjust = (key: string) => {
     if (!key) return
@@ -305,14 +365,15 @@ export function ShoppingList({
       }
     }
 
-    // 3. Built-in German Grocery & Drogerie Catalog (exact & prefix ranked above substring!)
-    for (const c of GROCERY_CATALOG) {
-      const cKey = normalizeKey(c.name)
+    // 3. Pre-indexed German Grocery & Drogerie Catalog (zero regex work per keystroke!)
+    for (const idx of CATALOG_SEARCH_INDEX) {
+      const cKey = idx.normKey
       if (byKey.has(cKey)) continue
-      const cLower = c.name.toLowerCase()
-      const kwExact = c.keywords?.some((kw) => kw === q || normalizeKey(kw) === qKey)
-      const kwPrefix = c.keywords?.some((kw) => kw.startsWith(q))
-      const kwSub = c.keywords?.some((kw) => kw.includes(q))
+      const c = idx.item
+      const cLower = idx.lowerName
+      const kwExact = idx.keywordsLower.includes(q) || idx.keywordsNorm.includes(qKey)
+      const kwPrefix = idx.keywordsLower.some((kw) => kw.startsWith(q))
+      const kwSub = idx.keywordsLower.some((kw) => kw.includes(q))
 
       if (cLower.includes(q) || kwSub) {
         const score =
@@ -396,45 +457,6 @@ export function ShoppingList({
       }))
   }, [openItems, aisleOrder])
 
-  const smartSuggestions = useMemo(
-    () => getSmartRestockSuggestions(purchaseHistory, items, pantry),
-    [purchaseHistory, items, pantry]
-  )
-
-  const recentQuickItems = useMemo(
-    () => getRecentUniquePurchases(purchaseHistory, items, 10),
-    [purchaseHistory, items]
-  )
-
-  const stapleInsights = useMemo(
-    () => computeConsumptionInsights(purchaseHistory, { onlyStaples: true }).slice(0, 8),
-    [purchaseHistory]
-  )
-
-  const weekSpend = useMemo(() => {
-    const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000
-    return spendHistory
-      .filter((s) => new Date(s.date).getTime() >= sevenDaysAgo)
-      .reduce((acc, s) => acc + s.amount, 0)
-  }, [spendHistory, nowMs])
-
-  const recentSpendTotal = useMemo(
-    () => spendHistory.slice(0, 4).reduce((s, r) => s + r.amount, 0),
-    [spendHistory]
-  )
-
-  const [dismissedCurationKeys, setDismissedCurationKeys] = useState<string[]>([])
-
-  const basicsCuration = useMemo(() => {
-    const raw = getWeeklyBasicsRecommendations(purchaseHistory, weeklyBasics)
-    const dismissed = new Set(dismissedCurationKeys)
-    return {
-      ...raw,
-      toAdd: raw.toAdd.filter((s) => !dismissed.has(`add:${s.normalizedKey}`)),
-      toRemove: raw.toRemove.filter((s) => !dismissed.has(`rem:${s.basicId}`)),
-    }
-  }, [purchaseHistory, weeklyBasics, dismissedCurationKeys])
-
   const openKeys = useMemo(
     () => new Set(items.filter((i) => !i.checked).map((i) => i.normalizedKey)),
     [items]
@@ -452,6 +474,13 @@ export function ShoppingList({
 
   const showStoreFilter =
     storeCounts.drogerie > 0 || storeCounts.bakery > 0 || storeFilter !== 'all'
+
+  const totalTripItems = filteredItems.length
+  const cartProgressPct =
+    totalTripItems > 0 ? Math.round((checkedItems.length / totalTripItems) * 100) : 0
+
+  const showOfflineBanner =
+    !isOnline || syncStatus === 'offline' || syncStatus === 'error' || hasPendingSync
 
   const justAddedItem = useMemo(() => {
     if (!justAddedKey) return null
@@ -492,6 +521,11 @@ export function ShoppingList({
       { label: '1 Pack.', amount: 1, unit: 'Pack.' },
     ]
   }, [justAddedItem])
+
+  const handleToggleWithHaptics = (itemId: string) => {
+    triggerHapticTap()
+    onToggleItem(itemId)
+  }
 
   const triggerAddItem = (payload: {
     name: string
@@ -585,13 +619,23 @@ export function ShoppingList({
     setColModal(null)
   }
 
+  const scrollToAisle = (catId: CategoryId) => {
+    const el = document.getElementById(`aisle-section-${catId}`)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
+
   const showAutocomplete =
     searchPreview.multiEntries.length > 1 ||
     Boolean(searchPreview.customNewOption) ||
     searchPreview.candidates.length > 0
 
   return (
-    <section aria-labelledby="shopping-heading">
+    <section
+      aria-labelledby="shopping-heading"
+      className={storeMode ? 'shopping-store-mode' : undefined}
+    >
       {/* Calm 1-Line Header */}
       <div className="page-head">
         <h1 id="shopping-heading" className="page-title">
@@ -630,6 +674,25 @@ export function ShoppingList({
 
           <button
             type="button"
+            id="btn-store-mode"
+            className={`btn btn-sm ${storeMode ? 'btn-sage' : 'btn-secondary'}`}
+            aria-pressed={storeMode}
+            title="Ein-Daumen-Laden-Modus mit großen Abhak-Zonen, Gang-Navigation & aktivem Display"
+            onClick={() => {
+              const next = !storeMode
+              setStoreMode(next)
+              if (!next) {
+                setShowQuickAddInStore(false)
+                setShowPlanningInStore(false)
+              }
+            }}
+          >
+            <ShoppingBag size={14} />
+            <span>{storeMode ? 'Im Laden ✓' : 'Im Laden'}</span>
+          </button>
+
+          <button
+            type="button"
             className="btn btn-secondary btn-icon"
             aria-label={viewMode === 'tiles' ? 'Als Liste anzeigen' : 'Als Kacheln anzeigen'}
             title={viewMode === 'tiles' ? 'Listenansicht' : 'Kachelansicht'}
@@ -638,7 +701,7 @@ export function ShoppingList({
             {viewMode === 'tiles' ? <List size={16} /> : <LayoutGrid size={16} />}
           </button>
 
-          {openItems.length > 0 && (
+          {openItems.length > 0 && !storeMode && (
             <button
               type="button"
               id="btn-share-list"
@@ -651,24 +714,29 @@ export function ShoppingList({
             </button>
           )}
 
-          <button
-            type="button"
-            id="btn-scan-receipt"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setCheckoutOpen(true)}
-            title="Kassenbon fotografieren oder Screenshot hochladen"
-          >
-            <Receipt size={14} />
-            <span>Bon</span>
-          </button>
+          {!storeMode && (
+            <button
+              type="button"
+              id="btn-scan-receipt"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setCheckoutOpen(true)}
+              title="Kassenbon fotografieren oder Screenshot hochladen"
+            >
+              <Receipt size={14} />
+              <span>Bon</span>
+            </button>
+          )}
 
-          {!activeShopper && (
+          {!activeShopper && !storeMode && (
             <button
               type="button"
               id="btn-going-shopping"
               className="btn btn-secondary btn-sm"
-              onClick={onToggleShoppingNow}
-              title="Familie informieren, dass du einkaufen gehst"
+              onClick={() => {
+                onToggleShoppingNow()
+                setStoreMode(true)
+              }}
+              title="Familie informieren und Laden-Modus starten"
             >
               <ShoppingCart size={14} />
               <span className="hide-xs">Losgehen</span>
@@ -676,6 +744,46 @@ export function ShoppingList({
           )}
         </div>
       </div>
+
+      {/* Clear Offline & Pending Cloud Sync Feedback Banner */}
+      {showOfflineBanner && (
+        <div
+          className={`offline-status-banner ${!isOnline || syncStatus === 'offline' ? 'offline' : syncStatus === 'error' ? 'error' : 'syncing'}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="offline-status-text">
+            {!isOnline || syncStatus === 'offline' ? (
+              <WifiOff size={15} />
+            ) : syncStatus === 'error' ? (
+              <CloudOff size={15} />
+            ) : (
+              <RefreshCw size={15} className="spin-icon" />
+            )}
+            <span>
+              {!isOnline
+                ? 'Offline — alles wird lokal sicher gespeichert'
+                : syncStatus === 'offline'
+                  ? hasPendingSync
+                    ? 'Cloud gerade nicht erreichbar — Änderungen warten lokal'
+                    : 'Offline-Modus aktiv — lokal gespeichert'
+                  : syncStatus === 'error'
+                    ? 'Sync pausiert — Änderungen lokal gespeichert'
+                    : 'Synchronisiere Änderungen…'}
+            </span>
+          </div>
+          {isOnline && (syncStatus === 'offline' || syncStatus === 'error' || hasPendingSync) && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+              onClick={onRetrySync}
+            >
+              <RefreshCw size={12} /> Sync
+            </button>
+          )}
+        </div>
+      )}
 
       {activeShopper && (
         <div className="banner banner-shopper">
@@ -697,160 +805,213 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* Bring!-Style Universal Search & Quick Add Bar */}
-      <form className="quick-add-box" onSubmit={handleQuickSubmit}>
-        <div className="quick-add-row">
-          <div className="quick-input-wrap">
-            <input
-              id="shopping-quick-add"
-              type="text"
-              className="text-input"
-              placeholder="Alles suchen oder frei eintippen (z. B. Deo, Sprühdeo, 500g Erdbeeren)…"
-              value={quickInput}
-              onChange={(e) => setQuickInput(e.target.value)}
-              autoComplete="off"
-            />
-            {quickInput && (
-              <button
-                type="button"
-                className="quick-input-clear"
-                aria-label="Eingabe löschen"
-                onClick={() => setQuickInput('')}
-              >
-                <X size={15} />
-              </button>
-            )}
-          </div>
-          <button type="submit" className="btn btn-primary btn-icon-lg" aria-label="Hinzufügen">
-            <Plus size={19} />
-          </button>
-        </div>
-
-        {showAutocomplete && (
-          <div className="autocomplete-panel" role="listbox">
-            {searchPreview.multiEntries.length > 1 ? (
-              <button
-                type="button"
-                className="autocomplete-item autocomplete-new-item"
-                onClick={() => {
-                  for (const entry of searchPreview.multiEntries) {
-                    triggerAddItem({
-                      name: entry.name,
-                      amount: entry.explicitAmount,
-                      unit: entry.explicitUnit,
-                      specification: entry.specification,
-                      sourceType: 'staple',
-                    })
-                  }
-                  setQuickInput('')
-                }}
-              >
-                <span style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700 }}>
-                  <Plus size={18} color="var(--terracotta)" />
-                  <span>
-                    Alle {searchPreview.multiEntries.length} Artikel hinzufügen:{' '}
-                    {searchPreview.multiEntries.map((m) => m.name).join(', ')}
-                  </span>
+      {/* Focused In-Store Progress & Quick Aisle-Jump Bar */}
+      {storeMode && totalTripItems > 0 && (
+        <div className="store-mode-bar">
+          <div className="store-mode-bar-top">
+            <div className="store-progress-meta">
+              <strong>
+                {checkedItems.length} / {totalTripItems} im Wagen
+              </strong>
+              {openItems.length === 0 ? (
+                <span className="store-progress-badge done">Alles abgehakt!</span>
+              ) : (
+                <span className="store-progress-badge">
+                  {openItems.length} offen · {SUPERMARKETS[supermarket].label}
                 </span>
-              </button>
-            ) : (
-              <>
-                {searchPreview.customNewOption && (
-                  <button
-                    key={`new-${searchPreview.customNewOption.key}`}
-                    type="button"
-                    className="autocomplete-item autocomplete-new-item"
-                    onClick={() => {
-                      const opt = searchPreview.customNewOption!
+              )}
+            </div>
+            <div className="store-mode-pills">
+              {wakeLockActive && (
+                <span className="store-wake-pill" title="Display bleibt im Laden aktiv">
+                  <Sun size={12} /> Display an
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="store-progress-track" aria-hidden="true">
+            <div className="store-progress-fill" style={{ width: `${cartProgressPct}%` }} />
+          </div>
+
+          {groupedOpen.length > 1 && (
+            <div className="aisle-jump-strip" aria-label="Schnell zum Gang springen">
+              {groupedOpen.map(({ category, items: catItems }) => (
+                <button
+                  key={category.id}
+                  type="button"
+                  className="aisle-jump-pill"
+                  onClick={() => scrollToAisle(category.id)}
+                >
+                  <span>{category.emoji}</span>
+                  <span>{category.shortLabel}</span>
+                  <span className="aisle-jump-count">{catItems.length}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Bring!-Style Universal Search & Quick Add Bar (collapsible in Laden-Modus so aisles sit right under your thumb) */}
+      {(!storeMode || showQuickAddInStore || quickInput.length > 0) && (
+        <form className="quick-add-box" onSubmit={handleQuickSubmit}>
+          <div className="quick-add-row">
+            <div className="quick-input-wrap">
+              <input
+                ref={quickInputRef}
+                id="shopping-quick-add"
+                type="text"
+                className="text-input"
+                placeholder="Alles suchen oder frei eintippen (z. B. Deo, Sprühdeo, 500g Erdbeeren)…"
+                value={quickInput}
+                onChange={(e) => setQuickInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && quickInput) {
+                    e.stopPropagation()
+                    setQuickInput('')
+                  }
+                }}
+                autoComplete="off"
+              />
+              {quickInput && (
+                <button
+                  type="button"
+                  className="quick-input-clear"
+                  aria-label="Eingabe löschen"
+                  onClick={() => setQuickInput('')}
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+            <button type="submit" className="btn btn-primary btn-icon-lg" aria-label="Hinzufügen">
+              <Plus size={19} />
+            </button>
+          </div>
+
+          {showAutocomplete && (
+            <div className="autocomplete-panel" role="listbox">
+              {searchPreview.multiEntries.length > 1 ? (
+                <button
+                  type="button"
+                  className="autocomplete-item autocomplete-new-item"
+                  onClick={() => {
+                    for (const entry of searchPreview.multiEntries) {
                       triggerAddItem({
-                        name: opt.name,
-                        amount: opt.amount,
-                        unit: opt.unit,
-                        specification: opt.specification,
-                        category: opt.category,
-                        store: opt.store,
-                        icon: opt.icon,
+                        name: entry.name,
+                        amount: entry.explicitAmount,
+                        unit: entry.explicitUnit,
+                        specification: entry.specification,
                         sourceType: 'staple',
                       })
-                      setQuickInput('')
-                    }}
-                  >
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700 }}>
-                      <ItemIcon
-                        name={searchPreview.customNewOption.name}
-                        fallback={searchPreview.customNewOption.icon}
-                        size={26}
-                      />
-                      <span>
-                        „{searchPreview.customNewOption.name}“ hinzufügen
-                      </span>
+                    }
+                    setQuickInput('')
+                  }}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700 }}>
+                    <Plus size={18} color="var(--terracotta)" />
+                    <span>
+                      Alle {searchPreview.multiEntries.length} Artikel hinzufügen:{' '}
+                      {searchPreview.multiEntries.map((m) => m.name).join(', ')}
                     </span>
-                    <span className="autocomplete-meta">
-                      <span className="autocomplete-qty">
-                        {formatAmount(
-                          searchPreview.customNewOption.amount,
-                          searchPreview.customNewOption.unit
-                        )}
-                      </span>
-                      <span>
-                        {STORE_LABELS[searchPreview.customNewOption.store].label}
-                      </span>
-                    </span>
-                  </button>
-                )}
-
-                {searchPreview.candidates.map((cand) => {
-                  const alreadyOpen = openKeys.has(cand.key)
-                  return (
+                  </span>
+                </button>
+              ) : (
+                <>
+                  {searchPreview.customNewOption && (
                     <button
-                      key={cand.key}
+                      key={`new-${searchPreview.customNewOption.key}`}
                       type="button"
-                      className="autocomplete-item"
+                      className="autocomplete-item autocomplete-new-item"
                       onClick={() => {
+                        const opt = searchPreview.customNewOption!
                         triggerAddItem({
-                          name: cand.name,
-                          amount: cand.amount,
-                          unit: cand.unit,
-                          specification: cand.specification,
-                          category: cand.category,
-                          store: cand.store,
-                          icon: cand.icon,
+                          name: opt.name,
+                          amount: opt.amount,
+                          unit: opt.unit,
+                          specification: opt.specification,
+                          category: opt.category,
+                          store: opt.store,
+                          icon: opt.icon,
                           sourceType: 'staple',
                         })
                         setQuickInput('')
                       }}
                     >
-                      <span
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          fontWeight: 600,
-                          minWidth: 0,
-                        }}
-                      >
-                        <ItemIcon name={cand.name} fallback={cand.icon} size={25} />
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {cand.name}
-                        </span>
-                        {cand.badge && <span className="autocomplete-badge">{cand.badge}</span>}
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700 }}>
+                        <ItemIcon
+                          name={searchPreview.customNewOption.name}
+                          fallback={searchPreview.customNewOption.icon}
+                          size={26}
+                        />
+                        <span>„{searchPreview.customNewOption.name}“ hinzufügen</span>
                       </span>
                       <span className="autocomplete-meta">
-                        <span className={`autocomplete-qty ${alreadyOpen ? 'on-list' : ''}`}>
-                          {alreadyOpen
-                            ? `✓ +${formatAmount(cand.amount, cand.unit)}`
-                            : formatAmount(cand.amount, cand.unit)}
+                        <span className="autocomplete-qty">
+                          {formatAmount(
+                            searchPreview.customNewOption.amount,
+                            searchPreview.customNewOption.unit
+                          )}
                         </span>
-                        <span>{STORE_LABELS[cand.store].label}</span>
+                        <span>{STORE_LABELS[searchPreview.customNewOption.store].label}</span>
                       </span>
                     </button>
-                  )
-                })}
-              </>
-            )}
-          </div>
-        )}
-      </form>
+                  )}
+
+                  {searchPreview.candidates.map((cand) => {
+                    const alreadyOpen = openKeys.has(cand.key)
+                    return (
+                      <button
+                        key={cand.key}
+                        type="button"
+                        className="autocomplete-item"
+                        onClick={() => {
+                          triggerAddItem({
+                            name: cand.name,
+                            amount: cand.amount,
+                            unit: cand.unit,
+                            specification: cand.specification,
+                            category: cand.category,
+                            store: cand.store,
+                            icon: cand.icon,
+                            sourceType: 'staple',
+                          })
+                          setQuickInput('')
+                        }}
+                      >
+                        <span
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            fontWeight: 600,
+                            minWidth: 0,
+                          }}
+                        >
+                          <ItemIcon name={cand.name} fallback={cand.icon} size={25} />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {cand.name}
+                          </span>
+                          {cand.badge && <span className="autocomplete-badge">{cand.badge}</span>}
+                        </span>
+                        <span className="autocomplete-meta">
+                          <span className={`autocomplete-qty ${alreadyOpen ? 'on-list' : ''}`}>
+                            {alreadyOpen
+                              ? `✓ +${formatAmount(cand.amount, cand.unit)}`
+                              : formatAmount(cand.amount, cand.unit)}
+                          </span>
+                          <span>{STORE_LABELS[cand.store].label}</span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </>
+              )}
+            </div>
+          )}
+        </form>
+      )}
 
       {/* Instant 1-Tap Quantity & Icon Quick-Adjust Bar after adding any item */}
       {justAddedItem && (
@@ -944,19 +1105,26 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* 1. ACTIVE BUY ITEMS FIRST (so you never scroll past suggestions in the store!) */}
+      {/* 1. ACTIVE BUY ITEMS FIRST (sorted in supermarket aisle order!) */}
       {openItems.length === 0 ? (
         <div className="empty-state" style={{ marginBottom: 18 }}>
           <p style={{ margin: '0 0 4px', fontSize: '0.98rem', fontWeight: 700 }}>
-            Einkaufsliste ist leer
+            {checkedItems.length > 0 ? 'Alles im Wagen!' : 'Einkaufsliste ist leer'}
           </p>
           <p className="muted-note">
-            Tippe unten auf deine Basics oder plane Gerichte ein.
+            {checkedItems.length > 0
+              ? 'Schließe den Einkauf ab oder scanne direkt den Kassenbon.'
+              : 'Tippe unten auf deine Basics oder plane Gerichte ein.'}
           </p>
         </div>
       ) : (
         groupedOpen.map(({ category, items: catItems }) => (
-          <div key={category.id} style={{ marginBottom: 16 }}>
+          <div
+            key={category.id}
+            id={`aisle-section-${category.id}`}
+            className="aisle-section"
+            style={{ marginBottom: 16 }}
+          >
             <div className="section-heading" style={{ marginTop: 6, marginBottom: 8 }}>
               <h2>
                 <span>{category.emoji}</span>
@@ -966,7 +1134,7 @@ export function ShoppingList({
             </div>
 
             {viewMode === 'tiles' ? (
-              <div className="tile-grid">
+              <div className={`tile-grid ${storeMode ? 'store-mode' : ''}`}>
                 {catItems.map((item) => {
                   const qtyText = item.displayAmount || formatAmount(item.amount, item.unit)
                   const subtitle =
@@ -979,12 +1147,12 @@ export function ShoppingList({
                       key={item.id}
                       role="button"
                       tabIndex={0}
-                      className="bring-tile"
-                      onClick={() => onToggleItem(item.id)}
+                      className={`bring-tile ${storeMode ? 'store-tile' : ''}`}
+                      onClick={() => handleToggleWithHaptics(item.id)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault()
-                          onToggleItem(item.id)
+                          handleToggleWithHaptics(item.id)
                         }
                       }}
                     >
@@ -1007,7 +1175,11 @@ export function ShoppingList({
                       </button>
 
                       <span className="tile-emoji">
-                        <ItemIcon name={item.name} fallback={item.icon} size={36} />
+                        <ItemIcon
+                          name={item.name}
+                          fallback={item.icon}
+                          size={storeMode ? 42 : 36}
+                        />
                       </span>
                       <span className="tile-name">{item.name}</span>
                       {qtyText ? <span className="tile-qty">{qtyText}</span> : <span />}
@@ -1017,13 +1189,23 @@ export function ShoppingList({
                 })}
               </div>
             ) : (
-              <div className="compact-list">
+              <div className={`compact-list ${storeMode ? 'store-mode' : ''}`}>
                 {catItems.map((item) => (
-                  <div key={item.id} className="compact-row" onClick={() => onToggleItem(item.id)}>
+                  <div
+                    key={item.id}
+                    className={`compact-row ${storeMode ? 'store-row' : ''}`}
+                    onClick={() => handleToggleWithHaptics(item.id)}
+                  >
                     <button type="button" className="compact-check" aria-label="Abhaken" />
-                    <ItemIcon name={item.name} fallback={item.icon} size={26} />
+                    <ItemIcon
+                      name={item.name}
+                      fallback={item.icon}
+                      size={storeMode ? 30 : 26}
+                    />
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>{item.name}</div>
+                      <div style={{ fontWeight: 700, fontSize: storeMode ? '0.98rem' : '0.92rem' }}>
+                        {item.name}
+                      </div>
                       {(item.packHint || item.specification || item.sourceRecipes.length > 0) && (
                         <div className="muted-note">
                           {[item.packHint, item.specification, item.sourceRecipes.join(', ')]
@@ -1032,7 +1214,13 @@ export function ShoppingList({
                         </div>
                       )}
                     </div>
-                    <span style={{ fontWeight: 700, fontSize: '0.84rem', color: 'var(--ink-secondary)' }}>
+                    <span
+                      style={{
+                        fontWeight: 700,
+                        fontSize: storeMode ? '0.9rem' : '0.84rem',
+                        color: 'var(--ink-secondary)',
+                      }}
+                    >
                       {item.displayAmount || formatAmount(item.amount, item.unit)}
                     </span>
                     <button
@@ -1073,13 +1261,13 @@ export function ShoppingList({
           </div>
 
           {viewMode === 'tiles' ? (
-            <div className="tile-grid">
+            <div className={`tile-grid ${storeMode ? 'store-mode' : ''}`}>
               {checkedItems.map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  className="bring-tile checked"
-                  onClick={() => onToggleItem(item.id)}
+                  className={`bring-tile checked ${storeMode ? 'store-tile' : ''}`}
+                  onClick={() => handleToggleWithHaptics(item.id)}
                 >
                   <span className="tile-emoji">
                     <ItemIcon name={item.name} fallback={item.icon} size={34} />
@@ -1094,12 +1282,12 @@ export function ShoppingList({
               ))}
             </div>
           ) : (
-            <div className="compact-list">
+            <div className={`compact-list ${storeMode ? 'store-mode' : ''}`}>
               {checkedItems.map((item) => (
                 <div
                   key={item.id}
-                  className="compact-row checked"
-                  onClick={() => onToggleItem(item.id)}
+                  className={`compact-row checked ${storeMode ? 'store-row' : ''}`}
+                  onClick={() => handleToggleWithHaptics(item.id)}
                 >
                   <button type="button" className="compact-check" aria-label="Wieder öffnen">
                     <Check size={13} />
@@ -1126,561 +1314,94 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* 3. MEINE SACHEN, FÄLLIG & ZULETZT PILLS */}
-      {customItems.length > 0 && (
-        <div className="my-items-card">
-          <div className="my-items-head">
-            <span className="recent-strip-label" style={{ color: 'var(--ink-primary)' }}>
-              <Bookmark size={13} color="var(--terracotta)" />
-              <span>Meine Sachen ({customItems.length})</span>
-            </span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ padding: '2px 8px', fontSize: '0.74rem' }}
-              onClick={() => setEditCustomMode((v) => !v)}
-            >
-              {editCustomMode ? 'Fertig' : 'Verwalten'}
-            </button>
-          </div>
-          <div className="my-items-grid">
-            {customItems.map((c) => {
-              const onList = openKeys.has(c.id)
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`recent-quick-pill my-item-pill ${onList ? 'on-list' : ''} ${
-                    editCustomMode ? 'editing' : ''
-                  }`}
-                  onClick={() => {
-                    if (editCustomMode) {
-                      onDeleteCustomItem(c.id)
-                    } else {
-                      triggerAddItem({
-                        name: c.name,
-                        amount: c.defaultAmount,
-                        unit: c.defaultUnit,
-                        specification: c.specification,
-                        category: c.category,
-                        store: c.store,
-                        icon: c.icon,
-                        sourceType: 'staple',
-                      })
-                    }
-                  }}
-                >
-                  <ItemIcon name={c.name} fallback={c.icon} size={18} />
-                  <span>{c.name}</span>
-                  {editCustomMode ? (
-                    <X size={13} color="var(--terracotta)" />
-                  ) : onList ? (
-                    <Check size={13} color="var(--sage)" />
-                  ) : (
-                    <span className="my-item-pill-qty">
-                      {formatAmount(c.defaultAmount, c.defaultUnit)}
-                    </span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      )}
-
-      {smartSuggestions.length > 0 && (
-        <div className="recent-strip-wrap" style={{ marginTop: 10 }}>
-          <span className="recent-strip-label" style={{ color: 'var(--ochre)' }}>
-            <Sparkles size={13} />
-            Fällig:
-          </span>
-          <div className="recent-strip">
-            {smartSuggestions.slice(0, 6).map((s) => (
-              <button
-                key={s.normalizedKey}
-                type="button"
-                className="recent-quick-pill"
-                onClick={() =>
-                  triggerAddItem({
-                    name: s.itemName,
-                    category: s.category,
-                    sourceType: 'staple',
-                  })
-                }
-              >
-                <ItemIcon name={s.itemName} fallback={s.icon} size={16} />
-                <span>{s.itemName}</span>
-                <Plus size={12} />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {recentQuickItems.length > 0 && (
-        <div className="recent-strip-wrap">
-          <span className="recent-strip-label">
-            <History size={13} />
-            Zuletzt:
-          </span>
-          <div className="recent-strip">
-            {recentQuickItems.map((rec) => (
-              <button
-                key={rec.normalizedKey}
-                type="button"
-                className="recent-quick-pill"
-                onClick={() =>
-                  triggerAddItem({
-                    name: rec.itemName,
-                    unit: rec.unit,
-                    category: rec.category,
-                    sourceType: 'staple',
-                  })
-                }
-              >
-                <ItemIcon name={rec.itemName} fallback={rec.icon} size={16} />
-                <span>{rec.itemName}</span>
-                <Plus size={12} />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* 4. WOCHEN-BASICS BOARD */}
-      <div className="section-heading" style={{ marginTop: 24, flexWrap: 'wrap' }}>
-        <h2>Wochen-Basics</h2>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            id="btn-add-basic"
-            className="btn btn-secondary btn-sm"
-            onClick={() =>
-              setBasicModal({
-                open: true,
-                name: '',
-                amount: 1,
-                unit: 'Pack.',
-                category: 'dairy',
-                store: 'supermarket',
-                specification: '',
-              })
-            }
-          >
-            <Plus size={14} /> Neu
-          </button>
-          <button
-            type="button"
-            id="btn-edit-basics"
-            className={`btn btn-sm ${editBasicsMode ? 'btn-primary' : 'btn-ghost'}`}
-            onClick={() => setEditBasicsMode((v) => !v)}
-          >
-            <Pencil size={13} />
-            {editBasicsMode ? 'Fertig' : 'Bearbeiten'}
-          </button>
+      {/* 3-5. PLANNING, BASICS & ANALYTICS PANELS (tucked cleanly away in Laden-Modus unless requested) */}
+      {storeMode && !showPlanningInStore ? (
+        <div style={{ display: 'flex', justifyContent: 'center', margin: '10px 0 88px' }}>
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            onClick={() => setShowCollections((v) => !v)}
+            onClick={() => setShowPlanningInStore(true)}
           >
-            {showCollections ? 'Sammlungen ▴' : 'Sammlungen ▾'}
+            Basics, Meine Sachen &amp; Ausgaben einblenden
           </button>
         </div>
-      </div>
-
-      {/* Smart Wochen-Basics Curation (Add frequent 1-2 week staples / Remove rarely bought ones) */}
-      {(basicsCuration.toAdd.length > 0 || basicsCuration.toRemove.length > 0) && (
-        <div className="basics-curation-card">
-          {basicsCuration.toAdd.length > 0 && (
-            <div className="basics-curation-group">
-              <div className="basics-curation-title">
-                <Sparkles size={14} color="var(--sage)" />
-                <span>Häufig gekauft — zu Wochen-Basics aufnehmen?</span>
-              </div>
-              <div className="basics-curation-list">
-                {basicsCuration.toAdd.map((s) => (
-                  <div key={s.normalizedKey} className="curation-pill add-pill">
-                    <ItemIcon name={s.itemName} fallback={s.icon} size={18} />
-                    <span className="curation-pill-name">{s.itemName}</span>
-                    <span className="curation-pill-meta">Ø {formatPerWeek(s.perWeek)}</span>
-                    <button
-                      type="button"
-                      className="btn btn-sage btn-sm curation-action-btn"
-                      onClick={() => {
-                        const meta = inferItemMeta(s.itemName, s.category, customItems)
-                        onSaveBasicItem({
-                          id: createId(`basic-${s.normalizedKey}`),
-                          name: s.itemName,
-                          amount: meta.defaultAmount,
-                          unit: s.unit ?? meta.defaultUnit,
-                          category: s.category,
-                          store: meta.store,
-                          icon: meta.icon,
-                        })
-                      }}
-                    >
-                      <Plus size={12} /> Aufnehmen
-                    </button>
-                    <button
-                      type="button"
-                      className="curation-dismiss-btn"
-                      aria-label={`${s.itemName} Vorschlag ausblenden`}
-                      onClick={() =>
-                        setDismissedCurationKeys((prev) => [...prev, `add:${s.normalizedKey}`])
-                      }
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {basicsCuration.toRemove.length > 0 && (
-            <div className="basics-curation-group">
-              <div className="basics-curation-title">
-                <Trash2 size={14} color="var(--ochre)" />
-                <span>Selten gekauft — aus Wochen-Basics entfernen?</span>
-              </div>
-              <div className="basics-curation-list">
-                {basicsCuration.toRemove.map((s) => (
-                  <div key={s.basicId} className="curation-pill remove-pill">
-                    <ItemIcon name={s.name} fallback={s.icon} size={18} />
-                    <span className="curation-pill-name">{s.name}</span>
-                    <span className="curation-pill-meta">{s.reason}</span>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm curation-action-btn"
-                      onClick={() => onDeleteBasicItem(s.basicId)}
-                    >
-                      Entfernen
-                    </button>
-                    <button
-                      type="button"
-                      className="curation-dismiss-btn"
-                      title="Behalten"
-                      aria-label={`${s.name} behalten`}
-                      onClick={() =>
-                        setDismissedCurationKeys((prev) => [...prev, `rem:${s.basicId}`])
-                      }
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+      ) : (
+        <div style={storeMode ? { paddingBottom: 88 } : undefined}>
+          <ShoppingPlanningPanels
+            items={items}
+            openKeys={openKeys}
+            weeklyBasics={weeklyBasics}
+            basicCollections={basicCollections}
+            customItems={customItems}
+            purchaseHistory={purchaseHistory}
+            spendHistory={spendHistory}
+            budgetEnabled={budgetEnabled}
+            weeklyBudget={weeklyBudget}
+            pantry={pantry}
+            onTriggerAddItem={triggerAddItem}
+            onDeleteCustomItem={onDeleteCustomItem}
+            onSaveBasicItem={onSaveBasicItem}
+            onDeleteBasicItem={onDeleteBasicItem}
+            onAddEntireCollection={onAddEntireCollection}
+            onDeleteCollection={onDeleteCollection}
+            onUpdateBudget={onUpdateBudget}
+            onResetTrackerHistory={onResetTrackerHistory}
+            onOpenBasicModal={setBasicModal}
+            onOpenCollectionModal={setColModal}
+          />
         </div>
       )}
 
-      <div className="tile-grid" style={{ marginBottom: 18 }}>
-        {weeklyBasics.map((entry) => {
-          const onList = openKeys.has(normalizeKey(entry.name))
-          return (
-            <button
-              key={entry.id}
-              type="button"
-              className={`bring-tile basic-board ${
-                editBasicsMode ? 'editing' : onList ? 'on-list' : ''
-              }`}
-              onClick={() => {
-                if (editBasicsMode) {
-                  setBasicModal({
-                    open: true,
-                    editingId: entry.id,
-                    name: entry.name,
-                    amount: entry.amount,
-                    unit: entry.unit,
-                    category: entry.category,
-                    store: entry.store,
-                    specification: entry.specification ?? '',
+      {/* One-Thumb Sticky Bottom Dock in Laden-Modus */}
+      {storeMode && (
+        <div className="store-thumb-dock" role="region" aria-label="Schnellaktionen im Laden">
+          <div className="store-thumb-dock-inner">
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className={`btn btn-sm ${showQuickAddInStore ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => {
+                  setShowQuickAddInStore((v) => {
+                    const next = !v
+                    if (next) {
+                      window.scrollTo({ top: 0, behavior: 'smooth' })
+                      window.setTimeout(() => quickInputRef.current?.focus(), 220)
+                    }
+                    return next
                   })
-                } else {
-                  triggerAddItem({
-                    name: entry.name,
-                    amount: entry.amount,
-                    unit: entry.unit,
-                    specification: entry.specification,
-                    category: entry.category,
-                    store: entry.store,
-                    icon: entry.icon,
-                    sourceType: 'staple',
-                  })
-                }
-              }}
-            >
-              {editBasicsMode && (
-                <span
-                  className="tile-edit-btn"
-                  style={{ background: 'var(--terracotta)', color: '#fff', opacity: 1 }}
-                  aria-hidden="true"
-                >
-                  <Pencil size={11} />
-                </span>
-              )}
-              <span className="tile-emoji">
-                <ItemIcon name={entry.name} fallback={entry.icon} size={34} />
-              </span>
-              <span className="tile-name">{entry.name}</span>
-              <span className="tile-qty">
-                {editBasicsMode
-                  ? formatAmount(entry.amount, entry.unit)
-                  : onList
-                    ? '✓ Auf Liste'
-                    : formatAmount(entry.amount, entry.unit)}
-              </span>
-              {entry.specification && <span className="tile-pack-hint">{entry.specification}</span>}
-            </button>
-          )
-        })}
-      </div>
+                }}
+              >
+                <Plus size={15} />
+                <span>Artikel</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setCheckoutOpen(true)}
+                title="Kassenbon scannen"
+              >
+                <Receipt size={15} />
+                <span>Bon</span>
+              </button>
+            </div>
 
-      {/* Collapsible Quick-Add Collections */}
-      {showCollections && (
-        <div style={{ marginTop: 8, marginBottom: 18 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <span className="form-label">Schnell-Sammlungen</span>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setColModal({ title: '', itemsText: '' })}
-            >
-              <Plus size={14} /> Neue Sammlung
-            </button>
-          </div>
-          <div className="packs-grid">
-            {basicCollections.map((col) => {
-              const missingCount = col.items.filter(
-                (pItem) => !openKeys.has(normalizeKey(pItem.name))
-              ).length
-              return (
-                <div key={col.id} className="pack-card">
-                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>
-                        {col.emoji} {col.name}
-                      </div>
-                      <div className="muted-note">{col.description}</div>
-                    </div>
-                    <div style={{ display: 'flex', gap: 2 }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-icon"
-                        style={{ width: 28, height: 28 }}
-                        aria-label="Sammlung bearbeiten"
-                        onClick={() =>
-                          setColModal({
-                            editingId: col.id,
-                            title: col.name,
-                            itemsText: col.items.map((i) => i.name).join(', '),
-                          })
-                        }
-                      >
-                        <Pencil size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-icon"
-                        style={{ width: 28, height: 28 }}
-                        aria-label="Sammlung löschen"
-                        onClick={() => onDeleteCollection(col.id)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="pack-chips">
-                    {col.items.map((pItem) => {
-                      const onList = openKeys.has(normalizeKey(pItem.name))
-                      return (
-                        <button
-                          key={pItem.name}
-                          type="button"
-                          className={`pack-mini-chip ${onList ? 'active' : ''}`}
-                          onClick={() =>
-                            triggerAddItem({
-                              name: pItem.name,
-                              amount: pItem.amount,
-                              unit: pItem.unit,
-                              category: pItem.category,
-                              store: pItem.store,
-                              icon: pItem.icon,
-                              sourceType: 'staple',
-                            })
-                          }
-                        >
-                          <ItemIcon name={pItem.name} fallback={pItem.icon} size={16} />
-                          <span>{pItem.name}</span>
-                          {onList ? <Check size={12} /> : <Plus size={12} />}
-                        </button>
-                      )
-                    })}
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    disabled={missingCount === 0}
-                    onClick={() => onAddEntireCollection(col.id)}
-                  >
-                    {missingCount === 0
-                      ? '✓ Alle auf der Liste'
-                      : `Fehlende ergänzen (${missingCount})`}
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* 5. QUIET COLLAPSIBLE AUSGABEN & ALLTAGS-VERBRAUCH PANEL */}
-      <div className="surface-card" style={{ marginTop: 8 }}>
-        <button
-          type="button"
-          className="admin-accordion-btn"
-          onClick={() => setInsightsOpen((v) => !v)}
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <TrendingUp size={17} color="var(--terracotta)" />
-            <span>Ausgaben &amp; Alltags-Verbrauch</span>
-            {weekSpend > 0 && (
-              <span className="tier-tag" style={{ fontWeight: 700 }}>
-                7 Tage: {formatEuro(weekSpend)}
+            {checkedItems.length > 0 ? (
+              <button
+                type="button"
+                className="btn btn-sage btn-sm store-dock-cta"
+                onClick={() => setCheckoutOpen(true)}
+              >
+                <Check size={15} />
+                <span>Abschließen ({checkedItems.length})</span>
+              </button>
+            ) : (
+              <span className="store-dock-counter">
+                {openItems.length === 0 ? 'Liste leer' : `${openItems.length} offen`}
               </span>
             )}
-          </span>
-          {insightsOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
-        </button>
-
-        {insightsOpen && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 14 }}>
-            <div className="admin-box">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                <label
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '0.88rem',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={budgetEnabled}
-                    onChange={(e) => onUpdateBudget({ budgetEnabled: e.target.checked })}
-                    style={{ width: 17, height: 17, accentColor: 'var(--terracotta)' }}
-                  />
-                  Wochenbudget verfolgen
-                </label>
-
-                {budgetEnabled && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>
-                      {formatEuro(weekSpend)} /
-                    </span>
-                    <input
-                      type="number"
-                      min={10}
-                      max={600}
-                      step={5}
-                      className="text-input"
-                      style={{ width: 80, padding: '6px 8px', textAlign: 'right' }}
-                      value={weeklyBudget}
-                      onChange={(e) =>
-                        onUpdateBudget({ weeklyBudget: Math.max(10, Number(e.target.value) || 80) })
-                      }
-                    />
-                    <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>€</span>
-                  </div>
-                )}
-              </div>
-
-              {budgetEnabled && (
-                <div className="budget-track">
-                  <div
-                    className={`budget-fill ${
-                      weekSpend > weeklyBudget
-                        ? 'over'
-                        : weekSpend > weeklyBudget * 0.85
-                          ? 'warn'
-                          : ''
-                    }`}
-                    style={{
-                      width: `${Math.min(100, Math.round((weekSpend / Math.max(1, weeklyBudget)) * 100))}%`,
-                    }}
-                  />
-                </div>
-              )}
-
-              {spendHistory.length > 0 ? (
-                <p className="muted-note">
-                  Letzte {Math.min(4, spendHistory.length)} Einkäufe zusammen:{' '}
-                  <strong>{formatEuro(recentSpendTotal)}</strong>
-                </p>
-              ) : (
-                <p className="muted-note">
-                  Beim Abschließen eines Einkaufs kannst du optional den Kassenbon-Betrag eintragen.
-                </p>
-              )}
-            </div>
-
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <strong style={{ fontSize: '0.88rem' }}>
-                  Wöchentlicher Alltags-Verbrauch (ohne Rezepte)
-                </strong>
-                {purchaseHistory.length === 0 ? (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => onResetTrackerHistory(true)}
-                  >
-                    <RefreshCw size={13} /> Vorschau
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => onResetTrackerHistory(false)}
-                  >
-                    <Trash2 size={13} /> Zurücksetzen
-                  </button>
-                )}
-              </div>
-
-              {stapleInsights.length === 0 ? (
-                <p className="muted-note">
-                  Nach 2–3 abgeschlossenen Einkäufen siehst du hier automatisch euren Schnitt pro Woche (z. B. Milch, Eier, Frischkäse).
-                </p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {stapleInsights.map((ins) => (
-                    <div key={ins.normalizedKey} className="insight-row">
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                        <ItemIcon name={ins.itemName} fallback={ins.icon} size={20} />
-                        <span>{ins.itemName}</span>
-                      </span>
-                      <span
-                        style={{
-                          fontSize: '0.78rem',
-                          fontWeight: 700,
-                          color: ins.status === 'overdue' ? 'var(--terracotta)' : 'var(--ink-secondary)',
-                        }}
-                      >
-                        Ø {formatPerWeek(ins.perWeek)} · vor {Math.round(ins.daysSinceLast)} T.
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Extracted Modals */}
       {editingItem && (
@@ -1738,6 +1459,7 @@ export function ShoppingList({
         <CheckoutModal
           checkedCount={checkedItems.length}
           allShoppingItems={items}
+          customItems={customItems}
           geminiApiKey={geminiApiKey}
           onClose={() => setCheckoutOpen(false)}
           onConfirm={(spend) => {
