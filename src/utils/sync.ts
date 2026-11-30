@@ -131,6 +131,11 @@ export function saveLocalState(state: AppState): boolean {
             ? { ...r, image: undefined }
             : r
         ),
+        shoppingItems: state.shoppingItems.map((i) =>
+          i.photo && i.photo.startsWith('data:') && i.photo.length > 60_000
+            ? { ...i, photo: undefined }
+            : i
+        ),
       }
       localStorage.setItem(STORAGE_STATE_KEY, JSON.stringify(compact))
       return true
@@ -241,6 +246,7 @@ export function getJoinParamsFromUrl(): {
   sbUrl?: string
   sbKey?: string
   tab?: string
+  quickAdd?: string
   shareTitle?: string
   shareText?: string
   shareUrl?: string
@@ -252,6 +258,7 @@ export function getJoinParamsFromUrl(): {
       sbUrl: params.get('sb')?.trim() || undefined,
       sbKey: params.get('sk')?.trim() || undefined,
       tab: params.get('tab')?.trim() || undefined,
+      quickAdd: params.get('add')?.trim() || undefined,
       shareTitle: params.get('share_title')?.trim() || undefined,
       shareText: params.get('share_text')?.trim() || undefined,
       shareUrl: params.get('share_url')?.trim() || undefined,

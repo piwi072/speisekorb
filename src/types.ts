@@ -119,6 +119,8 @@ export interface WeekTemplate {
   deletedAt?: string
 }
 
+export type ItemUrgency = 'urgent' | 'offer' | 'whenever'
+
 export interface ShoppingItem {
   id: string
   name: string
@@ -128,6 +130,9 @@ export interface ShoppingItem {
   displayAmount?: string // e.g. "2 Pack." after smart supermarket package math
   packHint?: string // e.g. "375 g für Rezepte · ~125 g Rest für die Woche"
   specification?: string
+  urgency?: ItemUrgency // Bring!-style priority label: urgent ("Dringend"), offer ("Im Angebot"), whenever ("Wenn's passt")
+  photo?: string // Compact compressed product photo data URL to prevent wrong purchases
+  listId?: string // undefined = Hauptliste ("Einkauf"); otherwise CustomShoppingList.id
   category: CategoryId
   store: StoreType
   checked: boolean
@@ -139,6 +144,33 @@ export interface ShoppingItem {
   icon: string
   updatedAt: string
   deletedAt?: string
+}
+
+export interface CustomShoppingList {
+  id: string
+  name: string
+  emoji: string
+  updatedAt: string
+  deletedAt?: string
+}
+
+export interface LoyaltyCard {
+  id: string
+  name: string
+  cardNumber?: string
+  color: string
+  emoji: string
+  photo?: string
+  note?: string
+  updatedAt: string
+  deletedAt?: string
+}
+
+export interface HouseholdPing {
+  id: string
+  memberName: string
+  message: string
+  sentAt: string
 }
 
 export interface BasicBoardItem {
@@ -233,6 +265,7 @@ export interface HouseholdInfo {
   code: string
   members: HouseholdMember[]
   activeShopper: ActiveShopper | null
+  latestPing?: HouseholdPing | null
   geminiApiKey?: string // Shared securely across this household via code-scoped Supabase RPC
   geminiApiKeyUpdatedAt?: string
 }
@@ -266,6 +299,8 @@ export interface AppState {
   plannedMeals: PlannedMeal[]
   weekTemplates: WeekTemplate[]
   shoppingItems: ShoppingItem[]
+  customLists?: CustomShoppingList[]
+  loyaltyCards?: LoyaltyCard[]
   dismissedAutoKeys: string[] // Synced & persisted! Prevents bought recipe items from reappearing
   pantry: PantryInventory
   votes: Record<string, string[]> // recipeId -> array of memberIds who want this dish this week

@@ -460,6 +460,191 @@ export function ItemIcon({ name, fallback = '🛒', size = 32 }: ItemIconProps) 
     )
   }
 
+  // Eier / Eierkarton (6er-Eierschachtel)
+  if (key === 'eier' || key === 'ei' || key.includes('bio-eier')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <ellipse cx="16" cy="20" rx="5.5" ry="7.5" fill="#F8E6CF" stroke="#9C7A54" strokeWidth="2" />
+        <ellipse cx="24" cy="18.5" rx="5.5" ry="7.5" fill="#FFF6EA" stroke="#9C7A54" strokeWidth="2" />
+        <ellipse cx="32" cy="20" rx="5.5" ry="7.5" fill="#F2D7B6" stroke="#9C7A54" strokeWidth="2" />
+        <path d="M8 23H40L37.5 37.5C37.2 39 35.9 40 34.4 40H13.6C12.1 40 10.8 39 10.5 37.5L8 23Z" fill="#DFC5A4" stroke="#8C6D49" strokeWidth="2.1" strokeLinejoin="round" />
+        <path d="M14 31H34" stroke="#8C6D49" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    )
+  }
+
+  // Scheibenkäse / Gouda / Emmentaler / Bergkäse / Cheddar
+  if (key === 'kaese' || key.includes('gouda') || key.includes('emmentaler') || key.includes('cheddar') || key.includes('scheibenkaese') || key.includes('bergkaese')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <path d="M8 22L31 11L40 20V35C40 36.7 38.7 38 37 38H11C9.3 38 8 36.7 8 35V22Z" fill="#FAD259" stroke="#9B6F18" strokeWidth="2.1" strokeLinejoin="round" />
+        <path d="M8 22H40" stroke="#9B6F18" strokeWidth="1.9" />
+        <circle cx="17" cy="30" r="3" fill="#E3A924" />
+        <circle cx="28" cy="28" r="2.2" fill="#E3A924" />
+        <circle cx="33" cy="34" r="1.8" fill="#E3A924" />
+      </svg>
+    )
+  }
+
+  // Kaffee / Kaffeebohnen / Espresso / Kaffeepads
+  if (key.includes('kaffee') || key.includes('espresso')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <rect x="11" y="10" width="26" height="31" rx="4" fill="#5A3928" stroke="#362015" strokeWidth="2.1" />
+        <rect x="11" y="10" width="26" height="6" rx="2" fill="#7D523B" stroke="#362015" strokeWidth="2" />
+        <rect x="15" y="21" width="18" height="12" rx="2.5" fill="#F5E8D8" />
+        <ellipse cx="24" cy="27" rx="4.2" ry="3.2" fill="#6B422C" />
+        <path d="M21.5 27C23 25.5 25 28.5 26.5 27" stroke="#F5E8D8" strokeWidth="1.3" strokeLinecap="round" />
+      </svg>
+    )
+  }
+
+  // Toilettenpapier / Klopapier
+  if (key.includes('toilettenpapier') || key.includes('klopapier')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <rect x="11" y="12" width="20" height="26" rx="4" fill="#FFFFFF" stroke="#536878" strokeWidth="2.1" />
+        <ellipse cx="21" cy="14" rx="10" ry="3.5" fill="#EAF2F7" stroke="#536878" strokeWidth="2" />
+        <ellipse cx="21" cy="14" rx="3.2" ry="1.3" fill="#8A9AA6" />
+        <path d="M31 16H36C37.1 16 38 16.9 38 18V36L34.5 34L31 36V16Z" fill="#F5F9FC" stroke="#536878" strokeWidth="2" strokeLinejoin="round" />
+      </svg>
+    )
+  }
+
+  // Küchenrolle / Zewa
+  if (key.includes('kuechenrolle') || key.includes('zewa') || key.includes('haushaltspapier')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <rect x="14" y="8" width="17" height="33" rx="3.5" fill="#FFFFFF" stroke="#4D6875" strokeWidth="2.1" />
+        <ellipse cx="22.5" cy="10.5" rx="8.5" ry="2.8" fill="#E8F3F7" stroke="#4D6875" strokeWidth="1.9" />
+        <ellipse cx="22.5" cy="10.5" rx="2.6" ry="1" fill="#879BA5" />
+        <path d="M31 12H36V35H31" fill="#F2F8FA" stroke="#4D6875" strokeWidth="2" strokeLinejoin="round" />
+        <path d="M16 20H29M16 28H29" stroke="#C7DCE5" strokeWidth="1.6" strokeDasharray="3 2" />
+      </svg>
+    )
+  }
+
+  // Zahnpasta / Zahncreme
+  if (key.includes('zahnpasta') || key.includes('zahncreme')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <path d="M14 10H34L30 34H18L14 10Z" fill="#FFFFFF" stroke="#285F8A" strokeWidth="2.1" strokeLinejoin="round" />
+        <rect x="19" y="34" width="10" height="6" rx="1.8" fill="#3B82B6" stroke="#285F8A" strokeWidth="2" />
+        <path d="M16 17H32L31 25H17L16 17Z" fill="#41A7C4" />
+        <path d="M19 21H29" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    )
+  }
+
+  // Waschmittel / Spülmittel / Weichspüler / Reiniger
+  if (key.includes('waschmittel') || key.includes('spuelmittel') || key.includes('weichspueler') || key.includes('reiniger') || key.includes('spuelmaschinentabs')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <rect x="19" y="7" width="9" height="5" rx="2" fill="#2B7A54" stroke="#1E583C" strokeWidth="1.8" />
+        <path d="M15 18C15 14.5 17.8 12 21.5 12H27C32 12 36 16 36 21V37.5C36 39.4 34.4 41 32.5 41H15.5C13.6 41 12 39.4 12 37.5V23C12 20 13.5 18.5 15 18Z" fill="#E8F7F0" stroke="#1E583C" strokeWidth="2.1" />
+        <rect x="28" y="18" width="4.5" height="9" rx="2.2" fill="#FAF8F4" stroke="#1E583C" strokeWidth="1.7" />
+        <circle cx="20.5" cy="28" r="4.5" fill="#2B7A54" />
+        <circle cx="20.5" cy="28" r="1.8" fill="#FFFFFF" />
+      </svg>
+    )
+  }
+
+  // Nudeln / Spaghetti / Penne / Fusilli / Pasta
+  if (key === 'nudeln' || key.includes('spaghetti') || key.includes('penne') || key.includes('fusilli') || key.includes('pasta') || key.includes('rigatoni')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <rect x="12" y="9" width="24" height="32" rx="4" fill="#284B7A" stroke="#1B3457" strokeWidth="2.1" />
+        <rect x="16" y="15" width="16" height="19" rx="2.5" fill="#FFF3C4" />
+        <path d="M19 16V33M22.5 16V33M25.5 16V33M29 16V33" stroke="#E0A62E" strokeWidth="2" strokeLinecap="round" />
+        <rect x="15" y="11.5" width="18" height="3" rx="1.5" fill="#D8523A" />
+      </svg>
+    )
+  }
+
+  // Reis / Basmatireis / Jasminreis
+  if (key === 'reis' || key.includes('basmati') || key.includes('jasminreis') || key.includes('risottoreis')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <rect x="11" y="10" width="26" height="31" rx="4" fill="#FFFDF7" stroke="#A66D28" strokeWidth="2.1" />
+        <rect x="11" y="10" width="26" height="9" rx="3" fill="#E39D3B" stroke="#A66D28" strokeWidth="2" />
+        <ellipse cx="20" cy="26" rx="2.6" ry="1.4" transform="rotate(-20 20 26)" fill="#E6D8BE" />
+        <ellipse cx="27" cy="25" rx="2.6" ry="1.4" transform="rotate(15 27 25)" fill="#E6D8BE" />
+        <ellipse cx="23.5" cy="31.5" rx="2.6" ry="1.4" transform="rotate(-8 23.5 31.5)" fill="#E6D8BE" />
+      </svg>
+    )
+  }
+
+  // Passierte Tomaten / Gehackte Tomaten / Tomatenmark
+  if (key.includes('passierte-tomaten') || key.includes('gehackte-tomaten') || key.includes('tomatenmark') || key.includes('dosentomaten')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <rect x="13" y="10" width="22" height="30" rx="3.5" fill="#D84A34" stroke="#8C2B1C" strokeWidth="2.1" />
+        <ellipse cx="24" cy="11.5" rx="11" ry="2.6" fill="#E8ECF0" stroke="#8C2B1C" strokeWidth="1.8" />
+        <rect x="14.5" y="19" width="19" height="12" fill="#FFF8F0" />
+        <circle cx="24" cy="25.5" r="4" fill="#D84A34" />
+        <path d="M24 20.5L26 22H22L24 20.5Z" fill="#2B7A54" />
+      </svg>
+    )
+  }
+
+  // Brot / Vollkornbrot / Sauerteigbrot
+  if (key === 'brot' || key.includes('vollkornbrot') || key.includes('bauernbrot') || key.includes('toastbrot')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <path d="M8 25C8 16.5 15 12 24 12C33 12 40 16.5 40 25V33C40 35.8 37.8 38 35 38H13C10.2 38 8 35.8 8 33V25Z" fill="#C98340" stroke="#7A491C" strokeWidth="2.1" />
+        <path d="M16 17L20 22M23 15.5L27 21M30 17L33 21.5" stroke="#F6DEC0" strokeWidth="2.1" strokeLinecap="round" />
+      </svg>
+    )
+  }
+
+  // Mineralwasser / Wasser / Sprudel
+  if (key === 'wasser' || key.includes('mineralwasser') || key.includes('sprudel')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <rect x="20" y="7" width="8" height="4.5" rx="1.5" fill="#2E75B6" stroke="#1E4F7D" strokeWidth="1.8" />
+        <path d="M19 12H29L32 18V37.5C32 39.4 30.4 41 28.5 41H19.5C17.6 41 16 39.4 16 37.5V18L19 12Z" fill="#DCF0FC" stroke="#1E4F7D" strokeWidth="2.1" strokeLinejoin="round" />
+        <rect x="17" y="23" width="14" height="9" fill="#3C8AC9" />
+        <path d="M19.5 27.5C21 26.5 22.5 28.5 24 27.5C25.5 26.5 27 28.5 28.5 27.5" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    )
+  }
+
+  // Haferflocken / Müsli / Granola
+  if (key.includes('haferflocken') || key.includes('muesli') || key.includes('granola')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <rect x="11" y="10" width="26" height="31" rx="3.5" fill="#F2E2C4" stroke="#8C6834" strokeWidth="2.1" />
+        <rect x="11" y="10" width="26" height="8" rx="2.5" fill="#2B7A54" stroke="#1E583C" strokeWidth="2" />
+        <circle cx="24" cy="28" r="6.5" fill="#FFF8EB" stroke="#8C6834" strokeWidth="1.7" />
+        <circle cx="22" cy="27" r="1.4" fill="#C48B3B" />
+        <circle cx="26" cy="27.5" r="1.4" fill="#C48B3B" />
+        <circle cx="24" cy="30" r="1.4" fill="#C48B3B" />
+      </svg>
+    )
+  }
+
+  // Müllbeutel / Gefrierbeutel
+  if (key.includes('muellbeutel') || key.includes('gefrierbeutel')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <path d="M17 10L20 15H28L31 10L24 12.5L17 10Z" fill="#4E5B66" stroke="#2D3740" strokeWidth="1.9" strokeLinejoin="round" />
+        <path d="M15 16H33L36 37C36.3 39.2 34.6 41 32.4 41H15.6C13.4 41 11.7 39.2 12 37L15 16Z" fill="#637381" stroke="#2D3740" strokeWidth="2.1" strokeLinejoin="round" />
+        <path d="M17 17H31" stroke="#D8523A" strokeWidth="2.4" strokeLinecap="round" />
+      </svg>
+    )
+  }
+
+  // Taschentücher
+  if (key.includes('taschentuecher') || key.includes('tempo')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+        <path d="M18 19C18 13.5 22 10 25 11C28 12 29 16 30 19H18Z" fill="#FFFFFF" stroke="#36628A" strokeWidth="1.9" strokeLinejoin="round" />
+        <rect x="9" y="19" width="30" height="20" rx="4" fill="#3B79B2" stroke="#24527D" strokeWidth="2.1" />
+        <rect x="16" y="25" width="16" height="8" rx="2" fill="#E9F4FC" />
+      </svg>
+    )
+  }
+
   // Neutrales Bring!-Stil Einkaufspaket für völlig neue eigene Artikel (statt falschem Salatblatt!)
   if (fallback === '📦') {
     return (

@@ -287,7 +287,8 @@ export function buildSyncedShoppingList(
   const nowIso = new Date().toISOString()
 
   const tombstones = existingItems.filter((i) => Boolean(i.deletedAt))
-  const liveExisting = existingItems.filter((i) => !i.deletedAt)
+  const customListItems = existingItems.filter((i) => !i.deletedAt && Boolean(i.listId))
+  const liveExisting = existingItems.filter((i) => !i.deletedAt && !i.listId)
   const existingByKey = new Map<string, ShoppingItem>()
   for (const item of liveExisting) {
     const prev = existingByKey.get(item.normalizedKey)
@@ -408,6 +409,8 @@ export function buildSyncedShoppingList(
           displayAmount: formatAmount(1, need.catalog?.defaultUnit ?? 'Stk'),
           packHint: '1 Glas/Pack. reicht auf Vorrat',
           specification: prevAuto?.specification,
+          urgency: prevAuto?.urgency,
+          photo: prevAuto?.photo,
           category: prevAuto?.category ?? need.category,
           store: prevAuto?.store ?? need.store,
           checked: prevAuto?.checked ?? false,
@@ -415,7 +418,7 @@ export function buildSyncedShoppingList(
           sourceRecipes: recipeList,
           sourceType: 'recipe',
           isManual: false,
-          icon: need.icon,
+          icon: prevAuto?.icon ?? need.icon,
           updatedAt: prevAuto?.updatedAt ?? nowIso,
         })
       }
@@ -516,6 +519,8 @@ export function buildSyncedShoppingList(
         packHint,
         specification:
           prevAuto?.specification ?? (need.notes.size > 0 ? Array.from(need.notes).join(', ') : undefined),
+        urgency: prevAuto?.urgency,
+        photo: prevAuto?.photo,
         category: prevAuto?.category ?? need.category,
         store: prevAuto?.store ?? need.store,
         checked: prevAuto?.checked ?? false,
@@ -523,11 +528,11 @@ export function buildSyncedShoppingList(
         sourceRecipes: recipeList,
         sourceType: 'recipe',
         isManual: false,
-        icon: need.icon,
+        icon: prevAuto?.icon ?? need.icon,
         updatedAt: prevAuto?.updatedAt ?? nowIso,
       })
     }
   }
 
-  return [...Array.from(resultByKey.values()), ...tombstones]
+  return [...Array.from(resultByKey.values()), ...customListItems, ...tombstones]
 }

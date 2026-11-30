@@ -1078,4 +1078,413 @@
   padding-top: 4px;
 }
 
+/* ========================================================================== */
+/* v3.3 Bring!-Parity: Lists, Urgency, Product Photos, Mic, Wallet & Catalog */
+/* ========================================================================== */
+
+.list-switcher-strip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+  margin-bottom: 12px;
+}
+
+.list-switcher-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.list-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--border-soft);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.list-tab-pill.active {
+  background: var(--terracotta);
+  border-color: var(--terracotta);
+  color: #fff;
+  box-shadow: var(--shadow-sm);
+}
+
+.list-tab-pill.add-list {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-muted);
+}
+
+.list-tab-pill.add-list:hover {
+  border-color: var(--terracotta);
+  color: var(--terracotta);
+}
+
+.list-tab-count {
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+}
+
+.list-tab-pill.active .list-tab-count {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+/* Voice dictation button inside quick-add */
+.quick-input-mic {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.quick-input-mic.listening {
+  background: var(--terracotta);
+  color: #fff;
+  box-shadow: 0 0 0 5px var(--terracotta-soft);
+  animation: pulseMic 1.2s ease-in-out infinite;
+}
+
+@keyframes pulseMic {
+  0%,
+  100% {
+    box-shadow: 0 0 0 3px var(--terracotta-soft);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(216, 82, 58, 0.22);
+  }
+}
+
+.quick-input-clear.with-mic {
+  right: 42px;
+}
+
+/* Contextual "Passt dazu" companion suggestions strip */
+.companion-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.companion-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--sage);
+  margin-right: 2px;
+}
+
+.companion-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(43, 122, 84, 0.32);
+  background: var(--sage-soft);
+  color: var(--ink-primary);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+/* Urgency priority badges & tile highlights */
+.bring-tile.urgency-urgent {
+  box-shadow: 0 0 0 2px #ffb703, var(--shadow-tile);
+}
+
+.tile-urgency-pill {
+  font-size: 0.65rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.tile-urgency-pill.urgent {
+  background: rgba(255, 241, 194, 0.96);
+  color: #8c2d0c;
+}
+
+.tile-urgency-pill.offer {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.tile-urgency-pill.whenever {
+  background: rgba(0, 0, 0, 0.18);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.compact-row .tile-urgency-pill.offer {
+  background: var(--ochre-soft);
+  color: var(--ochre);
+}
+
+.compact-row .tile-urgency-pill.whenever {
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+}
+
+/* Product Photo thumbnail on tiles, rows & edit modal */
+.tile-photo-btn {
+  position: relative;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 10px;
+  padding: 0;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  flex-shrink: 0;
+}
+
+.tile-photo-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.row-photo-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border-strong);
+  padding: 0;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--bg-subtle);
+}
+
+.row-photo-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.item-photo-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.item-photo-edit-thumb {
+  width: 76px;
+  height: 76px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  border: 1px solid var(--border-soft);
+}
+
+.item-photo-lightbox {
+  width: 100%;
+  max-height: 62dvh;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+/* Family Ping Banner & Presets */
+.banner-ping {
+  background: var(--terracotta-soft);
+  border: 1px solid rgba(216, 82, 58, 0.28);
+}
+
+.ping-preset-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.ping-preset-btn:hover {
+  border-color: var(--terracotta);
+  background: var(--bg-subtle);
+}
+
+/* Catalog Browser Modal */
+.modal-sheet-tall {
+  max-height: 86dvh;
+}
+
+.catalog-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+}
+
+.catalog-search-input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 0.9rem;
+}
+
+.aisle-jump-pill.active {
+  background: var(--terracotta);
+  border-color: var(--terracotta);
+  color: #fff;
+}
+
+.catalog-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 600px) {
+  .catalog-tile-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.catalog-tile {
+  min-height: 92px;
+  padding: 10px 6px;
+}
+
+/* Loyalty Cards Wallet & Checkout Register Scan View */
+.loyalty-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.loyalty-card-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 92px;
+  padding: 13px;
+  border-radius: var(--radius-md);
+  border: none;
+  color: #fff;
+  text-align: left;
+  box-shadow: var(--shadow-sm);
+}
+
+.loyalty-card-emoji {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.loyalty-card-name {
+  font-weight: 800;
+  font-size: 0.92rem;
+}
+
+.loyalty-card-sub {
+  font-size: 0.74rem;
+  opacity: 0.88;
+  font-variant-numeric: tabular-nums;
+}
+
+.loyalty-register-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.loyalty-register-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  color: #fff;
+}
+
+.loyalty-wake-hint {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.loyalty-barcode-surface {
+  background: #ffffff;
+  color: #111111;
+  border-radius: var(--radius-md);
+  padding: 18px 14px;
+  border: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.loyalty-barcode-svg {
+  width: 100%;
+  max-width: 340px;
+  height: 86px;
+  shape-rendering: crispEdges;
+}
+
+.loyalty-card-digits {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #111111;
+  text-align: center;
+}
+
+.loyalty-photo-code {
+  max-height: 220px;
+  width: auto;
+  border-radius: 10px;
+  object-fit: contain;
+}
+
+
 

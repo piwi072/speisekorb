@@ -161,6 +161,12 @@ export function migrateAppState(raw: unknown): AppState | null {
           ? obj.household.members
           : [{ id: 'm1', name: 'Person 1', avatar: '🧑‍🍳', color: '#D8523A' }],
       activeShopper: obj.household.activeShopper ?? null,
+      latestPing:
+        obj.household.latestPing &&
+        typeof obj.household.latestPing === 'object' &&
+        typeof obj.household.latestPing.message === 'string'
+          ? obj.household.latestPing
+          : null,
       geminiApiKey:
         typeof obj.household.geminiApiKey === 'string' && obj.household.geminiApiKey.trim()
           ? obj.household.geminiApiKey.trim()
@@ -175,6 +181,8 @@ export function migrateAppState(raw: unknown): AppState | null {
     plannedMeals,
     weekTemplates,
     shoppingItems,
+    customLists: Array.isArray(obj.customLists) ? obj.customLists : [],
+    loyaltyCards: Array.isArray(obj.loyaltyCards) ? obj.loyaltyCards : [],
     dismissedAutoKeys,
     pantry,
     votes: obj.votes && typeof obj.votes === 'object' ? obj.votes : {},

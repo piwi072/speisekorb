@@ -453,6 +453,9 @@ export function applyAddShoppingItem(
     amount?: number
     unit?: Unit
     specification?: string
+    urgency?: ShoppingItem['urgency']
+    photo?: string
+    listId?: string
     category?: CategoryId
     store?: StoreType
     icon?: string
@@ -472,6 +475,7 @@ export function applyAddShoppingItem(
     return { nextState: prev, alreadyOnListNotice: false, addedKey: '' }
   }
 
+  const targetListId = payload.listId?.trim() || undefined
   const meta = inferItemMeta(cleanName, payload.category, prev.customItems)
   const longLasting = isLongLastingIngredient(cleanName, payload.category)
   let alreadyOnListNotice = false
@@ -507,36 +511,44 @@ export function applyAddShoppingItem(
   const icon = payload.icon ?? meta.icon
 
   const canonKey = resolveCanonicalCatalogKey(key)
-  const dismissedAutoKeys = prev.dismissedAutoKeys.filter(
-    (k) => k !== key && resolveCanonicalCatalogKey(k) !== canonKey
-  )
+  const dismissedAutoKeys = targetListId
+    ? prev.dismissedAutoKeys
+    : prev.dismissedAutoKeys.filter(
+        (k) => k !== key && resolveCanonicalCatalogKey(k) !== canonKey
+      )
 
-  // Putting an item on the shopping list means it's needed/empty -> sync out of Kitchen pantry (including catalog synonyms)!
-  const removeDry = longLasting
-    ? prev.pantry.dryStapleKeys.filter(
+  // Putting an item on the main shopping list means it's needed/empty -> sync out of Kitchen pantry!
+  const removeDry =
+    !targetListId && longLasting
+      ? prev.pantry.dryStapleKeys.filter(
+          (k) => k === key || resolveCanonicalCatalogKey(k) === canonKey
+        )
+      : []
+  const removeFridge = !targetListId
+    ? prev.pantry.fridgeKeys.filter(
         (k) => k === key || resolveCanonicalCatalogKey(k) === canonKey
       )
     : []
-  const removeFridge = prev.pantry.fridgeKeys.filter(
-    (k) => k === key || resolveCanonicalCatalogKey(k) === canonKey
-  )
   const pantry =
     removeDry.length > 0 || removeFridge.length > 0
       ? updatePantryWithTimestamps(prev.pantry, { removeDry, removeFridge }, now)
       : prev.pantry
 
+  const sameList = (i: ShoppingItem) => (i.listId || undefined) === targetListId
   const openIdx = prev.shoppingItems.findIndex(
-    (i) => !i.deletedAt && !i.checked && i.normalizedKey === key
+    (i) => !i.deletedAt && !i.checked && sameList(i) && i.normalizedKey === key
   )
   const checkedIdx =
     openIdx === -1
-      ? prev.shoppingItems.findIndex((i) => !i.deletedAt && i.checked && i.normalizedKey === key)
+      ? prev.shoppingItems.findIndex(
+          (i) => !i.deletedAt && i.checked && sameList(i) && i.normalizedKey === key
+        )
       : -1
 
   let shoppingItems: ShoppingItem[]
   if (openIdx >= 0) {
     const existing = prev.shoppingItems[openIdx]
-    if (longLasting) {
+    if (longLasting && !targetListId) {
       alreadyOnListNotice = true
       shoppingItems = prev.shoppingItems
     } else {
@@ -556,6 +568,8 @@ export function applyAddShoppingItem(
               unit: existingUnit,
               displayAmount: formatAmount(nextAmount, existingUnit),
               specification: specification ?? item.specification,
+              urgency: payload.urgency ?? item.urgency,
+              photo: payload.photo ?? item.photo,
               icon: payload.icon ?? item.icon,
               isManual: true,
               sourceType: payload.sourceType ?? item.sourceType,
@@ -574,6 +588,9 @@ export function applyAddShoppingItem(
       unit: resolvedUnit,
       displayAmount: formatAmount(amt, resolvedUnit),
       specification: specification ?? prevChecked.specification,
+      urgency: payload.urgency ?? prevChecked.urgency,
+      photo: payload.photo ?? prevChecked.photo,
+      listId: targetListId,
       category,
       store,
       icon,
@@ -597,6 +614,9 @@ export function applyAddShoppingItem(
       unit: resolvedUnit,
       displayAmount: formatAmount(amt, resolvedUnit),
       specification,
+      urgency: payload.urgency,
+      photo: payload.photo,
+      listId: targetListId,
       category,
       store,
       checked: false,
@@ -664,6 +684,12 @@ export function applyUpdateShoppingItem(
     if (patch.amount !== undefined || patch.unit !== undefined) {
       next.displayAmount = formatAmount(next.amount, next.unit)
     }
+    if ('listId' in patch) {
+      next.listId = patch.listId || undefined
+      if (next.listId) {
+        next.isManual = true
+      }
+    }
     updatedTarget = next
     return next
   })
@@ -709,9 +735,13 @@ export function applyCompleteShopping(
   prev: AppState,
   currentMemberName: string,
   actualSpend?: number,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
+  listId?: string
 ): AppState {
-  const checked = prev.shoppingItems.filter((i) => !i.deletedAt && i.checked)
+  const targetListId = listId || undefined
+  const checked = prev.shoppingItems.filter(
+    (i) => !i.deletedAt && i.checked && (i.listId || undefined) === targetListId
+  )
   if (checked.length === 0) return prev
 
   const newRecords: PurchaseRecord[] = checked.map((item) => ({
@@ -727,12 +757,14 @@ export function applyCompleteShopping(
   }))
 
   const checkedIds = new Set(checked.map((c) => c.id))
-  const dismissedAutoKeys = Array.from(
-    new Set([
-      ...prev.dismissedAutoKeys,
-      ...checked.filter((c) => !c.isManual).map((c) => c.normalizedKey),
-    ])
-  )
+  const dismissedAutoKeys = targetListId
+    ? prev.dismissedAutoKeys
+    : Array.from(
+        new Set([
+          ...prev.dismissedAutoKeys,
+          ...checked.filter((c) => !c.isManual).map((c) => c.normalizedKey),
+        ])
+      )
 
   const addDry: string[] = []
   const addFridge: string[] = []

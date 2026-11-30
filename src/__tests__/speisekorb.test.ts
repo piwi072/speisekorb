@@ -15,6 +15,8 @@ import {
   applyUpdateShoppingItem,
 } from '../store/stateActions'
 import type { PlannedMeal, Recipe } from '../types'
+import { encodeCode128Bars, formatCardNumberGroups } from '../utils/barcode'
+import { getCompanionSuggestions } from '../utils/companions'
 import { extractStepTimers, formatTimerCountdown } from '../utils/cookingTimers'
 import { inferDishArtId } from '../utils/dishArt'
 import {
@@ -1334,5 +1336,172 @@ describe('Speisekorb v3.2 — Purchase History, Receipt & Kitchen Matcher Integr
     expect(flat.items.find((i) => i.name === 'Sojasauce')?.storage).toBe('dry')
   })
 })
+
+describe('Speisekorb v3.3 — Bring!-Parity (Barcode Wallet, Companions, Custom Lists, Urgency & Photos)', () => {
+  it('encodes offline Code-128B loyalty card barcodes and formats card number groups cleanly', () => {
+    const encoded = encodeCode128Bars('2401 2345 6789 0123')
+    expect(encoded).not.toBeNull()
+    expect(encoded!.cleanValue).toBe('2401234567890123')
+    expect(encoded!.bars.length).toBeGreaterThan(30)
+    // Quiet zones (10 left + 10 right) + Start(11) + 16*11 + Check(11) + Stop(13) = 231 modules
+    expect(encoded!.totalWidth).toBe(231)
+    expect(formatCardNumberGroups('2401234567890123')).toBe('2401 2345 6789 0123')
+
+    // Rejects empty or non-ASCII symbols cleanly
+    expect(encodeCode128Bars('   ')).toBeNull()
+    expect(encodeCode128Bars('ÄÖÜ')).toBeNull()
+  })
+
+  it('generates contextual "Passt dazu" companion suggestions excluding items already on the list', () => {
+    const base = createInitialState('KORB-COMP33')
+    const suggestions = getCompanionSuggestions('Spaghetti', ['parmesan'], base.recipes, 4)
+    const names = suggestions.map((s) => s.name)
+    expect(names).not.toContain('Parmesan')
+    expect(names).not.toContain('Spaghetti')
+    expect(names).toContain('Passierte Tomaten')
+    expect(names).toContain('Hackfleisch')
+  })
+
+  it('isolates custom lists from recipe sync, preserves urgency & product photos, and merges loyalty cards & pings conflict-free', () => {
+    const t0 = '2026-11-30T10:00:00.000Z'
+    const t1 = '2026-12-01T10:05:00.000Z'
+    const t2 = '2026-12-01T10:10:00.000Z'
+
+    let state = createInitialState('KORB-BRING33')
+    state = {
+      ...state,
+      updatedAt: t0,
+      plannedMeals: [],
+      shoppingItems: [],
+      customLists: [
+        { id: 'list-baumarkt', name: 'Baumarkt', emoji: '🔧', updatedAt: t0 },
+      ],
+      loyaltyCards: [],
+    }
+
+    // 1. Add item with urgency & product photo on main list, plus separate item on Baumarkt list
+    const addMain = applyAddShoppingItem(
+      state,
+      {
+        name: 'Shampoo',
+        urgency: 'urgent',
+        photo: 'data:image/jpeg;base64,TESTPHOTO123',
+        sourceType: 'staple',
+      },
+      'Anna',
+      t1
+    )
+    state = addMain.nextState
+
+    const addCustom = applyAddShoppingItem(
+      state,
+      {
+        name: 'Dübel 8mm',
+        listId: 'list-baumarkt',
+        urgency: 'offer',
+        sourceType: 'manual',
+      },
+      'Anna',
+      t1
+    )
+    state = addCustom.nextState
+
+    // Re-running buildSyncedShoppingList keeps custom list item isolated and preserves urgency + photo
+    const synced = buildSyncedShoppingList(
+      state.plannedMeals,
+      state.recipes,
+      state.pantry,
+      state.shoppingItems,
+      state.dismissedAutoKeys
+    )
+    const shampoo = synced.find((i) => !i.listId && i.normalizedKey === 'shampoo')!
+    const duebel = synced.find((i) => i.listId === 'list-baumarkt')!
+    expect(shampoo.urgency).toBe('urgent')
+    expect(shampoo.photo).toBe('data:image/jpeg;base64,TESTPHOTO123')
+    expect(duebel.name).toBe('Dübel 8mm')
+    expect(duebel.urgency).toBe('offer')
+
+    // 2. Completing checked items on Baumarkt list leaves checked main-list items untouched!
+    const bothChecked = {
+      ...state,
+      shoppingItems: synced.map((i) => ({ ...i, checked: true, checkedAt: t2, updatedAt: t2 })),
+    }
+    const afterCustomComplete = applyCompleteShopping(
+      bothChecked,
+      'Anna',
+      undefined,
+      t2,
+      'list-baumarkt'
+    )
+    expect(
+      afterCustomComplete.shoppingItems.find((i) => i.id === duebel.id)?.deletedAt
+    ).toBeDefined()
+    expect(
+      afterCustomComplete.shoppingItems.find((i) => i.id === shampoo.id)?.deletedAt
+    ).toBeUndefined()
+
+    // 3. Moving an item between lists via applyUpdateShoppingItem marks it manual & updates listId
+    const moved = applyUpdateShoppingItem(
+      state,
+      shampoo.id,
+      { listId: 'list-baumarkt', urgency: 'whenever' },
+      t2
+    )
+    const movedShampoo = moved.shoppingItems.find((i) => i.id === shampoo.id)!
+    expect(movedShampoo.listId).toBe('list-baumarkt')
+    expect(movedShampoo.urgency).toBe('whenever')
+
+    // 4. CRDT merge converges customLists, loyaltyCards, and latestPing cleanly in both directions
+    const phoneA = {
+      ...structuredClone(state),
+      updatedAt: t1,
+      loyaltyCards: [
+        {
+          id: 'card-rewe',
+          name: 'REWE Bonus',
+          cardNumber: '240123456789',
+          color: '#CC071E',
+          emoji: '🔴',
+          updatedAt: t1,
+        },
+      ],
+    }
+    const phoneB = {
+      ...structuredClone(state),
+      updatedAt: t2,
+      customLists: [
+        ...(state.customLists ?? []),
+        { id: 'list-urlaub', name: 'Urlaub', emoji: '🏖️', updatedAt: t2 },
+      ],
+      household: {
+        ...state.household,
+        latestPing: {
+          id: 'ping-1',
+          memberName: 'Lukas',
+          message: '🛒 Bin im Laden — noch was?',
+          sentAt: t2,
+        },
+      },
+    }
+
+    const mergedAB = mergeAppStates(phoneA, phoneB)
+    const mergedBA = mergeAppStates(phoneB, phoneA)
+    expect(mergedAB.loyaltyCards?.map((c) => c.id)).toContain('card-rewe')
+    expect(mergedBA.loyaltyCards?.map((c) => c.id)).toContain('card-rewe')
+    expect(mergedAB.customLists?.map((l) => l.id)).toEqual(
+      expect.arrayContaining(['list-baumarkt', 'list-urlaub'])
+    )
+    expect(mergedAB.household.latestPing?.id).toBe('ping-1')
+    expect(mergedBA.household.latestPing?.id).toBe('ping-1')
+    expect(mergedDiffersFromRemote(mergedAB, phoneB)).toBe(true)
+
+    // Migration round-trip preserves all v3.3 fields cleanly
+    const migrated = migrateAppState(mergedAB)!
+    expect(migrated.loyaltyCards).toHaveLength(1)
+    expect(migrated.customLists).toHaveLength(2)
+    expect(migrated.household.latestPing?.message).toContain('Bin im Laden')
+  })
+})
+
 
 

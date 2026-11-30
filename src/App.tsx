@@ -35,7 +35,11 @@ const RecipeEditorModal = lazy(() =>
 type MainTabId = Exclude<TabId, 'household'>
 
 function resolveInitialTab(): TabId {
-  const tabParam = getJoinParamsFromUrl().tab
+  const params = getJoinParamsFromUrl()
+  if (params.quickAdd) {
+    return 'shopping'
+  }
+  const tabParam = params.tab
   if (
     tabParam === 'shopping' ||
     tabParam === 'plan' ||
@@ -353,6 +357,10 @@ export function App() {
         {activeTab === 'shopping' && (
           <ShoppingList
             items={store.liveShoppingItems}
+            recipes={store.liveRecipes}
+            customLists={store.liveCustomLists}
+            loyaltyCards={store.liveLoyaltyCards}
+            latestPing={store.state.household.latestPing ?? null}
             supermarket={store.state.settings.supermarket}
             customAisleOrder={store.state.settings.customAisleOrder}
             weeklyBasics={store.liveWeeklyBasics}
@@ -387,6 +395,11 @@ export function App() {
             onSaveCustomCollection={store.saveCustomCollection}
             onDeleteCollection={store.deleteBasicCollection}
             onCompleteShopping={store.completeShopping}
+            onSaveCustomList={store.saveCustomList}
+            onDeleteCustomList={store.deleteCustomList}
+            onSaveLoyaltyCard={store.saveLoyaltyCard}
+            onDeleteLoyaltyCard={store.deleteLoyaltyCard}
+            onSendHouseholdPing={store.sendHouseholdPing}
             onApplyReceiptScan={store.applyReceiptScan}
             onToggleShoppingNow={store.toggleShoppingNow}
             onNotifyToast={(msg) => store.showToast(msg)}

@@ -167,6 +167,16 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     remote.customItems ?? []
   ).filter((c) => !c.deletedAt || c.deletedAt > cutoffIso)
 
+  const mergedCustomLists = mergeByIdTimestamp(
+    local.customLists ?? [],
+    remote.customLists ?? []
+  ).filter((l) => !l.deletedAt || l.deletedAt > cutoffIso)
+
+  const mergedLoyaltyCards = mergeByIdTimestamp(
+    local.loyaltyCards ?? [],
+    remote.loyaltyCards ?? []
+  ).filter((c) => !c.deletedAt || c.deletedAt > cutoffIso)
+
   const mergedHistory = unionById<PurchaseRecord>(
     local.purchaseHistory ?? [],
     remote.purchaseHistory ?? []
@@ -206,7 +216,9 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     }
   }
   const liveOpenShoppingKeys = new Set(
-    rawMergedShopping.filter((i) => !i.deletedAt && !i.checked).map((i) => i.normalizedKey)
+    rawMergedShopping
+      .filter((i) => !i.deletedAt && !i.checked && !i.listId)
+      .map((i) => i.normalizedKey)
   )
   const activeUncookedMealsCount = mergedMeals.filter((m) => !m.deletedAt && !m.cooked).length
 
@@ -247,8 +259,18 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     mergedGeminiKey = remote.household?.geminiApiKey || local.household?.geminiApiKey
   }
 
+  const localPing = local.household?.latestPing ?? null
+  const remotePing = remote.household?.latestPing ?? null
+  const mergedLatestPing =
+    localPing && remotePing
+      ? remotePing.sentAt >= localPing.sentAt
+        ? remotePing
+        : localPing
+      : remotePing ?? localPing
+
   const mergedHousehold = {
     ...baseHousehold,
+    latestPing: mergedLatestPing,
     geminiApiKey: mergedGeminiKey,
     geminiApiKeyUpdatedAt: mergedGeminiKeyTs,
   }
@@ -262,6 +284,8 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     plannedMeals: mergedMeals,
     weekTemplates: mergedTemplates,
     shoppingItems: reconciledShopping,
+    customLists: mergedCustomLists,
+    loyaltyCards: mergedLoyaltyCards,
     dismissedAutoKeys: mergedDismissed,
     pantry: mergedPantry,
     votes: mergedVotes,
@@ -306,11 +330,24 @@ export function mergedDiffersFromRemote(merged: AppState, remote: AppState): boo
         i.unit,
         i.checked,
         i.specification,
+        i.urgency,
+        i.photo ? i.photo.length : 0,
+        i.listId,
         i.category,
         i.store,
         i.icon,
         i.updatedAt,
         i.deletedAt,
+      ]),
+      customLists: byId(s.customLists).map((l) => [l.id, l.name, l.emoji, l.updatedAt, l.deletedAt]),
+      loyaltyCards: byId(s.loyaltyCards).map((c) => [
+        c.id,
+        c.name,
+        c.cardNumber,
+        c.color,
+        c.photo ? c.photo.length : 0,
+        c.updatedAt,
+        c.deletedAt,
       ]),
       dismissed: [...(s.dismissedAutoKeys ?? [])].sort(),
       pantryDry: [...(s.pantry?.dryStapleKeys ?? [])].sort(),

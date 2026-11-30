@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpDown,
+  Bell,
+  BookOpen,
   Check,
   CheckCircle2,
   CloudOff,
+  CreditCard,
   LayoutGrid,
   List,
+  Mic,
+  MicOff,
   Pencil,
   Plus,
   Receipt,
@@ -15,6 +20,7 @@ import {
   ShoppingBag,
   ShoppingCart,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   WifiOff,
   X,
@@ -32,14 +38,20 @@ import type {
   BasicCollection,
   CategoryId,
   CustomItemTemplate,
+  CustomShoppingList,
+  HouseholdPing,
+  ItemUrgency,
+  LoyaltyCard,
   PantryInventory,
   PurchaseRecord,
+  Recipe,
   ShoppingItem,
   SpendRecord,
   StoreType,
   SupermarketId,
   Unit,
 } from '../types'
+import { getCompanionSuggestions } from '../utils/companions'
 import { resolveAisleOrder } from '../utils/exportShare'
 import { createId } from '../utils/id'
 import {
@@ -52,6 +64,22 @@ import { shareTextOrCopy } from '../utils/notifications'
 import { parseQuickAddEntries } from '../utils/smartItemMeta'
 import { loadShoppingUiPrefs, saveShoppingUiPrefs, type SyncStatus } from '../utils/sync'
 import { ItemIcon } from './ItemIcon'
+
+const CatalogBrowserModal = lazy(() =>
+  import('./BringExtrasModals').then((m) => ({ default: m.CatalogBrowserModal }))
+)
+const CustomListModal = lazy(() =>
+  import('./BringExtrasModals').then((m) => ({ default: m.CustomListModal }))
+)
+const HouseholdPingModal = lazy(() =>
+  import('./BringExtrasModals').then((m) => ({ default: m.HouseholdPingModal }))
+)
+const ItemPhotoPreviewModal = lazy(() =>
+  import('./BringExtrasModals').then((m) => ({ default: m.ItemPhotoPreviewModal }))
+)
+const LoyaltyWalletModal = lazy(() =>
+  import('./BringExtrasModals').then((m) => ({ default: m.LoyaltyWalletModal }))
+)
 import {
   AisleOrderModal,
   BasicBoardModal,
@@ -66,6 +94,10 @@ import { ShoppingPlanningPanels } from './ShoppingPlanningPanels'
 
 interface ShoppingListProps {
   items: ShoppingItem[]
+  recipes: Recipe[]
+  customLists: CustomShoppingList[]
+  loyaltyCards: LoyaltyCard[]
+  latestPing: HouseholdPing | null
   supermarket: SupermarketId
   customAisleOrder?: CategoryId[]
   weeklyBasics: BasicBoardItem[]
@@ -93,6 +125,9 @@ interface ShoppingListProps {
     amount?: number
     unit?: Unit
     specification?: string
+    urgency?: ItemUrgency
+    photo?: string
+    listId?: string
     category?: CategoryId
     store?: StoreType
     icon?: string
@@ -106,7 +141,12 @@ interface ShoppingListProps {
   onAddEntireCollection: (collectionId: string) => void
   onSaveCustomCollection: (col: BasicCollection) => void
   onDeleteCollection: (id: string) => void
-  onCompleteShopping: (actualSpend?: number) => void
+  onCompleteShopping: (actualSpend?: number, listId?: string) => void
+  onSaveCustomList: (list: CustomShoppingList) => void
+  onDeleteCustomList: (id: string) => void
+  onSaveLoyaltyCard: (card: LoyaltyCard) => void
+  onDeleteLoyaltyCard: (id: string) => void
+  onSendHouseholdPing: (message: string) => void
   onApplyReceiptScan: (payload: ReceiptScanCommitPayload) => void
   onToggleShoppingNow: () => void
   onNotifyToast: (msg: string) => void
@@ -125,10 +165,44 @@ interface SearchCandidate {
   score: number
 }
 
-function triggerHapticTap(): void {
+interface BrowserSpeechRecognition {
+  lang: string
+  interimResults: boolean
+  maxAlternatives: number
+  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
+  onerror: (() => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+}
+
+type SpeechRecognitionCtor = new () => BrowserSpeechRecognition
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor
+    webkitSpeechRecognition?: SpeechRecognitionCtor
+  }
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null
+}
+
+const URGENCY_RANK: Record<ItemUrgency, number> = {
+  urgent: 0,
+  offer: 2,
+  whenever: 3,
+}
+
+const URGENCY_LABELS: Record<ItemUrgency, string> = {
+  urgent: '🔥 Dringend',
+  offer: '🏷️ Angebot',
+  whenever: '👌 Wenn’s passt',
+}
+
+function triggerHapticTap(ms = 12): void {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(12)
+      navigator.vibrate(ms)
     }
   } catch {
     // ignore on unsupported devices
@@ -137,6 +211,10 @@ function triggerHapticTap(): void {
 
 export function ShoppingList({
   items,
+  recipes,
+  customLists,
+  loyaltyCards,
+  latestPing,
   supermarket,
   customAisleOrder,
   weeklyBasics,
@@ -169,12 +247,18 @@ export function ShoppingList({
   onSaveCustomCollection,
   onDeleteCollection,
   onCompleteShopping,
+  onSaveCustomList,
+  onDeleteCustomList,
+  onSaveLoyaltyCard,
+  onDeleteLoyaltyCard,
+  onSendHouseholdPing,
   onApplyReceiptScan,
   onToggleShoppingNow,
   onNotifyToast,
 }: ShoppingListProps) {
   const initialPrefs = useMemo(() => loadShoppingUiPrefs(), [])
   const [quickInput, setQuickInput] = useState('')
+  const [activeListId, setActiveListId] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<'tiles' | 'list'>(initialPrefs.viewMode)
   const [storeMode, setStoreMode] = useState<boolean>(initialPrefs.storeMode)
   const [showQuickAddInStore, setShowQuickAddInStore] = useState(false)
@@ -182,15 +266,39 @@ export function ShoppingList({
   const [wakeLockActive, setWakeLockActive] = useState(false)
   const [storeFilter, setStoreFilter] = useState<'all' | StoreType>('all')
   const [editingItem, setEditingItem] = useState<ShoppingItem | null>(null)
+  const [photoPreviewItem, setPhotoPreviewItem] = useState<ShoppingItem | null>(null)
   const [checkoutOpen, setCheckoutOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [aisleModalOpen, setAisleModalOpen] = useState(false)
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const [loyaltyOpen, setLoyaltyOpen] = useState(false)
+  const [pingOpen, setPingOpen] = useState(false)
+  const [dismissedPingId, setDismissedPingId] = useState<string | null>(null)
+  const [listModalState, setListModalState] = useState<{
+    open: boolean
+    editing: CustomShoppingList | null
+  }>({ open: false, editing: null })
   const [basicModal, setBasicModal] = useState<BasicModalState | null>(null)
   const [colModal, setColModal] = useState<CollectionModalState | null>(null)
   const [justAddedKey, setJustAddedKey] = useState<string | null>(null)
+  const [isListening, setIsListening] = useState(false)
+  const [mountNowMs] = useState(() => Date.now())
 
   const justAddedTimerRef = useRef<number | null>(null)
   const quickInputRef = useRef<HTMLInputElement | null>(null)
+  const speechRef = useRef<BrowserSpeechRecognition | null>(null)
+  const longPressTimerRef = useRef<number | null>(null)
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null)
+  const suppressNextClickRef = useRef(false)
+
+  const speechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), [])
+
+  // Reset activeListId back to main list if that custom list was deleted
+  const resolvedActiveListId =
+    activeListId && customLists.some((l) => l.id === activeListId) ? activeListId : null
+  const activeCustomList = resolvedActiveListId
+    ? customLists.find((l) => l.id === resolvedActiveListId) ?? null
+    : null
 
   useEffect(() => {
     saveShoppingUiPrefs({ viewMode, storeMode })
@@ -199,6 +307,8 @@ export function ShoppingList({
   useEffect(() => {
     return () => {
       if (justAddedTimerRef.current) window.clearTimeout(justAddedTimerRef.current)
+      if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current)
+      speechRef.current?.stop()
     }
   }, [])
 
@@ -250,16 +360,59 @@ export function ShoppingList({
     if (justAddedTimerRef.current) window.clearTimeout(justAddedTimerRef.current)
     justAddedTimerRef.current = window.setTimeout(() => {
       setJustAddedKey(null)
-    }, 9000)
+    }, 10_000)
+  }
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = null
+    }
+    longPressOriginRef.current = null
+  }
+
+  const beginLongPress = (item: ShoppingItem, e: React.PointerEvent) => {
+    if (e.button && e.button !== 0) return
+    cancelLongPress()
+    longPressOriginRef.current = { x: e.clientX, y: e.clientY }
+    longPressTimerRef.current = window.setTimeout(() => {
+      suppressNextClickRef.current = true
+      triggerHapticTap(22)
+      setEditingItem(item)
+      longPressTimerRef.current = null
+    }, 450)
+  }
+
+  const moveLongPress = (e: React.PointerEvent) => {
+    const origin = longPressOriginRef.current
+    if (!origin) return
+    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 10) {
+      cancelLongPress()
+    }
   }
 
   const hasAnyModal = Boolean(
-    editingItem || basicModal || colModal || checkoutOpen || shareOpen || aisleModalOpen
+    editingItem ||
+      photoPreviewItem ||
+      basicModal ||
+      colModal ||
+      checkoutOpen ||
+      shareOpen ||
+      aisleModalOpen ||
+      catalogOpen ||
+      loyaltyOpen ||
+      pingOpen ||
+      listModalState.open
   )
   const closeTopModal = () => {
-    if (editingItem) setEditingItem(null)
+    if (photoPreviewItem) setPhotoPreviewItem(null)
+    else if (editingItem) setEditingItem(null)
     else if (basicModal) setBasicModal(null)
     else if (colModal) setColModal(null)
+    else if (listModalState.open) setListModalState({ open: false, editing: null })
+    else if (catalogOpen) setCatalogOpen(false)
+    else if (loyaltyOpen) setLoyaltyOpen(false)
+    else if (pingOpen) setPingOpen(false)
     else if (shareOpen) setShareOpen(false)
     else if (aisleModalOpen) setAisleModalOpen(false)
     else if (checkoutOpen) setCheckoutOpen(false)
@@ -434,10 +587,26 @@ export function ShoppingList({
     }
   }, [parsedQuickEntries, customItems, weeklyBasics])
 
+  const listScopedItems = useMemo(
+    () => items.filter((i) => (i.listId ?? null) === resolvedActiveListId),
+    [items, resolvedActiveListId]
+  )
+
+  const listOpenCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    let main = 0
+    for (const item of items) {
+      if (item.checked) continue
+      if (!item.listId) main++
+      else counts.set(item.listId, (counts.get(item.listId) ?? 0) + 1)
+    }
+    return { main, byId: counts }
+  }, [items])
+
   const filteredItems = useMemo(() => {
-    if (storeFilter === 'all') return items
-    return items.filter((item) => item.store === storeFilter)
-  }, [items, storeFilter])
+    if (resolvedActiveListId || storeFilter === 'all') return listScopedItems
+    return listScopedItems.filter((item) => item.store === storeFilter)
+  }, [listScopedItems, resolvedActiveListId, storeFilter])
 
   const openItems = useMemo(() => filteredItems.filter((i) => !i.checked), [filteredItems])
   const checkedItems = useMemo(() => filteredItems.filter((i) => i.checked), [filteredItems])
@@ -449,31 +618,33 @@ export function ShoppingList({
       list.push(item)
       groups.set(item.category, list)
     }
+    const rankOf = (u?: ItemUrgency) => (u ? URGENCY_RANK[u] : 1)
     return aisleOrder
       .filter((cat) => (groups.get(cat)?.length ?? 0) > 0)
       .map((cat) => ({
         category: CATEGORIES[cat],
-        items: groups.get(cat) ?? [],
+        items: [...(groups.get(cat) ?? [])].sort((a, b) => rankOf(a.urgency) - rankOf(b.urgency)),
       }))
   }, [openItems, aisleOrder])
 
   const openKeys = useMemo(
-    () => new Set(items.filter((i) => !i.checked).map((i) => i.normalizedKey)),
-    [items]
+    () => new Set(listScopedItems.filter((i) => !i.checked).map((i) => i.normalizedKey)),
+    [listScopedItems]
   )
 
   const storeCounts = useMemo(() => {
-    const openAll = items.filter((i) => !i.checked)
+    const openAll = listScopedItems.filter((i) => !i.checked)
     return {
       all: openAll.length,
       supermarket: openAll.filter((i) => i.store === 'supermarket').length,
       drogerie: openAll.filter((i) => i.store === 'drogerie').length,
       bakery: openAll.filter((i) => i.store === 'bakery').length,
     }
-  }, [items])
+  }, [listScopedItems])
 
   const showStoreFilter =
-    storeCounts.drogerie > 0 || storeCounts.bakery > 0 || storeFilter !== 'all'
+    !resolvedActiveListId &&
+    (storeCounts.drogerie > 0 || storeCounts.bakery > 0 || storeFilter !== 'all')
 
   const totalTripItems = filteredItems.length
   const cartProgressPct =
@@ -482,10 +653,21 @@ export function ShoppingList({
   const showOfflineBanner =
     !isOnline || syncStatus === 'offline' || syncStatus === 'error' || hasPendingSync
 
+  const showRecentPing = useMemo(() => {
+    if (!latestPing || latestPing.id === dismissedPingId) return false
+    const ageMs = mountNowMs - new Date(latestPing.sentAt).getTime()
+    return ageMs < 90 * 60 * 1000
+  }, [latestPing, dismissedPingId, mountNowMs])
+
   const justAddedItem = useMemo(() => {
     if (!justAddedKey) return null
-    return items.find((i) => !i.checked && i.normalizedKey === justAddedKey) ?? null
-  }, [items, justAddedKey])
+    return listScopedItems.find((i) => !i.checked && i.normalizedKey === justAddedKey) ?? null
+  }, [listScopedItems, justAddedKey])
+
+  const companionSuggestions = useMemo(() => {
+    if (!justAddedItem || resolvedActiveListId) return []
+    return getCompanionSuggestions(justAddedItem.name, openKeys, recipes, 4)
+  }, [justAddedItem, resolvedActiveListId, openKeys, recipes])
 
   const justAddedPresets = useMemo((): Array<{ label: string; amount: number; unit: Unit }> => {
     if (!justAddedItem) return []
@@ -523,6 +705,10 @@ export function ShoppingList({
   }, [justAddedItem])
 
   const handleToggleWithHaptics = (itemId: string) => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false
+      return
+    }
     triggerHapticTap()
     onToggleItem(itemId)
   }
@@ -532,6 +718,8 @@ export function ShoppingList({
     amount?: number
     unit?: Unit
     specification?: string
+    urgency?: ItemUrgency
+    photo?: string
     category?: CategoryId
     store?: StoreType
     icon?: string
@@ -539,11 +727,63 @@ export function ShoppingList({
   }) => {
     const meta = inferItemMeta(payload.name, payload.category, customItems)
     const targetStore = payload.store ?? meta.store
-    if (storeFilter !== 'all' && storeFilter !== targetStore) {
+    if (!resolvedActiveListId && storeFilter !== 'all' && storeFilter !== targetStore) {
       setStoreFilter('all')
     }
-    onAddManualItem(payload)
+    onAddManualItem({
+      ...payload,
+      listId: resolvedActiveListId ?? undefined,
+    })
     armQuickAdjust(normalizeKey(payload.name))
+  }
+
+  const handleToggleVoice = () => {
+    if (isListening) {
+      speechRef.current?.stop()
+      setIsListening(false)
+      return
+    }
+    const Ctor = getSpeechRecognitionCtor()
+    if (!Ctor) return
+    try {
+      const recognition = new Ctor()
+      recognition.lang = 'de-DE'
+      recognition.interimResults = false
+      recognition.maxAlternatives = 1
+      recognition.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript?.trim() ?? ''
+        if (!transcript) return
+        const entries = parseQuickAddEntries(transcript)
+        if (entries.length > 0) {
+          for (const entry of entries) {
+            triggerAddItem({
+              name: entry.name,
+              amount: entry.explicitAmount,
+              unit: entry.explicitUnit,
+              specification: entry.specification,
+              sourceType: 'staple',
+            })
+          }
+          onNotifyToast(
+            `🎤 ${entries.map((e) => e.name).join(', ')} ergänzt`
+          )
+        } else {
+          setQuickInput(transcript)
+        }
+      }
+      recognition.onerror = () => {
+        setIsListening(false)
+        onNotifyToast('Spracheingabe beendet — prüfe Mikrofon-Freigabe')
+      }
+      recognition.onend = () => {
+        setIsListening(false)
+      }
+      speechRef.current = recognition
+      setIsListening(true)
+      recognition.start()
+    } catch {
+      setIsListening(false)
+    }
   }
 
   const handleQuickSubmit = (e: React.FormEvent) => {
@@ -643,24 +883,26 @@ export function ShoppingList({
         </h1>
 
         <div className="page-head-actions">
-          <select
-            aria-label="Supermarkt-Reihenfolge"
-            className="select-input select-compact"
-            value={supermarket}
-            onChange={(e) => {
-              const val = e.target.value as SupermarketId
-              onChangeSupermarket(val)
-              if (val === 'custom') setAisleModalOpen(true)
-            }}
-          >
-            {Object.values(SUPERMARKETS).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
+          {!resolvedActiveListId && (
+            <select
+              aria-label="Supermarkt-Reihenfolge"
+              className="select-input select-compact"
+              value={supermarket}
+              onChange={(e) => {
+                const val = e.target.value as SupermarketId
+                onChangeSupermarket(val)
+                if (val === 'custom') setAisleModalOpen(true)
+              }}
+            >
+              {Object.values(SUPERMARKETS).map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          )}
 
-          {supermarket === 'custom' && (
+          {!resolvedActiveListId && supermarket === 'custom' && (
             <button
               type="button"
               className="btn btn-secondary btn-icon"
@@ -700,6 +942,36 @@ export function ShoppingList({
           >
             {viewMode === 'tiles' ? <List size={16} /> : <LayoutGrid size={16} />}
           </button>
+
+          {!storeMode && (
+            <button
+              type="button"
+              id="btn-loyalty-cards"
+              className="btn btn-secondary btn-icon"
+              onClick={() => setLoyaltyOpen(true)}
+              aria-label="Kundenkarten öffnen"
+              title={
+                loyaltyCards.length > 0
+                  ? `Kundenkarten (${loyaltyCards.length})`
+                  : 'Kundenkarten (REWE, PAYBACK, Lidl Plus…) speichern'
+              }
+            >
+              <CreditCard size={15} />
+            </button>
+          )}
+
+          {!storeMode && (
+            <button
+              type="button"
+              id="btn-family-ping"
+              className="btn btn-secondary btn-icon"
+              onClick={() => setPingOpen(true)}
+              aria-label="Familie kurz anpingen"
+              title="Schnellnachricht an die Familie senden"
+            >
+              <Bell size={15} />
+            </button>
+          )}
 
           {openItems.length > 0 && !storeMode && (
             <button
@@ -745,6 +1017,60 @@ export function ShoppingList({
         </div>
       </div>
 
+      {/* Multi-List Switcher Strip (Hauptliste + eigene Listen wie Baumarkt, Urlaub, Party) */}
+      <div className="list-switcher-strip" role="tablist" aria-label="Einkaufslisten">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={resolvedActiveListId === null}
+          className={`list-tab-pill ${resolvedActiveListId === null ? 'active' : ''}`}
+          onClick={() => setActiveListId(null)}
+        >
+          <span>🛒</span>
+          <span>Einkauf</span>
+          <span className="list-tab-count">{listOpenCounts.main}</span>
+        </button>
+
+        {customLists.map((list) => {
+          const isActive = resolvedActiveListId === list.id
+          const count = listOpenCounts.byId.get(list.id) ?? 0
+          return (
+            <button
+              key={list.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              className={`list-tab-pill ${isActive ? 'active' : ''}`}
+              onClick={() => setActiveListId(list.id)}
+            >
+              <span>{list.emoji}</span>
+              <span>{list.name}</span>
+              <span className="list-tab-count">{count}</span>
+            </button>
+          )
+        })}
+
+        {activeCustomList && (
+          <button
+            type="button"
+            className="list-tab-pill add-list"
+            title={`Liste „${activeCustomList.name}“ bearbeiten oder löschen`}
+            onClick={() => setListModalState({ open: true, editing: activeCustomList })}
+          >
+            <Pencil size={12} />
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="list-tab-pill add-list"
+          onClick={() => setListModalState({ open: true, editing: null })}
+        >
+          <Plus size={13} />
+          <span>Liste</span>
+        </button>
+      </div>
+
       {/* Clear Offline & Pending Cloud Sync Feedback Banner */}
       {showOfflineBanner && (
         <div
@@ -785,6 +1111,27 @@ export function ShoppingList({
         </div>
       )}
 
+      {/* Latest Family Quick Ping Banner */}
+      {showRecentPing && latestPing && (
+        <div className="banner banner-ping" role="status">
+          <div className="banner-text">
+            <Bell size={16} color="var(--terracotta)" />
+            <span>
+              <strong>{latestPing.memberName}:</strong> {latestPing.message}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            style={{ width: 28, height: 28 }}
+            aria-label="Nachricht ausblenden"
+            onClick={() => setDismissedPingId(latestPing.id)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {activeShopper && (
         <div className="banner banner-shopper">
           <div className="banner-text">
@@ -817,7 +1164,8 @@ export function ShoppingList({
                 <span className="store-progress-badge done">Alles abgehakt!</span>
               ) : (
                 <span className="store-progress-badge">
-                  {openItems.length} offen · {SUPERMARKETS[supermarket].label}
+                  {openItems.length} offen ·{' '}
+                  {activeCustomList ? activeCustomList.name : SUPERMARKETS[supermarket].label}
                 </span>
               )}
             </div>
@@ -853,7 +1201,7 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* Bring!-Style Universal Search & Quick Add Bar (collapsible in Laden-Modus so aisles sit right under your thumb) */}
+      {/* Bring!-Style Universal Search, Voice Dictation & Catalog Browser Bar */}
       {(!storeMode || showQuickAddInStore || quickInput.length > 0) && (
         <form className="quick-add-box" onSubmit={handleQuickSubmit}>
           <div className="quick-add-row">
@@ -863,7 +1211,14 @@ export function ShoppingList({
                 id="shopping-quick-add"
                 type="text"
                 className="text-input"
-                placeholder="Alles suchen oder frei eintippen (z. B. Deo, Sprühdeo, 500g Erdbeeren)…"
+                style={speechSupported ? { paddingRight: quickInput ? 74 : 42 } : undefined}
+                placeholder={
+                  isListening
+                    ? 'Höre zu… (z. B. „2 Liter Milch und Erdbeeren“)'
+                    : activeCustomList
+                      ? `Auf „${activeCustomList.name}“ setzen…`
+                      : 'Alles suchen oder frei eintippen (z. B. Deo, 500g Erdbeeren)…'
+                }
                 value={quickInput}
                 onChange={(e) => setQuickInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -877,14 +1232,34 @@ export function ShoppingList({
               {quickInput && (
                 <button
                   type="button"
-                  className="quick-input-clear"
+                  className={`quick-input-clear ${speechSupported ? 'with-mic' : ''}`}
                   aria-label="Eingabe löschen"
                   onClick={() => setQuickInput('')}
                 >
                   <X size={15} />
                 </button>
               )}
+              {speechSupported && (
+                <button
+                  type="button"
+                  className={`quick-input-mic ${isListening ? 'listening' : ''}`}
+                  aria-label={isListening ? 'Spracheingabe stoppen' : 'Per Sprache hinzufügen'}
+                  title="Artikel einsprechen"
+                  onClick={handleToggleVoice}
+                >
+                  {isListening ? <MicOff size={15} /> : <Mic size={15} />}
+                </button>
+              )}
             </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon-lg"
+              aria-label="Katalog nach Kategorien durchstöbern"
+              title="Katalog durchstöbern"
+              onClick={() => setCatalogOpen(true)}
+            >
+              <BookOpen size={18} />
+            </button>
             <button type="submit" className="btn btn-primary btn-icon-lg" aria-label="Hinzufügen">
               <Plus size={19} />
             </button>
@@ -1013,7 +1388,7 @@ export function ShoppingList({
         </form>
       )}
 
-      {/* Instant 1-Tap Quantity & Icon Quick-Adjust Bar after adding any item */}
+      {/* Instant 1-Tap Quantity, Priority & Contextual "Passt dazu" Quick-Adjust Bar */}
       {justAddedItem && (
         <div className="quick-adjust-bar" role="region" aria-label="Menge schnell anpassen">
           <div className="quick-adjust-top">
@@ -1054,6 +1429,18 @@ export function ShoppingList({
             })}
             <button
               type="button"
+              className={`quick-adjust-chip ${justAddedItem.urgency === 'urgent' ? 'active' : ''}`}
+              onClick={() => {
+                onUpdateItem(justAddedItem.id, {
+                  urgency: justAddedItem.urgency === 'urgent' ? undefined : 'urgent',
+                })
+                armQuickAdjust(justAddedItem.normalizedKey)
+              }}
+            >
+              🔥 Dringend
+            </button>
+            <button
+              type="button"
               className="quick-adjust-chip edit"
               onClick={() => {
                 setEditingItem(justAddedItem)
@@ -1061,9 +1448,40 @@ export function ShoppingList({
               }}
             >
               <SlidersHorizontal size={12} />
-              <span>Mehr / Icon</span>
+              <span>Foto / Mehr</span>
             </button>
           </div>
+
+          {companionSuggestions.length > 0 && (
+            <div className="companion-strip">
+              <span className="companion-label">
+                <Sparkles size={12} />
+                Passt dazu:
+              </span>
+              {companionSuggestions.map((comp) => (
+                <button
+                  key={comp.key}
+                  type="button"
+                  className="companion-chip"
+                  onClick={() =>
+                    triggerAddItem({
+                      name: comp.name,
+                      amount: comp.amount,
+                      unit: comp.unit,
+                      category: comp.category,
+                      store: comp.store,
+                      icon: comp.icon,
+                      sourceType: 'staple',
+                    })
+                  }
+                >
+                  <ItemIcon name={comp.name} fallback={comp.icon} size={15} />
+                  <span>{comp.name}</span>
+                  <Plus size={11} />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1147,8 +1565,16 @@ export function ShoppingList({
                       key={item.id}
                       role="button"
                       tabIndex={0}
-                      className={`bring-tile ${storeMode ? 'store-tile' : ''}`}
+                      className={`bring-tile ${storeMode ? 'store-tile' : ''} ${
+                        item.urgency ? `urgency-${item.urgency}` : ''
+                      }`}
                       onClick={() => handleToggleWithHaptics(item.id)}
+                      onPointerDown={(e) => beginLongPress(item, e)}
+                      onPointerMove={moveLongPress}
+                      onPointerUp={cancelLongPress}
+                      onPointerCancel={cancelLongPress}
+                      onPointerLeave={cancelLongPress}
+                      onContextMenu={(e) => e.preventDefault()}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault()
@@ -1174,15 +1600,36 @@ export function ShoppingList({
                         <Pencil size={12} />
                       </button>
 
-                      <span className="tile-emoji">
-                        <ItemIcon
-                          name={item.name}
-                          fallback={item.icon}
-                          size={storeMode ? 42 : 36}
-                        />
-                      </span>
+                      {item.photo ? (
+                        <button
+                          type="button"
+                          className="tile-photo-btn"
+                          aria-label={`Produktfoto für ${item.name} ansehen`}
+                          title="Produktfoto vergrößern"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setPhotoPreviewItem(item)
+                          }}
+                        >
+                          <img src={item.photo} alt={item.name} />
+                        </button>
+                      ) : (
+                        <span className="tile-emoji">
+                          <ItemIcon
+                            name={item.name}
+                            fallback={item.icon}
+                            size={storeMode ? 42 : 36}
+                          />
+                        </span>
+                      )}
                       <span className="tile-name">{item.name}</span>
                       {qtyText ? <span className="tile-qty">{qtyText}</span> : <span />}
+                      {item.urgency && (
+                        <span className={`tile-urgency-pill ${item.urgency}`}>
+                          {URGENCY_LABELS[item.urgency]}
+                        </span>
+                      )}
                       {subtitle && <span className="tile-pack-hint">{subtitle}</span>}
                     </div>
                   )
@@ -1195,16 +1642,51 @@ export function ShoppingList({
                     key={item.id}
                     className={`compact-row ${storeMode ? 'store-row' : ''}`}
                     onClick={() => handleToggleWithHaptics(item.id)}
+                    onPointerDown={(e) => beginLongPress(item, e)}
+                    onPointerMove={moveLongPress}
+                    onPointerUp={cancelLongPress}
+                    onPointerCancel={cancelLongPress}
+                    onPointerLeave={cancelLongPress}
+                    onContextMenu={(e) => e.preventDefault()}
                   >
                     <button type="button" className="compact-check" aria-label="Abhaken" />
-                    <ItemIcon
-                      name={item.name}
-                      fallback={item.icon}
-                      size={storeMode ? 30 : 26}
-                    />
+                    {item.photo ? (
+                      <button
+                        type="button"
+                        className="row-photo-btn"
+                        aria-label={`Produktfoto für ${item.name} ansehen`}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setPhotoPreviewItem(item)
+                        }}
+                      >
+                        <img src={item.photo} alt={item.name} />
+                      </button>
+                    ) : (
+                      <ItemIcon
+                        name={item.name}
+                        fallback={item.icon}
+                        size={storeMode ? 30 : 26}
+                      />
+                    )}
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: storeMode ? '0.98rem' : '0.92rem' }}>
-                        {item.name}
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span style={{ fontWeight: 700, fontSize: storeMode ? '0.98rem' : '0.92rem' }}>
+                          {item.name}
+                        </span>
+                        {item.urgency && (
+                          <span className={`tile-urgency-pill ${item.urgency}`}>
+                            {URGENCY_LABELS[item.urgency]}
+                          </span>
+                        )}
                       </div>
                       {(item.packHint || item.specification || item.sourceRecipes.length > 0) && (
                         <div className="muted-note">
@@ -1314,43 +1796,44 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* 3-5. PLANNING, BASICS & ANALYTICS PANELS (tucked cleanly away in Laden-Modus unless requested) */}
-      {storeMode && !showPlanningInStore ? (
-        <div style={{ display: 'flex', justifyContent: 'center', margin: '10px 0 88px' }}>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => setShowPlanningInStore(true)}
-          >
-            Basics, Meine Sachen &amp; Ausgaben einblenden
-          </button>
-        </div>
-      ) : (
-        <div style={storeMode ? { paddingBottom: 88 } : undefined}>
-          <ShoppingPlanningPanels
-            items={items}
-            openKeys={openKeys}
-            weeklyBasics={weeklyBasics}
-            basicCollections={basicCollections}
-            customItems={customItems}
-            purchaseHistory={purchaseHistory}
-            spendHistory={spendHistory}
-            budgetEnabled={budgetEnabled}
-            weeklyBudget={weeklyBudget}
-            pantry={pantry}
-            onTriggerAddItem={triggerAddItem}
-            onDeleteCustomItem={onDeleteCustomItem}
-            onSaveBasicItem={onSaveBasicItem}
-            onDeleteBasicItem={onDeleteBasicItem}
-            onAddEntireCollection={onAddEntireCollection}
-            onDeleteCollection={onDeleteCollection}
-            onUpdateBudget={onUpdateBudget}
-            onResetTrackerHistory={onResetTrackerHistory}
-            onOpenBasicModal={setBasicModal}
-            onOpenCollectionModal={setColModal}
-          />
-        </div>
-      )}
+      {/* 3-5. PLANNING, BASICS & ANALYTICS PANELS (main list only; tucked cleanly away in Laden-Modus unless requested) */}
+      {!resolvedActiveListId &&
+        (storeMode && !showPlanningInStore ? (
+          <div style={{ display: 'flex', justifyContent: 'center', margin: '10px 0 88px' }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setShowPlanningInStore(true)}
+            >
+              Basics, Meine Sachen &amp; Ausgaben einblenden
+            </button>
+          </div>
+        ) : (
+          <div style={storeMode ? { paddingBottom: 88 } : undefined}>
+            <ShoppingPlanningPanels
+              items={listScopedItems}
+              openKeys={openKeys}
+              weeklyBasics={weeklyBasics}
+              basicCollections={basicCollections}
+              customItems={customItems}
+              purchaseHistory={purchaseHistory}
+              spendHistory={spendHistory}
+              budgetEnabled={budgetEnabled}
+              weeklyBudget={weeklyBudget}
+              pantry={pantry}
+              onTriggerAddItem={triggerAddItem}
+              onDeleteCustomItem={onDeleteCustomItem}
+              onSaveBasicItem={onSaveBasicItem}
+              onDeleteBasicItem={onDeleteBasicItem}
+              onAddEntireCollection={onAddEntireCollection}
+              onDeleteCollection={onDeleteCollection}
+              onUpdateBudget={onUpdateBudget}
+              onResetTrackerHistory={onResetTrackerHistory}
+              onOpenBasicModal={setBasicModal}
+              onOpenCollectionModal={setColModal}
+            />
+          </div>
+        ))}
 
       {/* One-Thumb Sticky Bottom Dock in Laden-Modus */}
       {storeMode && (
@@ -1373,6 +1856,15 @@ export function ShoppingList({
               >
                 <Plus size={15} />
                 <span>Artikel</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setLoyaltyOpen(true)}
+                title="Kundenkarte an der Kasse zeigen"
+              >
+                <CreditCard size={15} />
+                <span className="hide-xs">Karte</span>
               </button>
               <button
                 type="button"
@@ -1410,6 +1902,7 @@ export function ShoppingList({
           isPinnedBasic={weeklyBasics.some(
             (b) => normalizeKey(b.name) === editingItem.normalizedKey
           )}
+          customLists={customLists}
           onChange={setEditingItem}
           onPinToBasics={() => {
             onSaveBasicItem({
@@ -1433,6 +1926,9 @@ export function ShoppingList({
               amount: editingItem.amount,
               unit: editingItem.unit,
               specification: editingItem.specification?.trim() || undefined,
+              urgency: editingItem.urgency,
+              photo: editingItem.photo,
+              listId: editingItem.listId,
               category: editingItem.category,
               store: editingItem.store,
               icon: editingItem.icon,
@@ -1441,6 +1937,57 @@ export function ShoppingList({
           }}
         />
       )}
+
+      <Suspense fallback={null}>
+        {photoPreviewItem && (
+          <ItemPhotoPreviewModal
+            item={photoPreviewItem}
+            onClose={() => setPhotoPreviewItem(null)}
+          />
+        )}
+
+        {catalogOpen && (
+          <CatalogBrowserModal
+            openKeys={openKeys}
+            activeListLabel={activeCustomList ? activeCustomList.name : 'Einkauf'}
+            onAddItem={triggerAddItem}
+            onClose={() => setCatalogOpen(false)}
+          />
+        )}
+
+        {loyaltyOpen && (
+          <LoyaltyWalletModal
+            cards={loyaltyCards}
+            onSaveCard={onSaveLoyaltyCard}
+            onDeleteCard={onDeleteLoyaltyCard}
+            onClose={() => setLoyaltyOpen(false)}
+          />
+        )}
+
+        {pingOpen && (
+          <HouseholdPingModal
+            currentMemberName={currentMemberName}
+            openCount={openItems.length}
+            onSendPing={onSendHouseholdPing}
+            onClose={() => setPingOpen(false)}
+          />
+        )}
+
+        {listModalState.open && (
+          <CustomListModal
+            editingList={listModalState.editing}
+            onSave={(list) => {
+              onSaveCustomList(list)
+              setActiveListId(list.id)
+            }}
+            onDelete={(id) => {
+              onDeleteCustomList(id)
+              if (activeListId === id) setActiveListId(null)
+            }}
+            onClose={() => setListModalState({ open: false, editing: null })}
+          />
+        )}
+      </Suspense>
 
       {basicModal && (
         <BasicBoardModal
@@ -1458,12 +2005,12 @@ export function ShoppingList({
       {checkoutOpen && (
         <CheckoutModal
           checkedCount={checkedItems.length}
-          allShoppingItems={items}
+          allShoppingItems={listScopedItems}
           customItems={customItems}
           geminiApiKey={geminiApiKey}
           onClose={() => setCheckoutOpen(false)}
           onConfirm={(spend) => {
-            onCompleteShopping(spend)
+            onCompleteShopping(spend, resolvedActiveListId ?? undefined)
             setCheckoutOpen(false)
           }}
           onApplyReceiptScan={(payload) => {

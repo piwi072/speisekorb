@@ -59,6 +59,7 @@ export interface CollectionModalState {
 export function EditShoppingItemModal({
   item,
   isPinnedBasic,
+  customLists = [],
   onChange,
   onPinToBasics,
   onClose,
@@ -67,12 +68,28 @@ export function EditShoppingItemModal({
 }: {
   item: ShoppingItem
   isPinnedBasic?: boolean
+  customLists?: Array<{ id: string; name: string; emoji: string }>
   onChange: (next: ShoppingItem) => void
   onPinToBasics?: () => void
   onClose: () => void
   onSave: () => void
   onDelete: () => void
 }) {
+  const itemCameraRef = useRef<HTMLInputElement | null>(null)
+  const itemGalleryRef = useRef<HTMLInputElement | null>(null)
+
+  const handleItemPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      const compressed = await compressImageFile(file, 520, 0.72)
+      onChange({ ...item, photo: compressed })
+    } catch {
+      // ignore
+    }
+  }
+
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
@@ -143,6 +160,30 @@ export function EditShoppingItemModal({
             })}
           </div>
 
+          {/* Bring!-style Priority / Urgency Labels */}
+          <div className="form-field">
+            <span className="form-label">Priorität</span>
+            <div className="chip-row">
+              {(
+                [
+                  { id: undefined, label: 'Normal' },
+                  { id: 'urgent', label: '🔥 Dringend' },
+                  { id: 'offer', label: '🏷️ Im Angebot' },
+                  { id: 'whenever', label: '👌 Wenn’s passt' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  className={`chip ${item.urgency === opt.id ? 'active' : ''}`}
+                  onClick={() => onChange({ ...item, urgency: opt.id })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <label className="form-field">
             <span className="form-label">Details / Notiz</span>
             <input
@@ -153,6 +194,65 @@ export function EditShoppingItemModal({
               onChange={(e) => onChange({ ...item, specification: e.target.value })}
             />
           </label>
+
+          {/* Product Photo Attachment (prevents wrong purchases between family members!) */}
+          <div className="form-field">
+            <span className="form-label">Produktfoto (gegen Fehleinkäufe)</span>
+            <input
+              ref={itemCameraRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              style={{ display: 'none' }}
+              onChange={handleItemPhoto}
+            />
+            <input
+              ref={itemGalleryRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={handleItemPhoto}
+            />
+            {item.photo ? (
+              <div className="item-photo-edit-row">
+                <img src={item.photo} alt={item.name} className="item-photo-edit-thumb" />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => itemCameraRef.current?.click()}
+                  >
+                    <Camera size={14} /> Neues Foto
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ color: 'var(--terracotta)' }}
+                    onClick={() => onChange({ ...item, photo: undefined })}
+                  >
+                    <Trash2 size={13} /> Foto entfernen
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => itemCameraRef.current?.click()}
+                >
+                  <Camera size={14} /> Foto machen
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => itemGalleryRef.current?.click()}
+                >
+                  <ImageIcon size={14} /> Aus Galerie
+                </button>
+              </div>
+            )}
+          </div>
 
           <div className="form-grid-2">
             <label className="form-field">
@@ -184,6 +284,24 @@ export function EditShoppingItemModal({
               </select>
             </label>
           </div>
+
+          {customLists.length > 0 && (
+            <label className="form-field">
+              <span className="form-label">Liste</span>
+              <select
+                className="select-input"
+                value={item.listId ?? ''}
+                onChange={(e) => onChange({ ...item, listId: e.target.value || undefined })}
+              >
+                <option value="">🛒 Einkauf (Hauptliste)</option>
+                {customLists.map((list) => (
+                  <option key={list.id} value={list.id}>
+                    {list.emoji} {list.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           <div className="form-field">
             <span className="form-label">Icon wählen (wird für diesen Artikel gemerkt)</span>

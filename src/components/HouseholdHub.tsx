@@ -215,7 +215,7 @@ export function HouseholdHub({
         </div>
 
         <div className="page-head-actions">
-          <span className="tier-tag">v3.2</span>
+          <span className="tier-tag">v3.3</span>
           <button
             type="button"
             id="btn-theme-toggle"
@@ -480,6 +480,22 @@ export function HouseholdHub({
                 onClick={() => backupFileRef.current?.click()}
               >
                 <Upload size={14} /> Wiederherstellen
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                title="URL für iOS Kurzbefehle („Hey Siri, auf Speisekorb setzen“) kopieren"
+                onClick={async () => {
+                  const base = `${window.location.origin}${window.location.pathname}?add=`
+                  try {
+                    await navigator.clipboard.writeText(base)
+                    onNotifyToast('Siri-Kurzbefehl-URL kopiert (?add=Artikel)')
+                  } catch {
+                    onNotifyToast(`URL: ${base}`)
+                  }
+                }}
+              >
+                <Copy size={14} /> Siri-URL (?add=)
               </button>
             </div>
           </div>

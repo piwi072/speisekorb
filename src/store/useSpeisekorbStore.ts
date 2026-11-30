@@ -6,6 +6,8 @@ import type {
   BasicBoardItem,
   BasicCollection,
   CategoryId,
+  CustomShoppingList,
+  LoyaltyCard,
   PlannerSettings,
   Recipe,
   ReminderSetting,
@@ -17,6 +19,7 @@ import { createId } from '../utils/id'
 import { buildSyncedShoppingList, formatAmount, normalizeKey } from '../utils/ingredients'
 import { parseBackupJson } from '../utils/migrate'
 import { sendLocalNotification, triggerHouseholdWebPush } from '../utils/notifications'
+import { parseQuickAddEntries } from '../utils/smartItemMeta'
 import {
   getJoinParamsFromUrl,
   HouseholdSyncClient,
@@ -65,16 +68,50 @@ export function useSpeisekorbStore() {
     }
 
     const saved = loadLocalState()
+    let base: AppState
     if (saved) {
       if (urlParams.code && urlParams.code !== saved.household.code) {
-        return {
+        base = {
           ...saved,
           household: { ...saved.household, code: urlParams.code },
         }
+      } else {
+        base = saved
       }
-      return saved
+    } else {
+      base = createInitialState(urlParams.code)
     }
-    return createInitialState(urlParams.code)
+
+    // Siri / iOS Kurzbefehle URL-Shortcut: ?add=Milch,2x Eier
+    if (urlParams.quickAdd) {
+      const entries = parseQuickAddEntries(urlParams.quickAdd)
+      if (entries.length > 0) {
+        const now = new Date().toISOString()
+        const memberId = loadCurrentMemberId() || 'm1'
+        const actor =
+          base.household.members.find((m) => m.id === memberId)?.name ||
+          base.household.members[0]?.name ||
+          'Person 1'
+        let next = base
+        for (const entry of entries) {
+          next = applyAddShoppingItem(
+            next,
+            {
+              name: entry.name,
+              amount: entry.explicitAmount,
+              unit: entry.explicitUnit,
+              specification: entry.specification,
+              sourceType: 'staple',
+            },
+            actor,
+            now
+          ).nextState
+        }
+        return { ...next, updatedAt: now }
+      }
+    }
+
+    return base
   })
 
   const [currentMemberId, setCurrentMemberId] = useState<string>(
@@ -89,14 +126,26 @@ export function useSpeisekorbStore() {
   )
   const [syncVersion, setSyncVersion] = useState(0)
   const [toast, setToast] = useState<ToastState | null>(() => {
-    const code = getJoinParamsFromUrl().code
-    return code ? { message: `Haushalt ${code} verbunden!` } : null
+    const params = getJoinParamsFromUrl()
+    if (params.quickAdd) {
+      const count = parseQuickAddEntries(params.quickAdd).length
+      if (count > 0) {
+        return {
+          message:
+            count === 1
+              ? `„${parseQuickAddEntries(params.quickAdd)[0].name}“ auf die Liste gesetzt!`
+              : `${count} Artikel per Kurzbefehl ergänzt!`,
+        }
+      }
+    }
+    return params.code ? { message: `Haushalt ${params.code} verbunden!` } : null
   })
 
   const stateRef = useRef(state)
   const undoSnapshotRef = useRef<AppState | null>(null)
   const syncClientRef = useRef<HouseholdSyncClient | null>(null)
   const toastTimerRef = useRef<number | null>(null)
+  const hasRemoteHydratedRef = useRef(false)
 
   useEffect(() => {
     stateRef.current = state
@@ -125,13 +174,14 @@ export function useSpeisekorbStore() {
     saveTheme(theme)
   }, [theme])
 
-  // Clean invite/share query params after initial read without cascading state renders
+  // Clean invite/share/quick-add query params after initial read without cascading state renders
   useEffect(() => {
     const params = getJoinParamsFromUrl()
     if (
       params.code ||
       params.sbUrl ||
       params.sbKey ||
+      params.quickAdd ||
       params.shareUrl ||
       params.shareText ||
       params.shareTitle
@@ -140,7 +190,7 @@ export function useSpeisekorbStore() {
       clean.search = ''
       window.history.replaceState({}, '', clean.toString())
     }
-    if (params.code) {
+    if (params.code || params.quickAdd) {
       const t = window.setTimeout(() => setToast(null), 3200)
       return () => window.clearTimeout(t)
     }
@@ -162,6 +212,7 @@ export function useSpeisekorbStore() {
   const lastNotifiedShopperRef = useRef<string | null>(
     state.household.activeShopper?.startedAt ?? null
   )
+  const lastNotifiedPingRef = useRef<string | null>(state.household.latestPing?.id ?? null)
 
   useEffect(() => {
     currentMemberNameRef.current = currentMember.name
@@ -170,7 +221,7 @@ export function useSpeisekorbStore() {
   const showToast = useCallback((message: string, canUndo = false) => {
     setToast({ message, canUndo })
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
-    toastTimerRef.current = window.setTimeout(() => setToast(null), canUndo ? 3200 : 2000)
+    toastTimerRef.current = window.setTimeout(() => setToast(null), canUndo ? 3200 : 2400)
   }, [])
 
   const handleSyncStatus = useCallback(
@@ -184,13 +235,17 @@ export function useSpeisekorbStore() {
 
   // Hardened RPC + Broadcast Realtime sync
   useEffect(() => {
+    hasRemoteHydratedRef.current = false
     const client = new HouseholdSyncClient()
     syncClientRef.current = client
     client.connect(
       state.household.code,
       () => stateRef.current,
       (merged) => {
+        const prev = stateRef.current
         const shopper = merged.household.activeShopper
+        let showedBannerToast = false
+
         if (
           shopper &&
           shopper.startedAt !== lastNotifiedShopperRef.current &&
@@ -209,10 +264,61 @@ export function useSpeisekorbStore() {
               { tag: 'speisekorb-shopper', url: './?tab=shopping' }
             )
             showToast(`🛒 ${shopper.memberName} geht gerade zu ${storeLabel}!`)
+            showedBannerToast = true
           }
         } else if (!shopper) {
           lastNotifiedShopperRef.current = null
         }
+
+        // Bring!-style family quick ping alert
+        const ping = merged.household.latestPing
+        if (
+          ping &&
+          ping.id !== lastNotifiedPingRef.current &&
+          ping.memberName !== currentMemberNameRef.current
+        ) {
+          lastNotifiedPingRef.current = ping.id
+          const ageMs = Date.now() - new Date(ping.sentAt).getTime()
+          if (ageMs >= 0 && ageMs < 25 * 60 * 1000) {
+            sendLocalNotification(`💬 ${ping.memberName}`, ping.message, {
+              tag: `speisekorb-ping-${ping.id}`,
+              url: './?tab=shopping',
+            })
+            if (!showedBannerToast) {
+              showToast(`💬 ${ping.memberName}: ${ping.message}`)
+              showedBannerToast = true
+            }
+          }
+        }
+
+        // Live partner shopping activity toast (skip initial connect sync)
+        if (hasRemoteHydratedRef.current && !showedBannerToast) {
+          const prevOpenById = new Map(
+            prev.shoppingItems.filter((i) => !i.deletedAt && !i.checked).map((i) => [i.id, i])
+          )
+          const newlyAdded = merged.shoppingItems.filter(
+            (i) =>
+              !i.deletedAt &&
+              !i.checked &&
+              !prevOpenById.has(i.id) &&
+              i.addedBy &&
+              i.addedBy !== currentMemberNameRef.current
+          )
+          const newlyChecked = merged.shoppingItems.filter(
+            (i) => !i.deletedAt && i.checked && prevOpenById.has(i.id)
+          )
+          if (newlyAdded.length === 1) {
+            showToast(`${newlyAdded[0].addedBy} hat „${newlyAdded[0].name}“ ergänzt`)
+          } else if (newlyAdded.length > 1) {
+            showToast(`${newlyAdded[0].addedBy} hat ${newlyAdded.length} Artikel ergänzt`)
+          } else if (newlyChecked.length === 1) {
+            showToast(`✓ „${newlyChecked[0].name}“ wurde abgehakt`)
+          } else if (newlyChecked.length > 1) {
+            showToast(`✓ ${newlyChecked.length} Artikel wurden abgehakt`)
+          }
+        }
+        hasRemoteHydratedRef.current = true
+
         stateRef.current = merged
         setState(merged)
       },
@@ -283,6 +389,14 @@ export function useSpeisekorbStore() {
   const liveCustomItems = useMemo(
     () => (state.customItems ?? []).filter((c) => !c.deletedAt),
     [state.customItems]
+  )
+  const liveCustomLists = useMemo(
+    () => (state.customLists ?? []).filter((l) => !l.deletedAt),
+    [state.customLists]
+  )
+  const liveLoyaltyCards = useMemo(
+    () => (state.loyaltyCards ?? []).filter((c) => !c.deletedAt),
+    [state.loyaltyCards]
   )
 
   // --- Dish & Week Actions ---
@@ -594,6 +708,9 @@ export function useSpeisekorbStore() {
       amount?: number
       unit?: Unit
       specification?: string
+      urgency?: ShoppingItem['urgency']
+      photo?: string
+      listId?: string
       category?: CategoryId
       store?: StoreType
       icon?: string
@@ -858,15 +975,129 @@ export function useSpeisekorbStore() {
   )
 
   const completeShopping = useCallback(
-    (actualSpend?: number) => {
+    (actualSpend?: number, listId?: string) => {
+      const targetListId = listId || undefined
       const checkedCount = stateRef.current.shoppingItems.filter(
-        (i) => !i.deletedAt && i.checked
+        (i) => !i.deletedAt && i.checked && (i.listId || undefined) === targetListId
       ).length
       if (checkedCount === 0) return
-      commit((prev) => applyCompleteShopping(prev, currentMember.name, actualSpend), {
-        undoable: true,
-      })
+      commit(
+        (prev) =>
+          applyCompleteShopping(
+            prev,
+            currentMember.name,
+            actualSpend,
+            new Date().toISOString(),
+            targetListId
+          ),
+        {
+          undoable: true,
+        }
+      )
       showToast(`Einkauf erledigt (${checkedCount} Artikel)`, true)
+    },
+    [commit, currentMember.name, showToast]
+  )
+
+  const saveCustomList = useCallback(
+    (list: CustomShoppingList) => {
+      const now = new Date().toISOString()
+      const stamped: CustomShoppingList = { ...list, deletedAt: undefined, updatedAt: now }
+      commit((prev) => {
+        const current = prev.customLists ?? []
+        const exists = current.some((l) => l.id === list.id)
+        const customLists = exists
+          ? current.map((l) => (l.id === list.id ? stamped : l))
+          : [...current, stamped]
+        return { ...prev, customLists }
+      })
+      showToast(`Liste „${list.name}“ gespeichert`)
+    },
+    [commit, showToast]
+  )
+
+  const deleteCustomList = useCallback(
+    (id: string) => {
+      const now = new Date().toISOString()
+      commit(
+        (prev) => ({
+          ...prev,
+          customLists: (prev.customLists ?? []).map((l) =>
+            l.id === id ? { ...l, deletedAt: now, updatedAt: now } : l
+          ),
+          // Soft-delete items belonging exclusively to that deleted list
+          shoppingItems: prev.shoppingItems.map((i) =>
+            i.listId === id && !i.deletedAt ? { ...i, deletedAt: now, updatedAt: now } : i
+          ),
+        }),
+        { undoable: true }
+      )
+      showToast('Liste gelöscht', true)
+    },
+    [commit, showToast]
+  )
+
+  const saveLoyaltyCard = useCallback(
+    (card: LoyaltyCard) => {
+      const now = new Date().toISOString()
+      const stamped: LoyaltyCard = { ...card, deletedAt: undefined, updatedAt: now }
+      commit((prev) => {
+        const current = prev.loyaltyCards ?? []
+        const exists = current.some((c) => c.id === card.id)
+        const loyaltyCards = exists
+          ? current.map((c) => (c.id === card.id ? stamped : c))
+          : [stamped, ...current]
+        return { ...prev, loyaltyCards }
+      })
+      showToast(`Kundenkarte „${card.name}“ gespeichert`)
+    },
+    [commit, showToast]
+  )
+
+  const deleteLoyaltyCard = useCallback(
+    (id: string) => {
+      const now = new Date().toISOString()
+      commit(
+        (prev) => ({
+          ...prev,
+          loyaltyCards: (prev.loyaltyCards ?? []).map((c) =>
+            c.id === id ? { ...c, deletedAt: now, updatedAt: now } : c
+          ),
+        }),
+        { undoable: true }
+      )
+      showToast('Kundenkarte entfernt', true)
+    },
+    [commit, showToast]
+  )
+
+  const sendHouseholdPing = useCallback(
+    (message: string) => {
+      const clean = message.trim()
+      if (!clean) return
+      const pingId = createId('ping')
+      const sentAt = new Date().toISOString()
+      lastNotifiedPingRef.current = pingId
+      commit((prev) => ({
+        ...prev,
+        household: {
+          ...prev.household,
+          latestPing: {
+            id: pingId,
+            memberName: currentMember.name,
+            message: clean,
+            sentAt,
+          },
+        },
+      }))
+      void triggerHouseholdWebPush({
+        householdCode: stateRef.current.household.code,
+        senderName: currentMember.name,
+        title: `💬 ${currentMember.name}`,
+        body: clean,
+        url: './?tab=shopping',
+      })
+      showToast('Nachricht an die Familie gesendet!')
     },
     [commit, currentMember.name, showToast]
   )
@@ -1092,6 +1323,8 @@ export function useSpeisekorbStore() {
     liveBasicCollections,
     liveWeekTemplates,
     liveCustomItems,
+    liveCustomLists,
+    liveLoyaltyCards,
     currentMember,
     effectiveGeminiKey,
     theme,
@@ -1135,6 +1368,11 @@ export function useSpeisekorbStore() {
     saveCustomCollection,
     deleteBasicCollection,
     completeShopping,
+    saveCustomList,
+    deleteCustomList,
+    saveLoyaltyCard,
+    deleteLoyaltyCard,
+    sendHouseholdPing,
     applyReceiptScan,
     toggleShoppingNow,
     selectMember,
