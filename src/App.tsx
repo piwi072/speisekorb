@@ -16,6 +16,7 @@ import { PlanQuickCheckModal } from './components/PlanQuickCheckModal'
 import { RecipeEditorModal, type SharedRecipePayload } from './components/RecipeEditorModal'
 import { ShoppingList } from './components/ShoppingList'
 import { WeekPlanner } from './components/WeekPlanner'
+import { useOverlayBackGuard } from './hooks/useEscapeClose'
 import { useSpeisekorbStore } from './store/useSpeisekorbStore'
 import type { MealSlot, PlannedMeal, Recipe, TabId } from './types'
 import { getActiveReminderNow } from './utils/notifications'
@@ -81,6 +82,21 @@ export function App() {
       }
     }
     return { open: false, recipe: null, shareDraft: null }
+  })
+
+  const hasTopOverlay = Boolean(
+    editorTarget.open || quickCheckTarget || detailTarget || activeTab === 'household'
+  )
+  useOverlayBackGuard(hasTopOverlay, () => {
+    if (editorTarget.open) {
+      setEditorTarget({ open: false, recipe: null, shareDraft: null })
+    } else if (quickCheckTarget) {
+      setQuickCheckTarget(null)
+    } else if (detailTarget) {
+      setDetailTarget(null)
+    } else if (activeTab === 'household') {
+      setActiveTab(lastMainTab)
+    }
   })
 
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null)

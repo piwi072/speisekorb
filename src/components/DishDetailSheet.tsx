@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Check,
   ChefHat,
@@ -114,6 +114,25 @@ export function DishDetailSheet({
   const [viewMode, setViewMode] = useState<'plan' | 'cook'>('plan')
   const [doneSteps, setDoneSteps] = useState<number[]>([])
   const factor = servings / Math.max(1, recipe.defaultServings)
+
+  useEffect(() => {
+    if (viewMode !== 'cook' || !('wakeLock' in navigator)) return
+    let sentinel: WakeLockSentinel | null = null
+    let cancelled = false
+    navigator.wakeLock
+      .request('screen')
+      .then((lock) => {
+        if (cancelled) void lock.release()
+        else sentinel = lock
+      })
+      .catch(() => {
+        // Ignore if battery saver blocks wake lock
+      })
+    return () => {
+      cancelled = true
+      if (sentinel) void sentinel.release()
+    }
+  }, [viewMode])
 
   const toggleStep = (idx: number) => {
     setDoneSteps((prev) => (prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]))

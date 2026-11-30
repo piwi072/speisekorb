@@ -95,6 +95,11 @@ export function useSpeisekorbStore() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
+    document.documentElement.style.colorScheme = theme
+    const hex = theme === 'dark' ? '#171513' : '#FAF8F4'
+    document
+      .querySelectorAll('meta[name="theme-color"]')
+      .forEach((el) => el.setAttribute('content', hex))
     saveTheme(theme)
   }, [theme])
 

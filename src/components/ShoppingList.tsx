@@ -642,26 +642,57 @@ export function ShoppingList({
             </button>
           </div>
 
-          <div className="tile-grid">
-            {checkedItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="bring-tile checked"
-                onClick={() => onToggleItem(item.id)}
-              >
-                <span className="tile-emoji">
-                  <ItemIcon name={item.name} fallback={item.icon} size={34} />
-                </span>
-                <span className="tile-name" style={{ textDecoration: 'line-through' }}>
-                  {item.name}
-                </span>
-                <span className="tile-qty">
-                  {item.displayAmount || formatAmount(item.amount, item.unit) || '✓'}
-                </span>
-              </button>
-            ))}
-          </div>
+          {viewMode === 'tiles' ? (
+            <div className="tile-grid">
+              {checkedItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="bring-tile checked"
+                  onClick={() => onToggleItem(item.id)}
+                >
+                  <span className="tile-emoji">
+                    <ItemIcon name={item.name} fallback={item.icon} size={34} />
+                  </span>
+                  <span className="tile-name" style={{ textDecoration: 'line-through' }}>
+                    {item.name}
+                  </span>
+                  <span className="tile-qty">
+                    {item.displayAmount || formatAmount(item.amount, item.unit) || '✓'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="compact-list">
+              {checkedItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="compact-row checked"
+                  onClick={() => onToggleItem(item.id)}
+                >
+                  <button type="button" className="compact-check" aria-label="Wieder öffnen">
+                    <Check size={13} />
+                  </button>
+                  <ItemIcon name={item.name} fallback={item.icon} size={24} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: 600,
+                        fontSize: '0.9rem',
+                        textDecoration: 'line-through',
+                      }}
+                    >
+                      {item.name}
+                    </div>
+                  </div>
+                  <span style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+                    {item.displayAmount || formatAmount(item.amount, item.unit)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

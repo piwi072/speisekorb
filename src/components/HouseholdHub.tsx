@@ -26,6 +26,7 @@ import { downloadBackupFile } from '../utils/exportShare'
 import { testGeminiApiKey } from '../utils/gemini'
 import { createId } from '../utils/id'
 import { shareTextOrCopy } from '../utils/notifications'
+import { usePwaInstallPrompt } from '../utils/pwaInstall'
 import {
   buildInviteLink,
   clearLocalSupabaseConfig,
@@ -84,6 +85,7 @@ export function HouseholdHub({
   onNotifyToast,
 }: HouseholdHubProps) {
   const existingCfg = getSupabaseConfig()
+  const { canInstall, triggerInstall } = usePwaInstallPrompt()
   const [newMemberName, setNewMemberName] = useState('')
   const [newMemberAvatar, setNewMemberAvatar] = useState(AVATARS[0])
   const [editingMember, setEditingMember] = useState<HouseholdMember | null>(null)
@@ -186,7 +188,7 @@ export function HouseholdHub({
         </div>
 
         <div className="page-head-actions">
-          <span className="tier-tag">v2.7</span>
+          <span className="tier-tag">v2.8</span>
           <button
             type="button"
             id="btn-theme-toggle"
@@ -399,6 +401,19 @@ export function HouseholdHub({
             </span>
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {canInstall && (
+                <button
+                  type="button"
+                  id="btn-install-pwa"
+                  className="btn btn-primary btn-sm"
+                  onClick={async () => {
+                    const ok = await triggerInstall()
+                    if (ok) onNotifyToast('App wird installiert')
+                  }}
+                >
+                  <Smartphone size={14} /> App installieren
+                </button>
+              )}
               <button
                 type="button"
                 id="btn-export-backup"

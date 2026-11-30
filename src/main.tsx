@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client'
 import './styles/index.css'
 import './styles/v23.css'
 import App from './App'
+import { captureInstallPrompt } from './utils/pwaInstall'
+
+captureInstallPrompt()
 
 // Register offline Service Worker with update detection in production builds
 if ('serviceWorker' in navigator && import.meta.env.PROD) {

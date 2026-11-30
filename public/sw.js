@@ -1,4 +1,4 @@
-const CACHE_NAME = 'speisekorb-v2.7';
+const CACHE_NAME = 'speisekorb-v2.8';
 const MAX_CACHE_ENTRIES = 80;
 const CORE_ASSETS = [
   './',

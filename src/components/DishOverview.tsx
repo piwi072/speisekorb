@@ -11,6 +11,7 @@ import {
   Sparkles,
   ThumbsUp,
   Users,
+  X,
 } from 'lucide-react'
 import type { BudgetTier, HouseholdMember, PantryInventory, PlannedMeal, Recipe } from '../types'
 import { secureRandomIndex } from '../utils/id'
@@ -222,10 +223,21 @@ export function DishOverview({
             id="dish-search-input"
             type="search"
             className="text-input"
-            placeholder="Gericht oder Zutat suchen (z. B. Pasta, Lachs, Protein)…"
+            style={query ? { paddingRight: 38 } : undefined}
+            placeholder="Gericht oder Zutat suchen…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
+          {query && (
+            <button
+              type="button"
+              className="search-clear-btn"
+              aria-label="Suche löschen"
+              onClick={() => setQuery('')}
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
       </div>
 
