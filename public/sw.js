@@ -47,25 +47,34 @@ self.addEventListener('push', (event) => {
   let payload = {
     title: 'Speisekorb',
     body: 'Neues Update in eurem Haushalt',
-    tag: 'speisekorb-push',
+    tag: `speisekorb-push-${Date.now()}`,
     url: './?tab=shopping',
   };
 
   if (event.data) {
     try {
       const parsed = event.data.json();
-      payload = { ...payload, ...parsed };
+      if (parsed && typeof parsed === 'object') {
+        payload = { ...payload, ...parsed };
+      }
     } catch {
-      payload.body = event.data.text() || payload.body;
+      try {
+        payload.body = event.data.text() || payload.body;
+      } catch {
+        // Keep fallback payload so iOS always receives a visible notification
+      }
     }
   }
 
+  const iconUrl = new URL('./icon-192.png', self.registration.scope).href;
+
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: './icon-192.png',
-      badge: './icon-192.png',
-      tag: payload.tag || 'speisekorb-push',
+    self.registration.showNotification(payload.title || 'Speisekorb', {
+      body: payload.body || 'Neues Update in eurem Haushalt',
+      icon: iconUrl,
+      badge: iconUrl,
+      tag: payload.tag || `speisekorb-push-${Date.now()}`,
+      renotify: true,
       data: { url: payload.url || './?tab=shopping' },
     })
   );

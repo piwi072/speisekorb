@@ -1,0 +1,8 @@
+# Supabase CLI configuration for Speisekorb Edge Functions
+# Ensures anonymous/publishable key requests from household PWAs are never blocked by JWT verification.
+
+[functions.household-push]
+verify_jwt = false
+
+[functions.recipe-proxy]
+verify_jwt = false

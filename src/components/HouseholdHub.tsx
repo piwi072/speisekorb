@@ -27,12 +27,15 @@ import { testGeminiApiKey } from '../utils/gemini'
 import { createId } from '../utils/id'
 import {
   checkActiveWebPushSubscription,
+  getLastPushSubscribeResult,
   getNotificationPermission,
   getPushDiagnostics,
   notificationsSupported,
   requestNotificationPermission,
   sendLocalNotification,
   shareTextOrCopy,
+  subscribeDeviceForWebPush,
+  triggerHouseholdWebPush,
 } from '../utils/notifications'
 import { usePwaInstallPrompt } from '../utils/pwaInstall'
 import {
@@ -112,6 +115,11 @@ export function HouseholdHub({
   } | null>(null)
   const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission())
   const [hasWebPushSub, setHasWebPushSub] = useState(false)
+  const [pushTesting, setPushTesting] = useState(false)
+  const [pushDiagMsg, setPushDiagMsg] = useState<{ ok: boolean; text: string } | null>(() => {
+    const last = getLastPushSubscribeResult()
+    return last && !last.ok ? { ok: false, text: last.detail } : null
+  })
   const pushDiag = getPushDiagnostics()
   const backupFileRef = useRef<HTMLInputElement | null>(null)
 
@@ -127,28 +135,75 @@ export function HouseholdHub({
     const res = await requestNotificationPermission(state.household.code, currentMemberName)
     setNotifPerm(res)
     if (res === 'granted') {
-      const subscribed = await checkActiveWebPushSubscription()
-      setHasWebPushSub(subscribed)
+      const subRes = await subscribeDeviceForWebPush(state.household.code, currentMemberName)
+      setHasWebPushSub(subRes.ok)
+      setPushDiagMsg({ ok: subRes.ok, text: subRes.detail })
       sendLocalNotification(
         '🔔 Speisekorb Mitteilungen aktiv',
-        subscribed
+        subRes.ok
           ? 'Hintergrund-Push ist aktiv — du erhältst Familien-Nachrichten auch bei geschlossener App.'
-          : 'App-Mitteilungen aktiv (z. B. beim Öffnen der App & für Koch-Timer).',
+          : 'App-Mitteilungen aktiv (Hintergrund-Push siehe Hinweis in Haushalt).',
         { tag: 'speisekorb-welcome' }
       )
-      onNotifyToast(subscribed ? 'Push-Mitteilungen aktiv ✓' : 'App-Mitteilungen aktiviert')
+      onNotifyToast(subRes.ok ? 'Push-Mitteilungen aktiv ✓' : 'App-Mitteilungen aktiviert')
     } else if (res === 'denied') {
       onNotifyToast('Mitteilungen in den Browser-/Handy-Einstellungen gesperrt')
     }
   }
 
-  const handleTestNotification = () => {
-    const ok = sendLocalNotification(
-      `💬 ${currentMemberName} (Test)`,
-      '🏬 Bin gerade im Laden — brauchst du noch spontan etwas?',
-      { tag: `speisekorb-test-${Date.now()}` }
-    )
-    onNotifyToast(ok ? 'Test-Mitteilung gesendet!' : 'Bitte erst Mitteilungen aktivieren')
+  const handleServerPushTest = async () => {
+    setPushTesting(true)
+    setPushDiagMsg({
+      ok: true,
+      text: 'Registriere Gerät & sende echten Server-Push (in 4 Sek. — du kannst die App jetzt schließen / Handy sperren)…',
+    })
+    try {
+      const subRes = await subscribeDeviceForWebPush(state.household.code, currentMemberName)
+      setHasWebPushSub(subRes.ok)
+      if (!subRes.ok) {
+        setPushDiagMsg({ ok: false, text: `Abo-Fehler: ${subRes.detail}` })
+        onNotifyToast('Push-Abo fehlgeschlagen')
+        return
+      }
+
+      const res = await triggerHouseholdWebPush({
+        householdCode: state.household.code,
+        senderName: currentMemberName,
+        title: `🛒 ${currentMemberName} (Push-Test)`,
+        body: 'Hintergrund-Push funktioniert auch bei geschlossener App!',
+        tag: `speisekorb-server-test-${Date.now()}`,
+        url: './?tab=shopping',
+        includeSelf: true,
+        delayMs: 4000,
+      })
+
+      if (res.ok && res.sent > 0) {
+        const hosts = res.deliveredHosts?.length ? ` (${res.deliveredHosts.join(', ')})` : ''
+        setPushDiagMsg({
+          ok: true,
+          text: `✓ Echter Server-Push an ${res.sent}/${res.total} Gerät(e) im Haushalt gesendet${hosts}!`,
+        })
+        onNotifyToast(`Server-Push gesendet (${res.sent}/${res.total})`)
+      } else if (res.reason) {
+        setPushDiagMsg({ ok: false, text: `Server-Fehler: ${res.reason}` })
+        onNotifyToast('Server-Push fehlgeschlagen')
+      } else if (res.errors && res.errors.length > 0) {
+        const first = res.errors[0]
+        setPushDiagMsg({
+          ok: false,
+          text: `Push-Server (${first.host}) meldet HTTP ${first.status}: ${first.message}`,
+        })
+        onNotifyToast(`Push-Fehler HTTP ${first.status}`)
+      } else {
+        setPushDiagMsg({
+          ok: false,
+          text: `0 von ${res.total} Geräten erreicht — prüfe ob auf dem anderen Handy „Mitteilungen aktivieren“ nach dem Update angetippt wurde.`,
+        })
+        onNotifyToast('Keine Push-Geräte erreicht')
+      }
+    } finally {
+      setPushTesting(false)
+    }
   }
 
   const handleShareInvite = async () => {
@@ -485,10 +540,11 @@ export function HouseholdHub({
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      onClick={handleTestNotification}
-                      title="Sendet sofort eine Beispiel-Mitteilung auf dieses Gerät"
+                      disabled={pushTesting}
+                      onClick={handleServerPushTest}
+                      title="Sendet in 4 Sekunden einen echten Hintergrund-Push über Supabase an dieses Gerät"
                     >
-                      Test
+                      {pushTesting ? 'Sende Push (4s)…' : 'Push testen (4s)'}
                     </button>
                   )}
                 </>
@@ -538,13 +594,26 @@ export function HouseholdHub({
             </div>
           </div>
 
+          {pushDiagMsg && (
+            <p
+              style={{
+                margin: 0,
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                lineHeight: 1.4,
+                color: pushDiagMsg.ok ? 'var(--sage)' : 'var(--terracotta-deep)',
+              }}
+            >
+              {pushDiagMsg.text}
+            </p>
+          )}
+
           {notifPerm === 'granted' && (!hasWebPushSub || pushDiag.isIos) && (
             <p className="muted-note" style={{ margin: 0, lineHeight: 1.45 }}>
-              {!hasWebPushSub && (
+              {!hasWebPushSub && !pushDiagMsg && (
                 <>
-                  <strong>Hinweis Push:</strong> Mitteilungen erscheinen aktuell beim Öffnen der App
-                  (für echte Hintergrund-Pushs bei geschlossener App muss einmalig VAPID +{' '}
-                  <code>household-push</code> eingerichtet sein).{' '}
+                  <strong>Hinweis Push:</strong> Tippe einmal auf <strong>Push testen (4s)</strong>,
+                  um dieses Handy für Hintergrund-Pushs zu registrieren und die Verbindung zu prüfen.{' '}
                 </>
               )}
               {pushDiag.isIos && (

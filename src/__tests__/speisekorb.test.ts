@@ -54,6 +54,12 @@ import {
   parseQuickIngredientsInput,
   parseRecipeFromText,
 } from '../utils/recipeImport'
+import {
+  base64UrlDecode,
+  base64UrlEncode,
+  buildVapidAuthHeader,
+  encryptWebPushPayload,
+} from '../../supabase/functions/household-push/webpush'
 import { parseQuickAddEntries } from '../utils/smartItemMeta'
 import {
   generateHouseholdCode,
@@ -1629,6 +1635,137 @@ describe('Speisekorb v3.3 — Bring!-Parity (Barcode Wallet, Companions, Custom 
         value: origStorage,
       })
     }
+  })
+
+  it('signs valid RFC 8292 VAPID ES256 JWTs and encrypts RFC 8291 aes128gcm Web Push payloads (full decrypt round-trip)', async () => {
+    // 1. Generate a real P-256 VAPID keypair and verify ES256 JWT signature & claims
+    const vapidPair = await crypto.subtle.generateKey(
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      true,
+      ['sign', 'verify']
+    )
+    const vapidPubRaw = new Uint8Array(await crypto.subtle.exportKey('raw', vapidPair.publicKey))
+    const vapidJwk = await crypto.subtle.exportKey('jwk', vapidPair.privateKey)
+    const vapidPublicKey = base64UrlEncode(vapidPubRaw)
+    const vapidPrivateKey = vapidJwk.d!
+
+    const { authorization, jwt } = await buildVapidAuthHeader({
+      endpoint: 'https://web.push.apple.com/QE123456789',
+      vapidPublicKey,
+      vapidPrivateKey,
+      subject: 'https://piwi072.github.io/speisekorb/',
+      nowSeconds: 1_750_000_000,
+    })
+
+    expect(authorization).toBe(`vapid t=${jwt}, k=${vapidPublicKey}`)
+    const [hdrB64, payB64, sigB64] = jwt.split('.')
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(payB64))) as {
+      aud: string
+      exp: number
+      sub: string
+    }
+    expect(payload.aud).toBe('https://web.push.apple.com')
+    expect(payload.sub).toBe('https://piwi072.github.io/speisekorb/')
+    expect(payload.exp).toBe(1_750_000_000 + 12 * 3600)
+
+    const sigBytes = base64UrlDecode(sigB64)
+    expect(sigBytes.length).toBe(64)
+    const verified = await crypto.subtle.verify(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      vapidPair.publicKey,
+      new Uint8Array(sigBytes).buffer,
+      new TextEncoder().encode(`${hdrB64}.${payB64}`)
+    )
+    expect(verified).toBe(true)
+
+    // 2. Generate a real recipient browser subscription (ECDH P-256 + 16-byte auth secret)
+    const uaPair = await crypto.subtle.generateKey(
+      { name: 'ECDH', namedCurve: 'P-256' },
+      true,
+      ['deriveBits']
+    )
+    const uaPubRaw = new Uint8Array(await crypto.subtle.exportKey('raw', uaPair.publicKey))
+    const authSecret = crypto.getRandomValues(new Uint8Array(16))
+
+    const originalJson = JSON.stringify({
+      title: '💬 Lukas',
+      body: '🏬 Bin gerade im Laden — brauchst du noch spontan etwas?',
+    })
+    const encrypted = await encryptWebPushPayload(
+      new TextEncoder().encode(originalJson),
+      base64UrlEncode(uaPubRaw),
+      base64UrlEncode(authSecret)
+    )
+
+    // Parse RFC 8188 header: salt(16) || rs(4) || idlen(1) || as_public(65) || ciphertext
+    const salt = encrypted.slice(0, 16)
+    const rs = new DataView(encrypted.buffer, encrypted.byteOffset + 16, 4).getUint32(0, false)
+    const idLen = encrypted[20]
+    expect(rs).toBe(4096)
+    expect(idLen).toBe(65)
+    const asPubRaw = encrypted.slice(21, 21 + idLen)
+    const ciphertext = encrypted.slice(21 + idLen)
+
+    // Independent receiver-side RFC 8291 decryption using recipient private key
+    const asPubKey = await crypto.subtle.importKey(
+      'raw',
+      new Uint8Array(asPubRaw).buffer,
+      { name: 'ECDH', namedCurve: 'P-256' },
+      false,
+      []
+    )
+    const sharedSecret = new Uint8Array(
+      await crypto.subtle.deriveBits({ name: 'ECDH', public: asPubKey }, uaPair.privateKey, 256)
+    )
+    const enc = new TextEncoder()
+    const keyInfoPrefix = enc.encode('WebPush: info\0')
+    const keyInfo = new Uint8Array(keyInfoPrefix.length + uaPubRaw.length + asPubRaw.length)
+    keyInfo.set(keyInfoPrefix, 0)
+    keyInfo.set(uaPubRaw, keyInfoPrefix.length)
+    keyInfo.set(asPubRaw, keyInfoPrefix.length + uaPubRaw.length)
+
+    const hkdfSecretKey = await crypto.subtle.importKey(
+      'raw',
+      new Uint8Array(sharedSecret).buffer,
+      'HKDF',
+      false,
+      ['deriveBits']
+    )
+    const ikm = new Uint8Array(
+      await crypto.subtle.deriveBits(
+        { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(authSecret).buffer, info: keyInfo.buffer },
+        hkdfSecretKey,
+        256
+      )
+    )
+    const hkdfIkmKey = await crypto.subtle.importKey('raw', ikm.buffer, 'HKDF', false, ['deriveBits'])
+    const cek = new Uint8Array(
+      await crypto.subtle.deriveBits(
+        { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(salt).buffer, info: enc.encode('Content-Encoding: aes128gcm\0') },
+        hkdfIkmKey,
+        128
+      )
+    )
+    const nonce = new Uint8Array(
+      await crypto.subtle.deriveBits(
+        { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(salt).buffer, info: enc.encode('Content-Encoding: nonce\0') },
+        hkdfIkmKey,
+        96
+      )
+    )
+    const aesKey = await crypto.subtle.importKey('raw', cek.buffer, { name: 'AES-GCM' }, false, [
+      'decrypt',
+    ])
+    const decryptedPadded = new Uint8Array(
+      await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: nonce.buffer, tagLength: 128 },
+        aesKey,
+        new Uint8Array(ciphertext).buffer
+      )
+    )
+    expect(decryptedPadded[decryptedPadded.length - 1]).toBe(0x02)
+    const decodedText = new TextDecoder().decode(decryptedPadded.slice(0, -1))
+    expect(decodedText).toBe(originalJson)
   })
 })
 

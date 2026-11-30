@@ -24,9 +24,43 @@ export interface PushDiagnostics {
   vapidConfigured: boolean
 }
 
+export interface PushSubscribeResult {
+  ok: boolean
+  step:
+    | 'ok'
+    | 'unsupported'
+    | 'no_vapid'
+    | 'no_supabase'
+    | 'permission'
+    | 'sw_subscribe'
+    | 'rpc_save'
+  detail: string
+  host?: string
+  endpoint?: string
+}
+
+export interface PushDispatchResult {
+  ok: boolean
+  status: number
+  sent: number
+  total: number
+  skippedSelf?: number
+  deliveredHosts?: string[]
+  reason?: string
+  errors?: Array<{ host: string; status: number; message: string }>
+}
+
+let lastSubscribeResult: PushSubscribeResult | null = null
+
+export function getLastPushSubscribeResult(): PushSubscribeResult | null {
+  return lastSubscribeResult
+}
+
 export function getPushDiagnostics(): PushDiagnostics {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''
-  const isIos = /iPad|iPhone|iPod/i.test(ua) || (ua.includes('Macintosh') && typeof document !== 'undefined' && 'ontouchend' in document)
+  const isIos =
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (ua.includes('Macintosh') && typeof document !== 'undefined' && 'ontouchend' in document)
   const isStandalonePwa =
     typeof window !== 'undefined' &&
     (window.matchMedia?.('(display-mode: standalone)')?.matches === true ||
@@ -60,8 +94,9 @@ export async function checkActiveWebPushSubscription(): Promise<boolean> {
 }
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
+  const clean = base64String.trim().replace(/^["']|["']$/g, '')
+  const padding = '='.repeat((4 - (clean.length % 4)) % 4)
+  const base64 = (clean + padding).replace(/-/g, '+').replace(/_/g, '/')
   const rawData = window.atob(base64)
   const outputArray = new Uint8Array(rawData.length)
   for (let i = 0; i < rawData.length; ++i) {
@@ -70,29 +105,113 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray
 }
 
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function endpointHost(endpoint?: string): string | undefined {
+  if (!endpoint) return undefined
+  try {
+    return new URL(endpoint).hostname
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Subscribes the current browser/PWA to Web Push (auto-renewing if the VAPID key changed!)
+ * and persists the subscription via the `upsert_push_subscription` Supabase RPC.
+ */
 export async function subscribeDeviceForWebPush(
   householdCode: string,
   memberName: string
-): Promise<boolean> {
-  const vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim()
+): Promise<PushSubscribeResult> {
+  const vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)
+    ?.trim()
+    .replace(/^["']|["']$/g, '')
   const cfg = getSupabaseConfig()
-  if (!vapidPublicKey || !cfg || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-    return false
+
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    lastSubscribeResult = {
+      ok: false,
+      step: 'unsupported',
+      detail: 'Dieser Browser unterstützt kein Web Push (auf iPhone bitte über Home-Bildschirm öffnen).',
+    }
+    return lastSubscribeResult
+  }
+  if (!vapidPublicKey) {
+    lastSubscribeResult = {
+      ok: false,
+      step: 'no_vapid',
+      detail: 'VITE_VAPID_PUBLIC_KEY fehlt im App-Build (GitHub Actions neu bauen & App aktualisieren).',
+    }
+    return lastSubscribeResult
+  }
+  if (!cfg) {
+    lastSubscribeResult = {
+      ok: false,
+      step: 'no_supabase',
+      detail: 'Cloud-Sync (Supabase) ist nicht verbunden.',
+    }
+    return lastSubscribeResult
+  }
+  if (notificationsSupported() && Notification.permission !== 'granted') {
+    lastSubscribeResult = {
+      ok: false,
+      step: 'permission',
+      detail: 'Mitteilungen sind im Browser noch nicht erlaubt.',
+    }
+    return lastSubscribeResult
   }
 
+  let sub: PushSubscription | null = null
   try {
     const reg = await navigator.serviceWorker.ready
-    let sub = await reg.pushManager.getSubscription()
-    if (!sub) {
-      const appServerKey = urlBase64ToUint8Array(vapidPublicKey)
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: appServerKey.buffer as ArrayBuffer,
-      })
+    const expectedKey = urlBase64ToUint8Array(vapidPublicKey)
+    sub = await reg.pushManager.getSubscription()
+
+    // If the device was subscribed with an older/different VAPID key, unsubscribe and re-subscribe!
+    if (sub) {
+      const existingKeyBuf = sub.options?.applicationServerKey
+      const keyMismatch =
+        existingKeyBuf !== null &&
+        existingKeyBuf !== undefined &&
+        !bytesEqual(new Uint8Array(existingKeyBuf), expectedKey)
+      if (keyMismatch) {
+        try {
+          await sub.unsubscribe()
+        } catch {
+          // ignore
+        }
+        sub = null
+      }
     }
 
-    cachedPushEndpoint = sub.endpoint
+    if (!sub) {
+      const keyCopy = new Uint8Array(expectedKey.byteLength)
+      keyCopy.set(expectedKey)
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: keyCopy.buffer,
+      })
+    }
+  } catch (err) {
+    lastSubscribeResult = {
+      ok: false,
+      step: 'sw_subscribe',
+      detail: `Push-Abo im Browser fehlgeschlagen: ${err instanceof Error ? err.message : 'Unbekannter Fehler'}`,
+    }
+    return lastSubscribeResult
+  }
 
+  cachedPushEndpoint = sub.endpoint
+  const host = endpointHost(sub.endpoint)
+
+  try {
     const baseUrl = cfg.url.replace(/\/+$/, '')
     const res = await fetch(`${baseUrl}/rest/v1/rpc/upsert_push_subscription`, {
       method: 'POST',
@@ -108,9 +227,47 @@ export async function subscribeDeviceForWebPush(
         p_member_name: memberName,
       }),
     })
-    return res.ok
-  } catch {
-    return false
+
+    if (!res.ok) {
+      let errMsg = `HTTP ${res.status}`
+      try {
+        const errText = await res.text()
+        if (res.status === 404 || /upsert_push_subscription|push_subscriptions/i.test(errText)) {
+          errMsg =
+            'Supabase-Tabelle push_subscriptions / RPC fehlt — bitte supabase/schema.sql (ab Zeile 111) einmal im Supabase SQL-Editor ausführen!'
+        } else if (errText.trim()) {
+          errMsg = `${errMsg}: ${errText.trim().slice(0, 140)}`
+        }
+      } catch {
+        // ignore
+      }
+      lastSubscribeResult = {
+        ok: false,
+        step: 'rpc_save',
+        detail: errMsg,
+        host,
+        endpoint: sub.endpoint,
+      }
+      return lastSubscribeResult
+    }
+
+    lastSubscribeResult = {
+      ok: true,
+      step: 'ok',
+      detail: `Gerät aktiv registriert (${host ?? 'Push-Server'})`,
+      host,
+      endpoint: sub.endpoint,
+    }
+    return lastSubscribeResult
+  } catch (err) {
+    lastSubscribeResult = {
+      ok: false,
+      step: 'rpc_save',
+      detail: `Verbindung zu Supabase fehlgeschlagen: ${err instanceof Error ? err.message : 'Offline'}`,
+      host,
+      endpoint: sub.endpoint,
+    }
+    return lastSubscribeResult
   }
 }
 
@@ -121,9 +278,13 @@ export async function triggerHouseholdWebPush(payload: {
   body: string
   tag?: string
   url?: string
-}): Promise<{ ok: boolean; sent: number }> {
+  includeSelf?: boolean
+  delayMs?: number
+}): Promise<PushDispatchResult> {
   const cfg = getSupabaseConfig()
-  if (!cfg) return { ok: false, sent: 0 }
+  if (!cfg) {
+    return { ok: false, status: 0, sent: 0, total: 0, reason: 'Supabase nicht konfiguriert.' }
+  }
   try {
     let senderEndpoint = cachedPushEndpoint
     if (!senderEndpoint && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -141,10 +302,11 @@ export async function triggerHouseholdWebPush(payload: {
 
     const baseUrl = cfg.url.replace(/\/+$/, '')
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 4500)
+    const timer = setTimeout(() => controller.abort(), 16_000)
     const res = await fetch(`${baseUrl}/functions/v1/household-push`, {
       method: 'POST',
       signal: controller.signal,
+      keepalive: true,
       headers: {
         apikey: cfg.anonKey,
         Authorization: `Bearer ${cfg.anonKey}`,
@@ -156,12 +318,42 @@ export async function triggerHouseholdWebPush(payload: {
       }),
     })
     clearTimeout(timer)
-    if (!res.ok) return { ok: false, sent: 0 }
-    const data = (await res.json()) as { ok?: boolean; sent?: number }
-    return { ok: Boolean(data.ok), sent: Number(data.sent) || 0 }
-  } catch {
-    // Optional Edge Function — Realtime notification fallback handles connected devices seamlessly
-    return { ok: false, sent: 0 }
+
+    if (!res.ok) {
+      let errText = ''
+      try {
+        errText = (await res.text()).trim().slice(0, 160)
+      } catch {
+        // ignore
+      }
+      const hint =
+        res.status === 401
+          ? 'Edge Function blockiert Anfragen (HTTP 401) — bitte mit `--no-verify-jwt` neu deployen!'
+          : res.status === 404
+            ? 'Edge Function `household-push` nicht gefunden (HTTP 404).'
+            : errText || `HTTP ${res.status}`
+      return { ok: false, status: res.status, sent: 0, total: 0, reason: hint }
+    }
+
+    const data = (await res.json()) as Partial<PushDispatchResult>
+    return {
+      ok: Boolean(data.ok),
+      status: res.status,
+      sent: Number(data.sent) || 0,
+      total: Number(data.total) || 0,
+      skippedSelf: Number(data.skippedSelf) || 0,
+      deliveredHosts: Array.isArray(data.deliveredHosts) ? data.deliveredHosts : undefined,
+      reason: data.reason,
+      errors: Array.isArray(data.errors) ? data.errors : undefined,
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      sent: 0,
+      total: 0,
+      reason: err instanceof Error ? err.message : 'Verbindung zu household-push fehlgeschlagen.',
+    }
   }
 }
 
