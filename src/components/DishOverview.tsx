@@ -2,7 +2,9 @@ import { useMemo, useState } from 'react'
 import {
   Check,
   Clock,
+  Film,
   Heart,
+  Link2,
   Minus,
   Plus,
   Search,
@@ -28,6 +30,7 @@ import {
   normalizeKey,
   resolveCanonicalCatalogKey,
 } from '../utils/ingredients'
+import { detectSocialRecipeSource } from '../utils/recipeImport'
 import { getRecentlyBoughtItems } from '../utils/tracker'
 import { DishCover } from './DishCover'
 
@@ -63,6 +66,7 @@ interface DishOverviewProps {
   onToggleVote: (recipeId: string) => void
   onToggleFavorite: (recipeId: string) => void
   onOpenNewRecipe: () => void
+  onOpenInstagramRecipe?: () => void
   onJumpToShopping: () => void
 }
 
@@ -106,6 +110,7 @@ export function DishOverview({
   onToggleVote,
   onToggleFavorite,
   onOpenNewRecipe,
+  onOpenInstagramRecipe,
   onJumpToShopping,
 }: DishOverviewProps) {
   const [query, setQuery] = useState('')
@@ -213,6 +218,18 @@ export function DishOverview({
         </h1>
 
         <div className="page-head-actions">
+          {onOpenInstagramRecipe && (
+            <button
+              type="button"
+              id="btn-instagram-recipe"
+              className="btn btn-instagram btn-sm"
+              onClick={onOpenInstagramRecipe}
+              title="Instagram-Rezept per Link speichern oder Reel-Video mit KI umwandeln"
+            >
+              <Film size={15} />
+              <span>Instagram</span>
+            </button>
+          )}
           <button
             type="button"
             id="btn-surprise-dish"
@@ -322,6 +339,7 @@ export function DishOverview({
             const pantryMatch = pantryMatchMap.get(recipe.id)
             const voterIds = votes[recipe.id] ?? []
             const iVoted = voterIds.includes(currentMemberId)
+            const socialSource = detectSocialRecipeSource(recipe.sourceUrl)
             const foodTags = recipe.tags
               .filter(
                 (t) =>
@@ -336,6 +354,7 @@ export function DishOverview({
               Boolean(recipe.nutrition?.protein) ||
               nutLabels.length > 0 ||
               foodTags.length > 0 ||
+              Boolean(recipe.sourceUrl) ||
               Boolean(recipe.isCustom)
 
             return (
@@ -409,6 +428,19 @@ export function DishOverview({
 
                   {hasMeta && (
                     <div className="dish-meta">
+                      {socialSource === 'instagram' ? (
+                        <span className="tier-tag instagram-tag">
+                          <Film size={11} /> Instagram
+                        </span>
+                      ) : socialSource === 'tiktok' ? (
+                        <span className="tier-tag instagram-tag">
+                          <Film size={11} /> TikTok
+                        </span>
+                      ) : recipe.sourceUrl ? (
+                        <span className="tier-tag">
+                          <Link2 size={11} /> Link
+                        </span>
+                      ) : null}
                       {recipe.nutrition?.kcal ? (
                         <span className="tier-tag">{recipe.nutrition.kcal} kcal</span>
                       ) : null}
@@ -426,7 +458,9 @@ export function DishOverview({
                           {t}
                         </span>
                       ))}
-                      {recipe.isCustom && <span className="tier-tag">Eigenes</span>}
+                      {recipe.isCustom && !recipe.sourceUrl && (
+                        <span className="tier-tag">Eigenes</span>
+                      )}
                     </div>
                   )}
 

@@ -1,6 +1,12 @@
 import type { ReminderSetting } from '../types'
 import { getSupabaseConfig } from './sync'
 
+const DISMISSED_PINGS_KEY = 'speisekorb_dismissed_pings_v1'
+const DISMISSED_REMINDERS_KEY = 'speisekorb_dismissed_reminders_v1'
+const MAX_STORED_DISMISSED = 30
+
+let cachedPushEndpoint: string | null = null
+
 export function notificationsSupported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window
 }
@@ -8,6 +14,49 @@ export function notificationsSupported(): boolean {
 export function getNotificationPermission(): NotificationPermission | 'unsupported' {
   if (!notificationsSupported()) return 'unsupported'
   return Notification.permission
+}
+
+export interface PushDiagnostics {
+  supported: boolean
+  permission: NotificationPermission | 'unsupported'
+  isIos: boolean
+  isStandalonePwa: boolean
+  vapidConfigured: boolean
+}
+
+export function getPushDiagnostics(): PushDiagnostics {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''
+  const isIos = /iPad|iPhone|iPod/i.test(ua) || (ua.includes('Macintosh') && typeof document !== 'undefined' && 'ontouchend' in document)
+  const isStandalonePwa =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)')?.matches === true ||
+      (navigator as Navigator & { standalone?: boolean }).standalone === true)
+  const vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim()
+
+  return {
+    supported: notificationsSupported(),
+    permission: getNotificationPermission(),
+    isIos,
+    isStandalonePwa,
+    vapidConfigured: Boolean(vapidPublicKey),
+  }
+}
+
+export async function checkActiveWebPushSubscription(): Promise<boolean> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+    return false
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready
+    const sub = await reg.pushManager.getSubscription()
+    if (sub?.endpoint) {
+      cachedPushEndpoint = sub.endpoint
+      return true
+    }
+    return false
+  } catch {
+    return false
+  }
 }
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
@@ -42,8 +91,10 @@ export async function subscribeDeviceForWebPush(
       })
     }
 
+    cachedPushEndpoint = sub.endpoint
+
     const baseUrl = cfg.url.replace(/\/+$/, '')
-    await fetch(`${baseUrl}/rest/v1/rpc/upsert_push_subscription`, {
+    const res = await fetch(`${baseUrl}/rest/v1/rpc/upsert_push_subscription`, {
       method: 'POST',
       headers: {
         apikey: cfg.anonKey,
@@ -57,7 +108,7 @@ export async function subscribeDeviceForWebPush(
         p_member_name: memberName,
       }),
     })
-    return true
+    return res.ok
   } catch {
     return false
   }
@@ -68,15 +119,30 @@ export async function triggerHouseholdWebPush(payload: {
   senderName: string
   title: string
   body: string
+  tag?: string
   url?: string
-}): Promise<void> {
+}): Promise<{ ok: boolean; sent: number }> {
   const cfg = getSupabaseConfig()
-  if (!cfg) return
+  if (!cfg) return { ok: false, sent: 0 }
   try {
+    let senderEndpoint = cachedPushEndpoint
+    if (!senderEndpoint && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      try {
+        const reg = await navigator.serviceWorker.getRegistration()
+        const sub = await reg?.pushManager?.getSubscription()
+        if (sub?.endpoint) {
+          senderEndpoint = sub.endpoint
+          cachedPushEndpoint = sub.endpoint
+        }
+      } catch {
+        // ignore
+      }
+    }
+
     const baseUrl = cfg.url.replace(/\/+$/, '')
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 4000)
-    await fetch(`${baseUrl}/functions/v1/household-push`, {
+    const timer = setTimeout(() => controller.abort(), 4500)
+    const res = await fetch(`${baseUrl}/functions/v1/household-push`, {
       method: 'POST',
       signal: controller.signal,
       headers: {
@@ -84,11 +150,18 @@ export async function triggerHouseholdWebPush(payload: {
         Authorization: `Bearer ${cfg.anonKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        senderEndpoint: senderEndpoint || undefined,
+      }),
     })
     clearTimeout(timer)
+    if (!res.ok) return { ok: false, sent: 0 }
+    const data = (await res.json()) as { ok?: boolean; sent?: number }
+    return { ok: Boolean(data.ok), sent: Number(data.sent) || 0 }
   } catch {
     // Optional Edge Function — Realtime notification fallback handles connected devices seamlessly
+    return { ok: false, sent: 0 }
   }
 }
 
@@ -100,7 +173,7 @@ export async function requestNotificationPermission(
   const perm =
     Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
   if (perm === 'granted' && householdCode && memberName) {
-    void subscribeDeviceForWebPush(householdCode, memberName)
+    await subscribeDeviceForWebPush(householdCode, memberName)
   }
   return perm
 }
@@ -117,18 +190,32 @@ export function sendLocalNotification(
 ): boolean {
   if (!notificationsSupported() || Notification.permission !== 'granted') return false
 
+  const notifOptions = {
+    body,
+    icon: './icon-192.png',
+    badge: './icon-192.png',
+    tag: opts?.tag || 'speisekorb-alert',
+    renotify: true,
+    data: { url: opts?.url || './?tab=shopping' },
+  } as NotificationOptions
+
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker
-      .getRegistration()
+    const readyWithFallback = Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<ServiceWorkerRegistration | undefined>((resolve) => {
+        window.setTimeout(() => {
+          navigator.serviceWorker
+            .getRegistration()
+            .then(resolve)
+            .catch(() => resolve(undefined))
+        }, 1200)
+      }),
+    ])
+
+    readyWithFallback
       .then((reg) => {
         if (reg && typeof reg.showNotification === 'function') {
-          return reg.showNotification(title, {
-            body,
-            icon: './icon-192.png',
-            badge: './icon-192.png',
-            tag: opts?.tag || 'speisekorb-alert',
-            data: { url: opts?.url || './?tab=shopping' },
-          })
+          return reg.showNotification(title, notifOptions)
         }
         try {
           new Notification(title, {
@@ -161,6 +248,62 @@ export function sendLocalNotification(
     return true
   } catch {
     return false
+  }
+}
+
+export function loadDismissedPingIds(): string[] {
+  try {
+    const raw = localStorage.getItem(DISMISSED_PINGS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+export function dismissPingId(pingId: string): string[] {
+  const clean = pingId.trim()
+  const existing = loadDismissedPingIds()
+  if (!clean) return existing
+  const next = [clean, ...existing.filter((id) => id !== clean)].slice(0, MAX_STORED_DISMISSED)
+  try {
+    localStorage.setItem(DISMISSED_PINGS_KEY, JSON.stringify(next))
+  } catch {
+    // ignore storage quota
+  }
+  return next
+}
+
+function getLocalDayKey(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+export function isReminderDismissedToday(reminderId: string, now = new Date()): boolean {
+  const token = `${reminderId}:${getLocalDayKey(now)}`
+  try {
+    const raw = localStorage.getItem(DISMISSED_REMINDERS_KEY)
+    if (!raw) return false
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) && parsed.includes(token)
+  } catch {
+    return false
+  }
+}
+
+export function dismissReminderForToday(reminderId: string, now = new Date()): void {
+  const token = `${reminderId}:${getLocalDayKey(now)}`
+  try {
+    const raw = localStorage.getItem(DISMISSED_REMINDERS_KEY)
+    const existing = raw ? JSON.parse(raw) : []
+    const list = Array.isArray(existing) ? existing.filter((x): x is string => typeof x === 'string') : []
+    const next = [token, ...list.filter((x) => x !== token)].slice(0, MAX_STORED_DISMISSED)
+    localStorage.setItem(DISMISSED_REMINDERS_KEY, JSON.stringify(next))
+  } catch {
+    // ignore storage quota
   }
 }
 

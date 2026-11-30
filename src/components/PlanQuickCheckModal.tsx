@@ -226,61 +226,69 @@ export function PlanQuickCheckModal({
             />
           </div>
 
-          <div>
-            <div className="section-heading" style={{ marginTop: 2, marginBottom: 8 }}>
-              <h2>
-                <ShoppingBasket size={16} color="var(--terracotta)" />
-                Zutaten
-              </h2>
-              <span className="section-count">Antippen = habe ich da</span>
+          {recipe.ingredients.length === 0 ? (
+            <div className="empty-state" style={{ padding: '14px 12px' }}>
+              <p className="muted-note" style={{ margin: 0 }}>
+                Noch keine Zutaten eingetragen — du kannst das Gericht trotzdem für die Woche einplanen!
+              </p>
             </div>
+          ) : (
+            <div>
+              <div className="section-heading" style={{ marginTop: 2, marginBottom: 8 }}>
+                <h2>
+                  <ShoppingBasket size={16} color="var(--terracotta)" />
+                  Zutaten
+                </h2>
+                <span className="section-count">Antippen = habe ich da</span>
+              </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {consumables.map((ing) => {
-                const key = normalizeKey(ing.name)
-                const alreadyOwned = ownedKeys.includes(key)
-                const alreadyOnList = onListSet.has(key)
-                const iconFallback = inferItemMeta(ing.name, ing.category).icon
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {consumables.map((ing) => {
+                  const key = normalizeKey(ing.name)
+                  const alreadyOwned = ownedKeys.includes(key)
+                  const alreadyOnList = onListSet.has(key)
+                  const iconFallback = inferItemMeta(ing.name, ing.category).icon
 
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => toggleOwnedConsumable(key)}
-                    className={`ing-check-row ${alreadyOwned ? 'owned' : ''}`}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                      <ItemIcon name={ing.name} fallback={iconFallback} size={20} />
-                      <span
-                        style={{
-                          fontWeight: 600,
-                          fontSize: '0.88rem',
-                          textDecoration: alreadyOwned ? 'line-through' : 'none',
-                        }}
-                      >
-                        {ing.name}
-                      </span>
-                      <span className="muted-note">
-                        {formatAmount(ing.amount * factor, ing.unit)}
-                      </span>
-                    </div>
-
-                    <span
-                      className={`ing-status-pill ${
-                        alreadyOwned ? 'owned' : alreadyOnList ? 'on-list' : 'buy'
-                      }`}
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => toggleOwnedConsumable(key)}
+                      className={`ing-check-row ${alreadyOwned ? 'owned' : ''}`}
                     >
-                      {alreadyOwned
-                        ? '✓ Hab ich da'
-                        : alreadyOnList
-                          ? 'Schon auf Liste'
-                          : '+ Kaufen'}
-                    </span>
-                  </button>
-                )
-              })}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <ItemIcon name={ing.name} fallback={iconFallback} size={20} />
+                        <span
+                          style={{
+                            fontWeight: 600,
+                            fontSize: '0.88rem',
+                            textDecoration: alreadyOwned ? 'line-through' : 'none',
+                          }}
+                        >
+                          {ing.name}
+                        </span>
+                        <span className="muted-note">
+                          {formatAmount(ing.amount * factor, ing.unit)}
+                        </span>
+                      </div>
+
+                      <span
+                        className={`ing-status-pill ${
+                          alreadyOwned ? 'owned' : alreadyOnList ? 'on-list' : 'buy'
+                        }`}
+                      >
+                        {alreadyOwned
+                          ? '✓ Hab ich da'
+                          : alreadyOnList
+                            ? 'Schon auf Liste'
+                            : '+ Kaufen'}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
           {longLastingItems.length > 0 && (
             <div>
@@ -337,7 +345,9 @@ export function PlanQuickCheckModal({
             onClick={handleConfirm}
           >
             <Check size={16} />
-            Einplanen ({newBuyCount === 0 ? 'alles da!' : `${newBuyCount} auf Liste`})
+            {recipe.ingredients.length === 0
+              ? 'Einplanen'
+              : `Einplanen (${newBuyCount === 0 ? 'alles da!' : `${newBuyCount} auf Liste`})`}
           </button>
         </div>
     </ModalSheet>

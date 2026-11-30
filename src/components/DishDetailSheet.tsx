@@ -41,6 +41,7 @@ import {
   resolveCanonicalCatalogKey,
 } from '../utils/ingredients'
 import { sendLocalNotification } from '../utils/notifications'
+import { detectSocialRecipeSource } from '../utils/recipeImport'
 import { DishCover } from './DishCover'
 import { ItemIcon } from './ItemIcon'
 import { ModalSheet } from './ModalSheet'
@@ -402,6 +403,41 @@ export function DishDetailSheet({
             <DishCover recipe={recipe} />
           </div>
 
+          {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (() => {
+            const social = detectSocialRecipeSource(recipe.sourceUrl)
+            const isInstagram = social === 'instagram'
+            const label =
+              social === 'instagram'
+                ? 'Auf Instagram ansehen'
+                : social === 'tiktok'
+                  ? 'Auf TikTok ansehen'
+                  : social === 'youtube'
+                    ? 'Video auf YouTube ansehen'
+                    : 'Original-Rezept öffnen'
+            return (
+              <a
+                href={recipe.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`source-link-cta ${isInstagram ? 'instagram' : ''}`}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  <ExternalLink size={16} style={{ flexShrink: 0 }} />
+                  <span style={{ fontWeight: 700 }}>{label}</span>
+                </span>
+                <span className="source-link-host">
+                  {(() => {
+                    try {
+                      return new URL(recipe.sourceUrl).hostname.replace(/^www\./, '')
+                    } catch {
+                      return 'Link'
+                    }
+                  })()}
+                </span>
+              </a>
+            )
+          })()}
+
           {recipe.nutrition &&
             (recipe.nutrition.kcal ||
               recipe.nutrition.protein ||
@@ -628,93 +664,93 @@ export function DishDetailSheet({
               <div>
                 <div className="section-heading" style={{ marginTop: 4 }}>
                   <h2>Zutaten ({servings} Pers.)</h2>
-                  <span className="section-count">Antippen = habe ich schon da</span>
+                  {recipe.ingredients.length > 0 && (
+                    <span className="section-count">Antippen = habe ich schon da</span>
+                  )}
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {recipe.ingredients.map((ing, idx) => {
-                    const key = normalizeKey(ing.name)
-                    const canon = resolveCanonicalCatalogKey(key)
-                    const isSpice = isLongLastingIngredient(ing.name, ing.category)
-                    const inDry = drySet.has(key) || drySet.has(canon)
-                    const ownedThisMeal = ownedKeys.includes(key)
-                    const onList = onListSet.has(key) || onListSet.has(canon)
-                    const have = isSpice ? inDry : ownedThisMeal
-                    const iconFallback = inferItemMeta(ing.name, ing.category).icon
+                {recipe.ingredients.length === 0 ? (
+                  <div className="empty-state" style={{ padding: '14px 12px' }}>
+                    <p className="muted-note" style={{ margin: '0 0 8px' }}>
+                      Noch keine Zutaten hinterlegt — schau oben direkt im Link nach oder ergänze sie jederzeit.
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onEditRecipe(recipe)}
+                    >
+                      <Pencil size={13} /> Zutaten ergänzen
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {recipe.ingredients.map((ing, idx) => {
+                      const key = normalizeKey(ing.name)
+                      const canon = resolveCanonicalCatalogKey(key)
+                      const isSpice = isLongLastingIngredient(ing.name, ing.category)
+                      const inDry = drySet.has(key) || drySet.has(canon)
+                      const ownedThisMeal = ownedKeys.includes(key)
+                      const onList = onListSet.has(key) || onListSet.has(canon)
+                      const have = isSpice ? inDry : ownedThisMeal
+                      const iconFallback = inferItemMeta(ing.name, ing.category).icon
 
-                    return (
-                      <button
-                        key={`${ing.name}-${idx}`}
-                        type="button"
-                        onClick={() => {
-                          if (isSpice) onToggleDryStaple(ing.name)
-                          else toggleOwnedForMeal(key)
-                        }}
-                        className={`ing-check-row ${have ? 'owned' : ''}`}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                          <ItemIcon name={ing.name} fallback={iconFallback} size={20} />
-                          <span
-                            style={{
-                              fontWeight: 600,
-                              fontSize: '0.88rem',
-                              textDecoration: have ? 'line-through' : 'none',
-                            }}
-                          >
-                            {ing.name}
-                          </span>
-                          {ing.note && <span className="muted-note">({ing.note})</span>}
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                          <span
-                            style={{
-                              fontSize: '0.84rem',
-                              fontWeight: 700,
-                              fontVariantNumeric: 'tabular-nums',
-                              color: 'var(--ink-secondary)',
-                            }}
-                          >
-                            {formatAmount(ing.amount * factor, ing.unit)}
-                          </span>
-                          <span
-                            className={`ing-status-pill ${
-                              have ? 'owned' : onList ? 'on-list' : 'neutral'
-                            }`}
-                          >
-                            {isSpice
-                              ? inDry
-                                ? '✓ Da'
-                                : onList
-                                  ? 'Auf Liste'
-                                  : 'Kaufen'
-                              : ownedThisMeal
-                                ? '✓ Hab ich da'
-                                : onList
-                                  ? 'Auf Liste'
-                                  : 'Kaufen'}
-                          </span>
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
+                      return (
+                        <button
+                          key={`${ing.name}-${idx}`}
+                          type="button"
+                          onClick={() => {
+                            if (isSpice) onToggleDryStaple(ing.name)
+                            else toggleOwnedForMeal(key)
+                          }}
+                          className={`ing-check-row ${have ? 'owned' : ''}`}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                            <ItemIcon name={ing.name} fallback={iconFallback} size={20} />
+                            <span
+                              style={{
+                                fontWeight: 600,
+                                fontSize: '0.88rem',
+                                textDecoration: have ? 'line-through' : 'none',
+                              }}
+                            >
+                              {ing.name}
+                            </span>
+                            {ing.note && <span className="muted-note">({ing.note})</span>}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                            <span
+                              style={{
+                                fontSize: '0.84rem',
+                                fontWeight: 700,
+                                fontVariantNumeric: 'tabular-nums',
+                                color: 'var(--ink-secondary)',
+                              }}
+                            >
+                              {formatAmount(ing.amount * factor, ing.unit)}
+                            </span>
+                            <span
+                              className={`ing-status-pill ${
+                                have ? 'owned' : onList ? 'on-list' : 'neutral'
+                              }`}
+                            >
+                              {isSpice
+                                ? inDry
+                                  ? '✓ Da'
+                                  : onList
+                                    ? 'Auf Liste'
+                                    : 'Kaufen'
+                                : ownedThisMeal
+                                  ? '✓ Hab ich da'
+                                  : onList
+                                    ? 'Auf Liste'
+                                    : 'Kaufen'}
+                            </span>
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
-
-              {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (
-                <a
-                  href={recipe.sourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{
-                    fontSize: '0.82rem',
-                    color: 'var(--terracotta)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                  }}
-                >
-                  <ExternalLink size={14} /> Original-Quelle öffnen
-                </a>
-              )}
             </>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

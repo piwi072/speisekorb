@@ -38,8 +38,10 @@ Deno.serve(async (req: Request) => {
     const body = (await req.json()) as {
       householdCode?: string
       senderName?: string
+      senderEndpoint?: string
       title?: string
       body?: string
+      tag?: string
       url?: string
     }
     const cleanCode = (body.householdCode || '').trim().toUpperCase()
@@ -59,15 +61,22 @@ Deno.serve(async (req: Request) => {
     const payloadJson = JSON.stringify({
       title: body.title || 'Speisekorb',
       body: body.body || 'Neues Update im Haushalt',
-      tag: 'speisekorb-shopper',
+      tag: body.tag || 'speisekorb-alert',
       url: body.url || './?tab=shopping',
     })
 
     let sent = 0
     for (const row of subs ?? []) {
-      if (body.senderName && row.member_name === body.senderName) continue
+      if (body.senderEndpoint) {
+        if (row.endpoint === body.senderEndpoint) continue
+      } else if (body.senderName && row.member_name === body.senderName) {
+        continue
+      }
       try {
-        await webpush.sendNotification(row.subscription, payloadJson)
+        await webpush.sendNotification(row.subscription, payloadJson, {
+          TTL: 3600,
+          urgency: 'high',
+        })
         sent++
       } catch (err) {
         const statusCode = (err as { statusCode?: number }).statusCode
@@ -77,7 +86,7 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    return new Response(JSON.stringify({ ok: true, sent }), {
+    return new Response(JSON.stringify({ ok: true, sent, total: (subs ?? []).length }), {
       status: 200,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })

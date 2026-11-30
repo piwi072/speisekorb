@@ -57,10 +57,16 @@ import { createId } from '../utils/id'
 import {
   CATALOG_SEARCH_INDEX,
   formatAmount,
+  formatShoppingItemMetaLines,
   inferItemMeta,
+  keepUnitsTogether,
   normalizeKey,
 } from '../utils/ingredients'
-import { shareTextOrCopy } from '../utils/notifications'
+import {
+  dismissPingId,
+  loadDismissedPingIds,
+  shareTextOrCopy,
+} from '../utils/notifications'
 import { parseQuickAddEntries } from '../utils/smartItemMeta'
 import { loadShoppingUiPrefs, saveShoppingUiPrefs, type SyncStatus } from '../utils/sync'
 import { ItemIcon } from './ItemIcon'
@@ -273,7 +279,7 @@ export function ShoppingList({
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [loyaltyOpen, setLoyaltyOpen] = useState(false)
   const [pingOpen, setPingOpen] = useState(false)
-  const [dismissedPingId, setDismissedPingId] = useState<string | null>(null)
+  const [dismissedPingIds, setDismissedPingIds] = useState<string[]>(() => loadDismissedPingIds())
   const [listModalState, setListModalState] = useState<{
     open: boolean
     editing: CustomShoppingList | null
@@ -661,10 +667,10 @@ export function ShoppingList({
     !isOnline || syncStatus === 'offline' || syncStatus === 'error' || hasPendingSync
 
   const showRecentPing = useMemo(() => {
-    if (!latestPing || latestPing.id === dismissedPingId) return false
+    if (!latestPing || dismissedPingIds.includes(latestPing.id)) return false
     const ageMs = mountNowMs - new Date(latestPing.sentAt).getTime()
     return ageMs < 90 * 60 * 1000
-  }, [latestPing, dismissedPingId, mountNowMs])
+  }, [latestPing, dismissedPingIds, mountNowMs])
 
   const justAddedItem = useMemo(() => {
     if (!justAddedKey) return null
@@ -1129,7 +1135,7 @@ export function ShoppingList({
       {showRecentPing && latestPing && (
         <div className="banner banner-ping" role="status">
           <div className="banner-text">
-            <Bell size={16} color="var(--terracotta)" />
+            <Bell size={16} color="var(--terracotta)" style={{ flexShrink: 0 }} />
             <span>
               <strong>{latestPing.memberName}:</strong> {latestPing.message}
             </span>
@@ -1137,11 +1143,11 @@ export function ShoppingList({
           <button
             type="button"
             className="btn btn-ghost btn-icon"
-            style={{ width: 28, height: 28 }}
+            style={{ width: 34, height: 34, flexShrink: 0 }}
             aria-label="Nachricht ausblenden"
-            onClick={() => setDismissedPingId(latestPing.id)}
+            onClick={() => setDismissedPingIds(dismissPingId(latestPing.id))}
           >
-            <X size={14} />
+            <X size={16} />
           </button>
         </div>
       )}
@@ -1522,7 +1528,7 @@ export function ShoppingList({
               className={`chip ${storeFilter === 'drogerie' ? 'active' : ''}`}
               onClick={() => setStoreFilter('drogerie')}
             >
-              Drogerie ({storeCounts.drogerie})
+              dm ({storeCounts.drogerie})
             </button>
           )}
           {storeCounts.bakery > 0 && (
@@ -1568,11 +1574,15 @@ export function ShoppingList({
             {viewMode === 'tiles' ? (
               <div className={`tile-grid ${storeMode ? 'store-mode' : ''}`}>
                 {catItems.map((item) => {
-                  const qtyText = item.displayAmount || formatAmount(item.amount, item.unit)
-                  const subtitle =
-                    item.packHint ||
-                    item.specification ||
-                    (item.sourceRecipes.length > 0 ? item.sourceRecipes.join(', ') : '')
+                  const qtyText = keepUnitsTogether(
+                    item.displayAmount || formatAmount(item.amount, item.unit)
+                  )
+                  const metaLines = formatShoppingItemMetaLines(item)
+                  const tileLines = metaLines
+                    .filter((l) => l.kind !== 'source')
+                    .slice(0, 2)
+                  const fallbackTileLines =
+                    tileLines.length > 0 ? tileLines : metaLines.slice(0, 1)
 
                   return (
                     <div
@@ -1646,96 +1656,117 @@ export function ShoppingList({
                           {URGENCY_LABELS[item.urgency]}
                         </span>
                       )}
-                      {subtitle && <span className="tile-pack-hint">{subtitle}</span>}
+                      {fallbackTileLines.length > 0 && (
+                        <span className="tile-pack-hint-stack">
+                          {fallbackTileLines.map((line, idx) => (
+                            <span
+                              key={`${line.kind}-${idx}`}
+                              className={`tile-hint-line ${line.kind === 'surplus' ? 'is-surplus' : ''}`}
+                            >
+                              {line.text}
+                            </span>
+                          ))}
+                        </span>
+                      )}
                     </div>
                   )
                 })}
               </div>
             ) : (
               <div className={`compact-list ${storeMode ? 'store-mode' : ''}`}>
-                {catItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`compact-row ${storeMode ? 'store-row' : ''}`}
-                    onClick={() => handleToggleWithHaptics(item.id)}
-                    onPointerDown={(e) => beginLongPress(item, e)}
-                    onPointerMove={moveLongPress}
-                    onPointerUp={cancelLongPress}
-                    onPointerCancel={cancelLongPress}
-                    onPointerLeave={cancelLongPress}
-                    onContextMenu={(e) => e.preventDefault()}
-                  >
-                    <button type="button" className="compact-check" aria-label="Abhaken" />
-                    {item.photo ? (
+                {catItems.map((item) => {
+                  const qtyText = keepUnitsTogether(
+                    item.displayAmount || formatAmount(item.amount, item.unit)
+                  )
+                  const metaLines = formatShoppingItemMetaLines(item)
+                  return (
+                    <div
+                      key={item.id}
+                      className={`compact-row ${storeMode ? 'store-row' : ''}`}
+                      onClick={() => handleToggleWithHaptics(item.id)}
+                      onPointerDown={(e) => beginLongPress(item, e)}
+                      onPointerMove={moveLongPress}
+                      onPointerUp={cancelLongPress}
+                      onPointerCancel={cancelLongPress}
+                      onPointerLeave={cancelLongPress}
+                      onContextMenu={(e) => e.preventDefault()}
+                    >
+                      <button type="button" className="compact-check" aria-label="Abhaken" />
+                      {item.photo ? (
+                        <button
+                          type="button"
+                          className="row-photo-btn"
+                          aria-label={`Produktfoto für ${item.name} ansehen`}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setPhotoPreviewItem(item)
+                          }}
+                        >
+                          <img src={item.photo} alt={item.name} />
+                        </button>
+                      ) : (
+                        <ItemIcon
+                          name={item.name}
+                          fallback={item.icon}
+                          size={storeMode ? 30 : 26}
+                        />
+                      )}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <span style={{ fontWeight: 700, fontSize: storeMode ? '0.98rem' : '0.92rem' }}>
+                            {item.name}
+                          </span>
+                          {item.urgency && (
+                            <span className={`tile-urgency-pill ${item.urgency}`}>
+                              {URGENCY_LABELS[item.urgency]}
+                            </span>
+                          )}
+                        </div>
+                        {metaLines.length > 0 && (
+                          <div className="compact-meta-stack">
+                            {metaLines.map((line, idx) => (
+                              <span
+                                key={`${line.kind}-${idx}`}
+                                className={`compact-meta-line ${line.kind === 'surplus' ? 'is-surplus' : ''}`}
+                              >
+                                {line.text}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      {qtyText && (
+                        <span
+                          className="compact-row-qty"
+                          style={{ fontSize: storeMode ? '0.9rem' : '0.84rem' }}
+                        >
+                          {qtyText}
+                        </span>
+                      )}
                       <button
                         type="button"
-                        className="row-photo-btn"
-                        aria-label={`Produktfoto für ${item.name} ansehen`}
+                        className="btn btn-ghost btn-icon"
+                        aria-label={`${item.name} entfernen`}
+                        title="Von der Liste entfernen"
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation()
-                          setPhotoPreviewItem(item)
+                          onDeleteItem(item.id)
                         }}
                       >
-                        <img src={item.photo} alt={item.name} />
+                        <X size={16} />
                       </button>
-                    ) : (
-                      <ItemIcon
-                        name={item.name}
-                        fallback={item.icon}
-                        size={storeMode ? 30 : 26}
-                      />
-                    )}
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          flexWrap: 'wrap',
-                        }}
-                      >
-                        <span style={{ fontWeight: 700, fontSize: storeMode ? '0.98rem' : '0.92rem' }}>
-                          {item.name}
-                        </span>
-                        {item.urgency && (
-                          <span className={`tile-urgency-pill ${item.urgency}`}>
-                            {URGENCY_LABELS[item.urgency]}
-                          </span>
-                        )}
-                      </div>
-                      {(item.packHint || item.specification || item.sourceRecipes.length > 0) && (
-                        <div className="muted-note">
-                          {[item.packHint, item.specification, item.sourceRecipes.join(', ')]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </div>
-                      )}
                     </div>
-                    <span
-                      style={{
-                        fontWeight: 700,
-                        fontSize: storeMode ? '0.9rem' : '0.84rem',
-                        color: 'var(--ink-secondary)',
-                      }}
-                    >
-                      {item.displayAmount || formatAmount(item.amount, item.unit)}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-icon"
-                      aria-label={`${item.name} entfernen`}
-                      title="Von der Liste entfernen"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onDeleteItem(item.id)
-                      }}
-                    >
-                      <X size={16} />
-                    </button>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
           </div>
@@ -1762,53 +1793,94 @@ export function ShoppingList({
 
           {viewMode === 'tiles' ? (
             <div className={`tile-grid ${storeMode ? 'store-mode' : ''}`}>
-              {checkedItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`bring-tile checked ${storeMode ? 'store-tile' : ''}`}
-                  onClick={() => handleToggleWithHaptics(item.id)}
-                >
-                  <span className="tile-emoji">
-                    <ItemIcon name={item.name} fallback={item.icon} size={34} />
-                  </span>
-                  <span className="tile-name" style={{ textDecoration: 'line-through' }}>
-                    {item.name}
-                  </span>
-                  <span className="tile-qty">
-                    {item.displayAmount || formatAmount(item.amount, item.unit) || '✓'}
-                  </span>
-                </button>
-              ))}
+              {checkedItems.map((item) => {
+                const qtyText = keepUnitsTogether(
+                  item.displayAmount || formatAmount(item.amount, item.unit) || '✓'
+                )
+                const checkedMetaLines = formatShoppingItemMetaLines(item)
+                  .filter((l) => l.kind !== 'source')
+                  .slice(0, 2)
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`bring-tile checked ${storeMode ? 'store-tile' : ''}`}
+                    onClick={() => handleToggleWithHaptics(item.id)}
+                  >
+                    <span className="tile-emoji">
+                      <ItemIcon name={item.name} fallback={item.icon} size={34} />
+                    </span>
+                    <span className="tile-name" style={{ textDecoration: 'line-through' }}>
+                      {item.name}
+                    </span>
+                    <span className="tile-qty">{qtyText}</span>
+                    {checkedMetaLines.length > 0 && (
+                      <span className="tile-pack-hint-stack">
+                        {checkedMetaLines.map((line, idx) => (
+                          <span
+                            key={`${line.kind}-${idx}`}
+                            className={`tile-hint-line ${line.kind === 'surplus' ? 'is-surplus' : ''}`}
+                          >
+                            {line.text}
+                          </span>
+                        ))}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
             </div>
           ) : (
             <div className={`compact-list ${storeMode ? 'store-mode' : ''}`}>
-              {checkedItems.map((item) => (
-                <div
-                  key={item.id}
-                  className={`compact-row checked ${storeMode ? 'store-row' : ''}`}
-                  onClick={() => handleToggleWithHaptics(item.id)}
-                >
-                  <button type="button" className="compact-check" aria-label="Wieder öffnen">
-                    <Check size={13} />
-                  </button>
-                  <ItemIcon name={item.name} fallback={item.icon} size={24} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontWeight: 600,
-                        fontSize: '0.9rem',
-                        textDecoration: 'line-through',
-                      }}
-                    >
-                      {item.name}
+              {checkedItems.map((item) => {
+                const qtyText = keepUnitsTogether(
+                  item.displayAmount || formatAmount(item.amount, item.unit)
+                )
+                const checkedMetaLines = formatShoppingItemMetaLines(item)
+                return (
+                  <div
+                    key={item.id}
+                    className={`compact-row checked ${storeMode ? 'store-row' : ''}`}
+                    onClick={() => handleToggleWithHaptics(item.id)}
+                  >
+                    <button type="button" className="compact-check" aria-label="Wieder öffnen">
+                      <Check size={13} />
+                    </button>
+                    <ItemIcon name={item.name} fallback={item.icon} size={24} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontWeight: 600,
+                          fontSize: '0.9rem',
+                          textDecoration: 'line-through',
+                        }}
+                      >
+                        {item.name}
+                      </div>
+                      {checkedMetaLines.length > 0 && (
+                        <div className="compact-meta-stack">
+                          {checkedMetaLines.map((line, idx) => (
+                            <span
+                              key={`${line.kind}-${idx}`}
+                              className={`compact-meta-line ${line.kind === 'surplus' ? 'is-surplus' : ''}`}
+                            >
+                              {line.text}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
+                    {qtyText && (
+                      <span
+                        className="compact-row-qty"
+                        style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}
+                      >
+                        {qtyText}
+                      </span>
+                    )}
                   </div>
-                  <span style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
-                    {item.displayAmount || formatAmount(item.amount, item.unit)}
-                  </span>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Bell,
@@ -26,7 +26,9 @@ import { downloadBackupFile } from '../utils/exportShare'
 import { testGeminiApiKey } from '../utils/gemini'
 import { createId } from '../utils/id'
 import {
+  checkActiveWebPushSubscription,
   getNotificationPermission,
+  getPushDiagnostics,
   notificationsSupported,
   requestNotificationPermission,
   sendLocalNotification,
@@ -109,24 +111,44 @@ export function HouseholdHub({
     message: string
   } | null>(null)
   const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission())
+  const [hasWebPushSub, setHasWebPushSub] = useState(false)
+  const pushDiag = getPushDiagnostics()
   const backupFileRef = useRef<HTMLInputElement | null>(null)
 
   const currentMemberName =
     state.household.members.find((m) => m.id === currentMemberId)?.name ?? 'Mitglied'
 
+  useEffect(() => {
+    if (notifPerm !== 'granted') return
+    void checkActiveWebPushSubscription().then(setHasWebPushSub)
+  }, [notifPerm])
+
   const handleEnableNotifications = async () => {
     const res = await requestNotificationPermission(state.household.code, currentMemberName)
     setNotifPerm(res)
     if (res === 'granted') {
+      const subscribed = await checkActiveWebPushSubscription()
+      setHasWebPushSub(subscribed)
       sendLocalNotification(
         '🔔 Speisekorb Mitteilungen aktiv',
-        'Du wirst informiert, wenn jemand im Haushalt einkaufen geht oder dein Koch-Timer fertig ist.',
+        subscribed
+          ? 'Hintergrund-Push ist aktiv — du erhältst Familien-Nachrichten auch bei geschlossener App.'
+          : 'App-Mitteilungen aktiv (z. B. beim Öffnen der App & für Koch-Timer).',
         { tag: 'speisekorb-welcome' }
       )
-      onNotifyToast('Mitteilungen aktiviert')
+      onNotifyToast(subscribed ? 'Push-Mitteilungen aktiv ✓' : 'App-Mitteilungen aktiviert')
     } else if (res === 'denied') {
       onNotifyToast('Mitteilungen in den Browser-/Handy-Einstellungen gesperrt')
     }
+  }
+
+  const handleTestNotification = () => {
+    const ok = sendLocalNotification(
+      `💬 ${currentMemberName} (Test)`,
+      '🏬 Bin gerade im Laden — brauchst du noch spontan etwas?',
+      { tag: `speisekorb-test-${Date.now()}` }
+    )
+    onNotifyToast(ok ? 'Test-Mitteilung gesendet!' : 'Bitte erst Mitteilungen aktivieren')
   }
 
   const handleShareInvite = async () => {
@@ -446,14 +468,30 @@ export function HouseholdHub({
                 </button>
               )}
               {notificationsSupported() && (
-                <button
-                  type="button"
-                  className={`btn ${notifPerm === 'granted' ? 'btn-sage' : 'btn-secondary'} btn-sm`}
-                  onClick={handleEnableNotifications}
-                >
-                  <Bell size={14} />
-                  {notifPerm === 'granted' ? 'Mitteilungen aktiv ✓' : 'Mitteilungen aktivieren'}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className={`btn ${notifPerm === 'granted' ? 'btn-sage' : 'btn-secondary'} btn-sm`}
+                    onClick={handleEnableNotifications}
+                  >
+                    <Bell size={14} />
+                    {notifPerm === 'granted'
+                      ? hasWebPushSub
+                        ? 'Push aktiv ✓'
+                        : 'Mitteilungen aktiv ✓'
+                      : 'Mitteilungen aktivieren'}
+                  </button>
+                  {notifPerm === 'granted' && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleTestNotification}
+                      title="Sendet sofort eine Beispiel-Mitteilung auf dieses Gerät"
+                    >
+                      Test
+                    </button>
+                  )}
+                </>
               )}
               <button
                 type="button"
@@ -499,6 +537,25 @@ export function HouseholdHub({
               </button>
             </div>
           </div>
+
+          {notifPerm === 'granted' && (!hasWebPushSub || pushDiag.isIos) && (
+            <p className="muted-note" style={{ margin: 0, lineHeight: 1.45 }}>
+              {!hasWebPushSub && (
+                <>
+                  <strong>Hinweis Push:</strong> Mitteilungen erscheinen aktuell beim Öffnen der App
+                  (für echte Hintergrund-Pushs bei geschlossener App muss einmalig VAPID +{' '}
+                  <code>household-push</code> eingerichtet sein).{' '}
+                </>
+              )}
+              {pushDiag.isIos && (
+                <>
+                  <strong>iPhone-Tipp:</strong> Wenn auf dem Sperrbildschirm nur „Mitteilung“ steht,
+                  unter <em>Einstellungen → Mitteilungen → Speisekorb → Vorschauen zeigen</em> auf{' '}
+                  <strong>Immer</strong> stellen.
+                </>
+              )}
+            </p>
+          )}
         </div>
       </div>
 

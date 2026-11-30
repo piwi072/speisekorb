@@ -1319,6 +1319,13 @@
 .banner-ping {
   background: var(--terracotta-soft);
   border: 1px solid rgba(216, 82, 58, 0.28);
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.banner-ping .banner-text {
+  flex: 1;
+  min-width: 0;
 }
 
 .ping-preset-btn {
@@ -1584,6 +1591,157 @@
   border-radius: 8px;
   object-fit: contain;
 }
+
+/* Clean Stacked Recipe / Rest / Vorrat Meta Lines & Non-Breaking Quantities */
+.tile-pack-hint-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  margin-top: 2px;
+}
+
+.tile-hint-line {
+  display: block;
+  max-width: 100%;
+  font-size: 0.63rem;
+  line-height: 1.22;
+  opacity: 0.92;
+  text-align: center;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.tile-hint-line.is-surplus {
+  opacity: 0.86;
+  font-weight: 600;
+}
+
+.compact-meta-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 3px;
+}
+
+.compact-meta-line {
+  display: block;
+  font-size: 0.77rem;
+  line-height: 1.28;
+  color: var(--ink-muted);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.compact-meta-line.is-surplus {
+  color: var(--sage);
+  font-weight: 600;
+}
+
+.compact-row.checked .compact-meta-line.is-surplus {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+.compact-row-qty {
+  font-weight: 700;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Instagram / Video Recipe Flow */
+.btn-instagram {
+  background: linear-gradient(135deg, #c13584, #e1306c 55%, #f56040);
+  color: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: 0 2px 8px rgba(225, 48, 108, 0.24);
+}
+
+.btn-instagram:hover {
+  filter: brightness(1.06);
+}
+
+.btn-instagram:disabled {
+  opacity: 0.48;
+  filter: none;
+  box-shadow: none;
+}
+
+.tier-tag.instagram-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(225, 48, 108, 0.12);
+  color: #c13584;
+  border-color: rgba(225, 48, 108, 0.26);
+}
+
+[data-theme='dark'] .tier-tag.instagram-tag {
+  background: rgba(225, 48, 108, 0.2);
+  color: #ff8fb8;
+  border-color: rgba(255, 143, 184, 0.3);
+}
+
+.source-link-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  text-decoration: none;
+  font-size: 0.88rem;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.source-link-cta:hover {
+  filter: brightness(0.98);
+}
+
+.source-link-cta.instagram {
+  background: linear-gradient(135deg, rgba(193, 53, 132, 0.12), rgba(245, 96, 64, 0.12));
+  border-color: rgba(225, 48, 108, 0.34);
+  color: #b82572;
+}
+
+[data-theme='dark'] .source-link-cta.instagram {
+  background: linear-gradient(135deg, rgba(193, 53, 132, 0.24), rgba(245, 96, 64, 0.2));
+  border-color: rgba(255, 143, 184, 0.35);
+  color: #ff9bc0;
+}
+
+.source-link-host {
+  font-size: 0.74rem;
+  font-weight: 600;
+  opacity: 0.75;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.instagram-card-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+}
+
+.instagram-card-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.88rem;
+  color: var(--ink-primary);
+}
+
 
 
 

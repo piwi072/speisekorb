@@ -16,7 +16,11 @@ import { WeekPlanner } from './components/WeekPlanner'
 import { useOverlayBackGuard } from './hooks/useEscapeClose'
 import { useSpeisekorbStore } from './store/useSpeisekorbStore'
 import type { MealSlot, PlannedMeal, Recipe, TabId } from './types'
-import { getActiveReminderNow } from './utils/notifications'
+import {
+  dismissReminderForToday,
+  getActiveReminderNow,
+  isReminderDismissedToday,
+} from './utils/notifications'
 import { getJoinParamsFromUrl, loadActiveTab, saveActiveTab } from './utils/sync'
 
 const DishDetailSheet = lazy(() =>
@@ -99,6 +103,7 @@ export function App() {
     open: boolean
     recipe: Recipe | null
     shareDraft?: SharedRecipePayload | null
+    initialTab?: 'edit' | 'instagram' | 'url' | 'text' | 'photo'
   }>(() => {
     const params = getJoinParamsFromUrl()
     if (params.shareUrl || params.shareText || params.shareTitle) {
@@ -146,7 +151,10 @@ export function App() {
   const activeReminder =
     openShoppingCount > 0 ? getActiveReminderNow(store.state.reminders) : null
   const showReminderBanner = Boolean(
-    activeReminder && activeReminder.id !== dismissedReminderId && activeTab !== 'shopping'
+    activeReminder &&
+      activeReminder.id !== dismissedReminderId &&
+      !isReminderDismissedToday(activeReminder.id) &&
+      activeTab !== 'shopping'
   )
 
   return (
@@ -185,11 +193,14 @@ export function App() {
               <button
                 type="button"
                 className="btn btn-ghost btn-icon"
-                style={{ width: 28, height: 28 }}
+                style={{ width: 30, height: 30, flexShrink: 0 }}
                 aria-label="Erinnerung ausblenden"
-                onClick={() => setDismissedReminderId(activeReminder.id)}
+                onClick={() => {
+                  dismissReminderForToday(activeReminder.id)
+                  setDismissedReminderId(activeReminder.id)
+                }}
               >
-                <X size={14} />
+                <X size={15} />
               </button>
             </div>
           </div>
@@ -299,6 +310,14 @@ export function App() {
             onToggleVote={store.toggleVote}
             onToggleFavorite={store.toggleFavorite}
             onOpenNewRecipe={() => setEditorTarget({ open: true, recipe: null, shareDraft: null })}
+            onOpenInstagramRecipe={() =>
+              setEditorTarget({
+                open: true,
+                recipe: null,
+                shareDraft: null,
+                initialTab: 'instagram',
+              })
+            }
             onJumpToShopping={() => switchMainTab('shopping')}
           />
         )}
@@ -538,6 +557,7 @@ export function App() {
           <RecipeEditorModal
             initialRecipe={editorTarget.recipe}
             initialShareDraft={editorTarget.shareDraft}
+            initialTab={editorTarget.initialTab}
             householdCode={store.state.household.code}
             geminiApiKey={store.effectiveGeminiKey}
             onClose={() => setEditorTarget({ open: false, recipe: null, shareDraft: null })}

@@ -18,7 +18,11 @@ import type {
 import { createId } from '../utils/id'
 import { buildSyncedShoppingList, formatAmount, normalizeKey } from '../utils/ingredients'
 import { parseBackupJson } from '../utils/migrate'
-import { sendLocalNotification, triggerHouseholdWebPush } from '../utils/notifications'
+import {
+  sendLocalNotification,
+  subscribeDeviceForWebPush,
+  triggerHouseholdWebPush,
+} from '../utils/notifications'
 import { parseQuickAddEntries } from '../utils/smartItemMeta'
 import {
   getJoinParamsFromUrl,
@@ -217,6 +221,13 @@ export function useSpeisekorbStore() {
   useEffect(() => {
     currentMemberNameRef.current = currentMember.name
   }, [currentMember.name])
+
+  // Keep Web Push subscription linked to the active household & member name whenever permission is granted
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return
+    if (Notification.permission !== 'granted') return
+    void subscribeDeviceForWebPush(state.household.code, currentMember.name)
+  }, [state.household.code, currentMember.name])
 
   const showToast = useCallback((message: string, canUndo = false) => {
     setToast({ message, canUndo })
@@ -1095,6 +1106,7 @@ export function useSpeisekorbStore() {
         senderName: currentMember.name,
         title: `💬 ${currentMember.name}`,
         body: clean,
+        tag: `speisekorb-ping-${pingId}`,
         url: './?tab=shopping',
       })
       showToast('Nachricht an die Familie gesendet!')
@@ -1156,6 +1168,7 @@ export function useSpeisekorbStore() {
           openCount > 0
             ? `${openCount} Artikel offen — braucht noch jemand was?`
             : 'Braucht noch jemand was? Schnell in Speisekorb ergänzen!',
+        tag: 'speisekorb-shopper',
         url: './?tab=shopping',
       })
     }

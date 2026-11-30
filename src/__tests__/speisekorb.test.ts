@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { STORE_LABELS, SUPERMARKETS } from '../data/catalog'
 import { createInitialState } from '../data/defaultState'
 import { updatePantryWithTimestamps } from '../store/pantryHelpers'
 import {
@@ -29,8 +30,10 @@ import { GEMINI_MODELS, sanitizeGeminiRecipe } from '../utils/gemini'
 import { computeCropDrawRect } from '../utils/image'
 import {
   buildSyncedShoppingList,
+  formatShoppingItemMetaLines,
   getCatalogItemByNormKey,
   inferItemMeta,
+  keepUnitsTogether,
   lookupCatalogItem,
   normalizeKey,
 } from '../utils/ingredients'
@@ -41,8 +44,16 @@ import {
 } from '../utils/kitchenMatcher'
 import { mergeAppStates, mergedDiffersFromRemote } from '../utils/merge'
 import { migrateAppState, parseBackupJson, serializeBackup } from '../utils/migrate'
+import { dismissPingId, loadDismissedPingIds } from '../utils/notifications'
 import { sanitizeReceiptExtraction } from '../utils/receipt'
-import { extractRecipeFromJsonLd, parseIngredientLine, parseRecipeFromText } from '../utils/recipeImport'
+import {
+  detectSocialRecipeSource,
+  extractRecipeFromJsonLd,
+  normalizeRecipeUrl,
+  parseIngredientLine,
+  parseQuickIngredientsInput,
+  parseRecipeFromText,
+} from '../utils/recipeImport'
 import { parseQuickAddEntries } from '../utils/smartItemMeta'
 import {
   generateHouseholdCode,
@@ -1545,6 +1556,79 @@ describe('Speisekorb v3.3 — Bring!-Parity (Barcode Wallet, Companions, Custom 
       outHeight: 720,
     })
     expect(clamped).toEqual({ dx: 0, dy: 0, dw: 720, dh: 720 })
+  })
+
+  it('keeps shopping quantities unbroken, splits Rest/Vorrat onto dedicated lines, labels dm cleanly, detects Instagram URLs, and persists dismissed pings', () => {
+    // 1. Clean "dm" market label without "Drogerie"
+    expect(STORE_LABELS.drogerie.label).toBe('dm')
+    expect(SUPERMARKETS.dm.label).toBe('dm')
+
+    // 2. Non-breaking spaces keep quantity + unit pairs together
+    expect(keepUnitsTogether('375 g Rezepte')).toBe('375\u00A0g Rezepte')
+    expect(keepUnitsTogether('~125 g Rest für Alltag')).toBe('~125\u00A0g Rest für Alltag')
+    expect(keepUnitsTogether('1 Pack. · +2 Stk')).toBe('1\u00A0Pack. · +2\u00A0Stk')
+
+    // 3. Recipe amount, Rest/Vorrat info, specification, and recipe names each get their own line
+    const lines = formatShoppingItemMetaLines({
+      packHint: '375 g Rezepte · ~125 g Rest für Alltag',
+      specification: 'Süßrahm',
+      sourceRecipes: ['Spaghetti Bolognese', 'Kartoffelpüree'],
+    })
+    expect(lines).toEqual([
+      { kind: 'recipe', text: '375\u00A0g Rezepte' },
+      { kind: 'surplus', text: '~125\u00A0g Rest für Alltag' },
+      { kind: 'note', text: 'Süßrahm' },
+      { kind: 'source', text: 'Spaghetti Bolognese, Kartoffelpüree' },
+    ])
+
+    const pantryLines = formatShoppingItemMetaLines({
+      packHint: '1 Glas/Pack. reicht auf Vorrat',
+      specification: undefined,
+      sourceRecipes: ['Chili con Carne'],
+    })
+    expect(pantryLines[0]).toEqual({
+      kind: 'surplus',
+      text: '1\u00A0Glas/Pack. reicht auf Vorrat',
+    })
+
+    // 4. Instagram / TikTok URL extraction, detection, and quick ingredient list parsing
+    expect(
+      normalizeRecipeUrl('Schau dir dieses Reel an https://www.instagram.com/reel/C8xyz123/?igsh=abc!')
+    ).toBe('https://www.instagram.com/reel/C8xyz123/?igsh=abc')
+    expect(normalizeRecipeUrl('instagram.com/p/ABC123/')).toBe('https://instagram.com/p/ABC123/')
+    expect(detectSocialRecipeSource('https://www.instagram.com/reel/C8xyz123/')).toBe('instagram')
+    expect(detectSocialRecipeSource('https://vm.tiktok.com/ZGe123/')).toBe('tiktok')
+    expect(detectSocialRecipeSource('https://www.chefkoch.de/rezepte/123')).toBeNull()
+
+    const quickIngs = parseQuickIngredientsInput('500 g Gnocchi, 200 g Feta\nBabyspinat, 1 Zwiebel')
+    expect(quickIngs.map((i) => `${i.amount} ${i.unit} ${i.name}`)).toEqual([
+      '500 g Gnocchi',
+      '200 g Feta',
+      '200 g Babyspinat',
+      '1 Stk Zwiebel',
+    ])
+
+    // 5. Dismissing a household ping persists across remounts in localStorage
+    const storeMap = new Map<string, string>()
+    const origStorage = globalThis.localStorage
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => storeMap.get(k) ?? null,
+        setItem: (k: string, v: string) => storeMap.set(k, v),
+        removeItem: (k: string) => storeMap.delete(k),
+      },
+    })
+    try {
+      expect(loadDismissedPingIds()).toEqual([])
+      dismissPingId('ping-42')
+      expect(loadDismissedPingIds()).toContain('ping-42')
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: origStorage,
+      })
+    }
   })
 })
 

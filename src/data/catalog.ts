@@ -23,7 +23,7 @@ export const CATEGORIES: Record<CategoryId, CategoryMeta> = {
 
 export const STORE_LABELS: Record<StoreType, { label: string; emoji: string }> = {
   supermarket: { label: 'Supermarkt', emoji: '🛒' },
-  drogerie: { label: 'Drogerie / dm', emoji: '🧴' },
+  drogerie: { label: 'dm', emoji: '🧴' },
   bakery: { label: 'Bäcker', emoji: '🥐' },
 }
 
@@ -61,7 +61,7 @@ export const SUPERMARKETS: Record<SupermarketId, SupermarketMeta> = {
   },
   dm: {
     id: 'dm',
-    label: 'dm / Drogerie',
+    label: 'dm',
     aisleOrder: ['household', 'drinks', 'pantry', 'spices', 'canned', 'bakery', 'dairy', 'produce', 'meat', 'frozen'],
   },
   custom: {
@@ -516,7 +516,7 @@ export const DEFAULT_BASIC_COLLECTIONS: BasicCollection[] = [
   },
   {
     id: 'col-household',
-    name: 'Haushalt & Drogerie',
+    name: 'Haushalt & dm',
     description: 'Küche & Bad mit einem Tipp auffüllen',
     emoji: '🧽',
     items: [

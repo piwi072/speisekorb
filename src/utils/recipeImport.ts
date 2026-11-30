@@ -2,6 +2,11 @@ import type { BudgetTier, IngredientSpec, NutritionLabel, RecipeNutrition, Unit 
 import { extractRecipeWithGemini } from './gemini'
 import { inferItemMeta, isExactCatalogMatch, lookupCatalogItem } from './ingredients'
 import { getSupabaseConfig } from './sync'
+import {
+  extractVideoKeyframes,
+  MAX_INLINE_VIDEO_BYTES,
+  readFileAsDataUrl,
+} from './video'
 
 const UNIT_ALIASES: Array<[RegExp, Unit]> = [
   [/^(kg|kilogramm|kilo)\b\.?/i, 'kg'],
@@ -574,13 +579,120 @@ function htmlToReadableText(html: string): string {
     .trim()
 }
 
+export type SocialRecipeSource = 'instagram' | 'tiktok' | 'youtube'
+
+/**
+ * Extracts and normalizes a URL even if the user pasted a full Instagram/TikTok share snippet
+ * (e.g. "Schau dir dieses Reel an https://www.instagram.com/reel/ABC123/") or omitted "https://".
+ */
+export function normalizeRecipeUrl(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const embedded = trimmed.match(/https?:\/\/[^\s<>"]+/)
+  if (embedded) {
+    return embedded[0].replace(/[),.;!?]+$/, '')
+  }
+  if (/^(?:www\.)?(?:instagram\.com|instagr\.am|tiktok\.com|vm\.tiktok\.com|youtu\.be|youtube\.com)\//i.test(trimmed)) {
+    return `https://${trimmed.replace(/^\/+/, '')}`
+  }
+  return trimmed
+}
+
+/**
+ * Detects whether a recipe URL points to Instagram, TikTok, or YouTube Shorts/Video.
+ */
+export function detectSocialRecipeSource(rawUrl?: string): SocialRecipeSource | null {
+  if (!rawUrl) return null
+  const normalized = normalizeRecipeUrl(rawUrl)
+  if (!/^https?:\/\//i.test(normalized)) return null
+  try {
+    const host = new URL(normalized).hostname.toLowerCase().replace(/^www\./, '')
+    if (host === 'instagram.com' || host.endsWith('.instagram.com') || host === 'instagr.am') {
+      return 'instagram'
+    }
+    if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
+      return 'tiktok'
+    }
+    if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
+      return 'youtube'
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+/**
+ * Parses a quick comma- or newline-separated ingredient list (e.g. "500g Gnocchi, 200g Frischkäse, Babyspinat")
+ * into structured IngredientSpecs for fast Instagram recipe entry.
+ */
+export function parseQuickIngredientsInput(raw: string): IngredientSpec[] {
+  const tokens = raw
+    .split(/\r?\n|[,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+
+  const seen = new Set<string>()
+  const out: IngredientSpec[] = []
+
+  for (const token of tokens) {
+    const cleanToken = token.replace(/^[-•*·\s]+/, '').trim()
+    if (!cleanToken) continue
+
+    const hasExplicitQty =
+      /^(?:ca\.?\s+)?(?:\d|[½¼¾⅓⅔]|etwas\b|ein\s+wenig\b|ein\s+schuss\b|eine\s+prise\b)/i.test(
+        cleanToken
+      )
+
+    if (hasExplicitQty) {
+      const parsed = parseIngredientLine(cleanToken)
+      if (parsed) {
+        const sig = `${parsed.name.toLowerCase()}|${parsed.amount}|${parsed.unit}`
+        if (!seen.has(sig)) {
+          seen.add(sig)
+          out.push(parsed)
+        }
+        continue
+      }
+    }
+
+    if (cleanToken.length >= 2 && cleanToken.length <= 60) {
+      const meta = inferItemMeta(cleanToken)
+      const displayName =
+        meta.catalog && isExactCatalogMatch(cleanToken, meta.catalog)
+          ? meta.catalog.name
+          : cleanToken.charAt(0).toUpperCase() + cleanToken.slice(1)
+      const sig = `${displayName.toLowerCase()}|${meta.defaultAmount}|${meta.defaultUnit}`
+      if (!seen.has(sig)) {
+        seen.add(sig)
+        out.push({
+          name: displayName,
+          amount: meta.defaultAmount,
+          unit: meta.defaultUnit,
+          category: meta.category,
+        })
+      }
+    }
+  }
+
+  return out
+}
+
 export async function importRecipeFromUrl(
   url: string,
   options: { apiKey?: string } = {}
 ): Promise<ImportedRecipeDraft> {
-  const cleanUrl = url.trim()
+  const cleanUrl = normalizeRecipeUrl(url)
   if (!/^https?:\/\//i.test(cleanUrl)) {
     throw new Error('Bitte gib eine gültige URL ein (beginnend mit https://).')
+  }
+
+  const socialSource = detectSocialRecipeSource(cleanUrl)
+  if (socialSource === 'instagram' || socialSource === 'tiktok') {
+    const label = socialSource === 'instagram' ? 'Instagram' : 'TikTok'
+    throw new Error(
+      `${label} blockiert das automatische Auslesen von Links. Nutze einfach den Tab „Instagram“ — dort speicherst du den klickbaren Link direkt oder wandelst ein Reel-Video / Screenshots mit KI um!`
+    )
   }
 
   const apiKey = options.apiKey?.trim() || ''
@@ -649,7 +761,7 @@ export async function importRecipeFromUrl(
     }
   }
 
-  // 3. Clean Markdown reader (works even on JS-rendered pages, Instagram/blogs, etc.)
+  // 3. Clean Markdown reader (works even on JS-rendered pages, blogs, etc.)
   let pageText = ''
   try {
     const readerRes = await fetchWithTimeout(`https://r.jina.ai/${cleanUrl}`, 8500)
@@ -696,12 +808,17 @@ export async function importRecipeFromUrl(
 
 export async function importRecipeFromTextSmart(
   rawText: string,
-  apiKey?: string
+  apiKey?: string,
+  sourceUrl?: string
 ): Promise<ImportedRecipeDraft> {
   const cleanKey = apiKey?.trim() || ''
+  const cleanUrl = sourceUrl ? normalizeRecipeUrl(sourceUrl) : undefined
   if (cleanKey && rawText.trim().length >= 20) {
     try {
-      const aiDraft = await extractRecipeWithGemini(cleanKey, { text: rawText })
+      const aiDraft = await extractRecipeWithGemini(cleanKey, {
+        text: rawText,
+        sourceUrl: cleanUrl,
+      })
       if (aiDraft.ingredients.length > 0) {
         return { ...aiDraft, usedAi: true }
       }
@@ -709,12 +826,14 @@ export async function importRecipeFromTextSmart(
       // Seamless fallback to instant local parser
     }
   }
-  return parseRecipeFromText(rawText)
+  const parsed = parseRecipeFromText(rawText)
+  return cleanUrl ? { ...parsed, sourceUrl: cleanUrl } : parsed
 }
 
 export async function importRecipeFromImage(
   imageDataUrl: string,
-  apiKey: string
+  apiKey: string,
+  opts?: { sourceUrl?: string; captionText?: string }
 ): Promise<ImportedRecipeDraft> {
   const cleanKey = apiKey.trim()
   if (!cleanKey) {
@@ -722,6 +841,78 @@ export async function importRecipeFromImage(
       'Für den Foto-/Screenshot-Import bitte einmal den kostenlosen Google AI Studio API-Key unter Haushalt → Einrichtung & Admin eintragen.'
     )
   }
-  const aiDraft = await extractRecipeWithGemini(cleanKey, { imageDataUrl })
+  const aiDraft = await extractRecipeWithGemini(cleanKey, {
+    imageDataUrl,
+    text: opts?.captionText,
+    sourceUrl: opts?.sourceUrl ? normalizeRecipeUrl(opts.sourceUrl) : undefined,
+  })
+  return { ...aiDraft, usedAi: true }
+}
+
+export async function importRecipeFromImages(
+  imageDataUrls: string[],
+  apiKey: string,
+  opts?: { sourceUrl?: string; captionText?: string }
+): Promise<ImportedRecipeDraft> {
+  const cleanKey = apiKey.trim()
+  if (!cleanKey) {
+    throw new Error(
+      'Für die KI-Auswertung von Screenshots bitte einmal den kostenlosen Google AI Studio API-Key unter Haushalt → Einrichtung & Admin eintragen.'
+    )
+  }
+  const aiDraft = await extractRecipeWithGemini(cleanKey, {
+    imageDataUrls,
+    text: opts?.captionText,
+    sourceUrl: opts?.sourceUrl ? normalizeRecipeUrl(opts.sourceUrl) : undefined,
+  })
+  return { ...aiDraft, usedAi: true }
+}
+
+/**
+ * Converts an uploaded Instagram Reel, TikTok clip, or phone screen recording into a structured
+ * German recipe using Gemini Flash:
+ * - Videos <= 12 MB are sent directly (Gemini hears spoken voiceover + sees all text overlays!)
+ * - Larger videos (or if direct inline video fails) automatically extract 8 crisp keyframes on-device.
+ */
+export async function importRecipeFromVideo(
+  file: File,
+  apiKey: string,
+  opts?: { sourceUrl?: string; captionText?: string }
+): Promise<ImportedRecipeDraft> {
+  const cleanKey = apiKey.trim()
+  if (!cleanKey) {
+    throw new Error(
+      'Um ein Instagram-Video mit KI in ein Rezept umzuwandeln, hinterlege bitte einmal deinen kostenlosen Google AI Studio API-Key unter Haushalt → Einrichtung & Admin.'
+    )
+  }
+
+  const cleanUrl = opts?.sourceUrl ? normalizeRecipeUrl(opts.sourceUrl) : undefined
+
+  if (file.size <= MAX_INLINE_VIDEO_BYTES) {
+    try {
+      const videoDataUrl = await readFileAsDataUrl(file)
+      const aiDraft = await extractRecipeWithGemini(cleanKey, {
+        videoDataUrl,
+        text: opts?.captionText,
+        sourceUrl: cleanUrl,
+      })
+      return { ...aiDraft, usedAi: true }
+    } catch (err) {
+      // If auth failed, rethrow immediately; otherwise fall back cleanly to extracted keyframes
+      if (err instanceof Error && /API-Key/i.test(err.message)) {
+        throw err
+      }
+    }
+  }
+
+  const frames = await extractVideoKeyframes(file, 8, 768)
+  if (frames.length === 0) {
+    throw new Error('Aus dem Video konnten keine Einzelbilder gelesen werden.')
+  }
+  const aiDraft = await extractRecipeWithGemini(cleanKey, {
+    imageDataUrls: frames,
+    text: opts?.captionText,
+    sourceUrl: cleanUrl,
+  })
   return { ...aiDraft, usedAi: true }
 }

@@ -536,3 +536,61 @@ export function buildSyncedShoppingList(
 
   return [...Array.from(resultByKey.values()), ...customListItems, ...tombstones]
 }
+
+export interface ShoppingItemMetaLine {
+  kind: 'recipe' | 'surplus' | 'note' | 'source'
+  text: string
+}
+
+const QTY_UNIT_SPACE_RE =
+  /([~+]?\d+(?:[.,]\d+)?)\s+(kg|g|ml|l|Stk\.?|Pack\.?|Becher|Dose|Dosen|Bund|EL|TL|Scheiben|Prise|Glas\/Pack\.?|Glas|Gläser)\b/gi
+
+/**
+ * Replaces breaking spaces inside quantity+unit pairs (e.g. "375 g", "~125 g", "1 Pack.")
+ * with non-breaking spaces (\u00A0) so quantities never tear apart across two lines on narrow phones.
+ */
+export function keepUnitsTogether(text: string): string {
+  return text.replace(QTY_UNIT_SPACE_RE, '$1\u00A0$2')
+}
+
+/**
+ * Splits a shopping item's packHint, specification, and recipe sources into clean individual
+ * lines so recipe requirements, Rest/Vorrat notes, and dish names each appear on their own line.
+ */
+export function formatShoppingItemMetaLines(
+  item: Pick<ShoppingItem, 'packHint' | 'specification' | 'sourceRecipes'>
+): ShoppingItemMetaLine[] {
+  const lines: ShoppingItemMetaLine[] = []
+  const seen = new Set<string>()
+
+  const pushLine = (kind: ShoppingItemMetaLine['kind'], raw: string) => {
+    const cleaned = raw.trim()
+    if (!cleaned) return
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    lines.push({ kind, text: keepUnitsTogether(cleaned) })
+  }
+
+  if (item.packHint) {
+    const parts = item.packHint
+      .split(/\s*[·—]\s*/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+    for (const part of parts) {
+      const isSurplus = /rest|vorrat|kühlschrank|reicht/i.test(part)
+      pushLine(isSurplus ? 'surplus' : 'recipe', part)
+    }
+  }
+
+  if (item.specification?.trim()) {
+    pushLine('note', item.specification.trim())
+  }
+
+  if (item.sourceRecipes && item.sourceRecipes.length > 0) {
+    pushLine('source', item.sourceRecipes.join(', '))
+  }
+
+  return lines
+}
+

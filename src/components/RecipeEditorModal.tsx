@@ -1,5 +1,20 @@
 import { useRef, useState } from 'react'
-import { Camera, Download, FileText, Globe, Plus, Sparkles, Trash2, X } from 'lucide-react'
+import {
+  Camera,
+  Check,
+  Download,
+  ExternalLink,
+  FileText,
+  Film,
+  Globe,
+  Image as ImageIcon,
+  Link2,
+  Plus,
+  Sparkles,
+  Trash2,
+  Video,
+  X,
+} from 'lucide-react'
 import { CATEGORIES } from '../data/catalog'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import type {
@@ -15,9 +30,14 @@ import { createId } from '../utils/id'
 import { inferItemMeta } from '../utils/ingredients'
 import { compressImageFile } from '../utils/image'
 import {
+  detectSocialRecipeSource,
   importRecipeFromImage,
+  importRecipeFromImages,
   importRecipeFromTextSmart,
   importRecipeFromUrl,
+  importRecipeFromVideo,
+  normalizeRecipeUrl,
+  parseQuickIngredientsInput,
   type ImportedRecipeDraft,
 } from '../utils/recipeImport'
 import { DISH_ART_PRESETS, inferDishArtId, type DishArtId } from '../utils/dishArt'
@@ -32,9 +52,12 @@ export interface SharedRecipePayload {
   url?: string
 }
 
+export type RecipeEditorTab = 'edit' | 'instagram' | 'url' | 'text' | 'photo'
+
 interface RecipeEditorModalProps {
   initialRecipe?: Recipe | null
   initialShareDraft?: SharedRecipePayload | null
+  initialTab?: RecipeEditorTab
   householdCode?: string
   geminiApiKey?: string
   onClose: () => void
@@ -82,28 +105,50 @@ const NUTRITION_BADGES: Array<{ id: NutritionLabel; emoji: string }> = [
 ]
 
 function extractSharedUrlAndText(share?: SharedRecipePayload | null): {
-  mode: 'edit' | 'text' | 'url'
+  mode: RecipeEditorTab
   url: string
   text: string
+  titleHint: string
 } {
-  if (!share) return { mode: 'edit', url: '', text: '' }
+  if (!share) return { mode: 'edit', url: '', text: '', titleHint: '' }
+  const titleHint = share.title?.trim() ?? ''
   if (share.url && /^https?:\/\//i.test(share.url)) {
-    return { mode: 'url', url: share.url, text: share.text ?? '' }
+    const cleanUrl = normalizeRecipeUrl(share.url)
+    const social = detectSocialRecipeSource(cleanUrl)
+    return {
+      mode: social === 'instagram' || social === 'tiktok' ? 'instagram' : 'url',
+      url: cleanUrl,
+      text: share.text ?? '',
+      titleHint,
+    }
   }
   const combined = [share.title, share.text].filter(Boolean).join('\n').trim()
   const urlInText = combined.match(/https?:\/\/[^\s]+/i)?.[0]
-  if (urlInText && combined.length < 180) {
-    return { mode: 'url', url: urlInText, text: combined }
+  if (urlInText) {
+    const cleanUrl = normalizeRecipeUrl(urlInText)
+    const social = detectSocialRecipeSource(cleanUrl)
+    if (social === 'instagram' || social === 'tiktok') {
+      return {
+        mode: 'instagram',
+        url: cleanUrl,
+        text: combined.replace(urlInText, '').trim(),
+        titleHint,
+      }
+    }
+    if (combined.length < 180) {
+      return { mode: 'url', url: cleanUrl, text: combined, titleHint }
+    }
   }
   if (combined) {
-    return { mode: 'text', url: '', text: combined }
+    return { mode: 'text', url: '', text: combined, titleHint }
   }
-  return { mode: 'edit', url: '', text: '' }
+  return { mode: 'edit', url: '', text: '', titleHint: '' }
 }
 
 export function RecipeEditorModal({
   initialRecipe,
   initialShareDraft,
+  initialTab,
   householdCode,
   geminiApiKey,
   onClose,
@@ -113,12 +158,21 @@ export function RecipeEditorModal({
   const geminiKey = geminiApiKey !== undefined ? geminiApiKey : loadGeminiApiKey()
   const hasGemini = Boolean(geminiKey)
   const shareInit = extractSharedUrlAndText(initialShareDraft)
-  const [tab, setTab] = useState<'edit' | 'text' | 'url' | 'photo'>(
-    initialRecipe ? 'edit' : shareInit.mode
+  const [tab, setTab] = useState<RecipeEditorTab>(
+    initialRecipe ? 'edit' : initialTab ?? shareInit.mode
   )
   const [importUrl, setImportUrl] = useState(shareInit.url)
   const [importText, setImportText] = useState(shareInit.text)
+  const [socialUrl, setSocialUrl] = useState(shareInit.mode === 'instagram' ? shareInit.url : '')
+  const [socialTitle, setSocialTitle] = useState(
+    shareInit.mode === 'instagram' ? shareInit.titleHint : ''
+  )
+  const [socialIngredientsText, setSocialIngredientsText] = useState('')
+  const [socialCaptionText, setSocialCaptionText] = useState(
+    shareInit.mode === 'instagram' ? shareInit.text : ''
+  )
   const [importLoading, setImportLoading] = useState(false)
+  const [importStatus, setImportStatus] = useState<string | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
   const [importSuccess, setImportSuccess] = useState<string | null>(null)
 
@@ -177,6 +231,8 @@ export function RecipeEditorModal({
 
   const photoInputRef = useRef<HTMLInputElement | null>(null)
   const scanPhotoInputRef = useRef<HTMLInputElement | null>(null)
+  const socialVideoInputRef = useRef<HTMLInputElement | null>(null)
+  const socialShotsInputRef = useRef<HTMLInputElement | null>(null)
 
   const autoArtId = inferDishArtId({
     title: title.trim() || 'Gericht',
@@ -185,6 +241,10 @@ export function RecipeEditorModal({
   })
   const autoArtLabel =
     DISH_ART_PRESETS.find((p) => p.id === autoArtId)?.label ?? 'Teller (Klassisch)'
+
+  const normalizedSocialUrl = normalizeRecipeUrl(socialUrl)
+  const socialUrlValid = /^https?:\/\//i.test(normalizedSocialUrl)
+  const detectedUrlTabSocial = detectSocialRecipeSource(importUrl)
 
   const applyImportedDraft = (draft: ImportedRecipeDraft, fallbackUrl?: string) => {
     setTitle(draft.title)
@@ -211,8 +271,9 @@ export function RecipeEditorModal({
         : [{ name: '', amount: 1, unit: 'Stk', category: 'produce' }]
     )
     setStepsText(draft.steps.join('\n'))
-    if (draft.sourceUrl || fallbackUrl) {
-      setSourceUrl(draft.sourceUrl ?? fallbackUrl ?? '')
+    const resolvedUrl = normalizeRecipeUrl(draft.sourceUrl || fallbackUrl || '')
+    if (resolvedUrl) {
+      setSourceUrl(resolvedUrl)
     }
     setImportSuccess(
       `${draft.usedAi ? '✨ KI hat ' : ''}„${draft.title}“ mit ${draft.ingredients.length} Zutaten ausgelesen — prüfe kurz alles & speichere ab!`
@@ -239,6 +300,7 @@ export function RecipeEditorModal({
     setImportError(null)
     setImportSuccess(null)
     setImportLoading(true)
+    setImportStatus('KI liest Foto aus…')
     try {
       const compressed = await compressImageFile(file, 960, 0.78)
       const draft = await importRecipeFromImage(compressed, geminiKey)
@@ -247,14 +309,176 @@ export function RecipeEditorModal({
       setImportError(err instanceof Error ? err.message : 'Foto-Import fehlgeschlagen.')
     } finally {
       setImportLoading(false)
+      setImportStatus(null)
       e.target.value = ''
     }
+  }
+
+  const handleSocialVideoConvert = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setImportError(null)
+    setImportSuccess(null)
+    setImportLoading(true)
+    setImportStatus('KI analysiert Video, Ton & Einblendungen…')
+    try {
+      const draft = await importRecipeFromVideo(file, geminiKey, {
+        sourceUrl: socialUrlValid ? normalizedSocialUrl : undefined,
+        captionText: socialCaptionText.trim() || socialTitle.trim() || undefined,
+      })
+      if (socialTitle.trim() && (!draft.title || draft.title === 'Importiertes Gericht')) {
+        draft.title = socialTitle.trim()
+      }
+      applyImportedDraft(draft, socialUrlValid ? normalizedSocialUrl : undefined)
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Video-Umwandlung fehlgeschlagen.')
+    } finally {
+      setImportLoading(false)
+      setImportStatus(null)
+      e.target.value = ''
+    }
+  }
+
+  const handleSocialScreenshotsConvert = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []).slice(0, 5)
+    if (files.length === 0) return
+    setImportError(null)
+    setImportSuccess(null)
+    setImportLoading(true)
+    setImportStatus(
+      files.length > 1
+        ? `KI liest ${files.length} Screenshots zusammen aus…`
+        : 'KI liest Screenshot aus…'
+    )
+    try {
+      const compressedList = await Promise.all(
+        files.map((f) => compressImageFile(f, 960, 0.78))
+      )
+      const draft = await importRecipeFromImages(compressedList, geminiKey, {
+        sourceUrl: socialUrlValid ? normalizedSocialUrl : undefined,
+        captionText: socialCaptionText.trim() || socialTitle.trim() || undefined,
+      })
+      if (socialTitle.trim() && (!draft.title || draft.title === 'Importiertes Gericht')) {
+        draft.title = socialTitle.trim()
+      }
+      applyImportedDraft(draft, socialUrlValid ? normalizedSocialUrl : undefined)
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Screenshot-Import fehlgeschlagen.')
+    } finally {
+      setImportLoading(false)
+      setImportStatus(null)
+      e.target.value = ''
+    }
+  }
+
+  const handleSocialCaptionConvert = async () => {
+    const combined = [socialTitle.trim(), socialCaptionText.trim()].filter(Boolean).join('\n')
+    if (!combined) return
+    setImportError(null)
+    setImportSuccess(null)
+    setImportLoading(true)
+    setImportStatus(hasGemini ? 'KI liest Beschreibung aus…' : 'Erkenne Zutaten…')
+    try {
+      const draft = await importRecipeFromTextSmart(
+        combined,
+        geminiKey,
+        socialUrlValid ? normalizedSocialUrl : undefined
+      )
+      if (socialTitle.trim()) {
+        draft.title = socialTitle.trim()
+      }
+      if (draft.ingredients.length === 0) {
+        setImportError('Keine Zutaten erkannt — füge sie einfach oben ins Zutatenfeld ein oder speichere das Rezept direkt mit Link.')
+        return
+      }
+      applyImportedDraft(draft, socialUrlValid ? normalizedSocialUrl : undefined)
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Auslesen fehlgeschlagen.')
+    } finally {
+      setImportLoading(false)
+      setImportStatus(null)
+    }
+  }
+
+  const handleSaveInstagramQuick = (openInEditor: boolean) => {
+    setImportError(null)
+    const cleanTitle = socialTitle.trim()
+    if (!cleanTitle) {
+      setImportError('Bitte gib zuerst einen Namen für das Instagram-Rezept ein.')
+      return
+    }
+    const cleanUrl = normalizedSocialUrl
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+      setImportError('Bitte füge den Instagram- oder Video-Link ein (beginnend mit https://).')
+      return
+    }
+
+    const parsedIngredients = parseQuickIngredientsInput(socialIngredientsText)
+    const sourceKind = detectSocialRecipeSource(cleanUrl)
+    const sourceLabel =
+      sourceKind === 'instagram'
+        ? 'Instagram-Rezept'
+        : sourceKind === 'tiktok'
+          ? 'TikTok-Rezept'
+          : sourceKind === 'youtube'
+            ? 'Video-Rezept'
+            : 'Link-Rezept'
+
+    if (openInEditor) {
+      setTitle(cleanTitle)
+      setSubtitle(
+        parsedIngredients.length > 0
+          ? `${sourceLabel} · ${parsedIngredients.length} Zutaten`
+          : `${sourceLabel} — Original-Video verlinkt`
+      )
+      setSourceUrl(cleanUrl)
+      setIngredients(
+        parsedIngredients.length > 0
+          ? parsedIngredients
+          : [{ name: '', amount: 1, unit: 'Stk', category: 'produce' }]
+      )
+      setStepsText(
+        socialCaptionText.trim() || `Zubereitung direkt im verlinkten ${sourceLabel} ansehen.`
+      )
+      setImportSuccess(`„${cleanTitle}“ vorbereitet — du kannst jetzt Details ergänzen & speichern!`)
+      setTab('edit')
+      return
+    }
+
+    const recipe: Recipe = {
+      id: createId('custom'),
+      title: cleanTitle,
+      subtitle:
+        parsedIngredients.length > 0
+          ? `${sourceLabel} · ${parsedIngredients.length} Zutaten`
+          : `${sourceLabel} — Original-Video verlinkt`,
+      prepMinutes: 25,
+      defaultServings: 4,
+      proteinGrams: 0,
+      tier: 'normal',
+      mealTypes: ['main', 'lunch', 'dinner'],
+      tags: [],
+      ingredients: parsedIngredients,
+      steps: socialCaptionText.trim()
+        ? socialCaptionText
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [`Zubereitung direkt im verlinkten ${sourceLabel} ansehen.`],
+      sourceUrl: cleanUrl,
+      isCustom: true,
+      favorite: false,
+    }
+
+    onSave(recipe)
+    onClose()
   }
 
   const handleTextImport = async () => {
     setImportError(null)
     setImportSuccess(null)
     setImportLoading(true)
+    setImportStatus(hasGemini ? 'KI liest Rezept aus…' : 'Erkenne Zutaten…')
     try {
       const draft = await importRecipeFromTextSmart(importText, geminiKey)
       if (draft.ingredients.length === 0) {
@@ -266,20 +490,34 @@ export function RecipeEditorModal({
       setImportError(err instanceof Error ? err.message : 'Text-Import fehlgeschlagen.')
     } finally {
       setImportLoading(false)
+      setImportStatus(null)
     }
   }
 
   const handleUrlImport = async () => {
     setImportError(null)
     setImportSuccess(null)
+    const normalized = normalizeRecipeUrl(importUrl)
+    const social = detectSocialRecipeSource(normalized)
+    if (social === 'instagram' || social === 'tiktok') {
+      setSocialUrl(normalized)
+      setTab('instagram')
+      setImportSuccess(
+        `${social === 'instagram' ? 'Instagram' : 'TikTok'}-Link übernommen — gib einfach einen Namen ein oder wandle das Video/Screenshots direkt mit KI um!`
+      )
+      return
+    }
+
     setImportLoading(true)
+    setImportStatus('Lese Rezeptseite…')
     try {
-      const draft = await importRecipeFromUrl(importUrl, { apiKey: geminiKey })
-      applyImportedDraft(draft, importUrl)
+      const draft = await importRecipeFromUrl(normalized, { apiKey: geminiKey })
+      applyImportedDraft(draft, normalized)
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Import fehlgeschlagen.')
     } finally {
       setImportLoading(false)
+      setImportStatus(null)
     }
   }
 
@@ -308,6 +546,8 @@ export function RecipeEditorModal({
 
   const handleSubmit = () => {
     const cleanTitle = title.trim()
+    const cleanSourceUrl = normalizeRecipeUrl(sourceUrl)
+    const hasLink = /^https?:\/\//i.test(cleanSourceUrl)
     const validIngredients = ingredients
       .filter((i) => i.name.trim().length > 0)
       .map((i) => ({
@@ -316,8 +556,10 @@ export function RecipeEditorModal({
         amount: Number(i.amount) > 0 ? Number(i.amount) : 1,
       }))
 
-    if (!cleanTitle || validIngredients.length === 0) {
-      setImportError('Bitte gib einen Namen und mindestens eine Zutat ein.')
+    if (!cleanTitle || (validIngredients.length === 0 && !hasLink)) {
+      setImportError(
+        'Bitte gib einen Namen und mindestens eine Zutat (oder einen Rezept-/Instagram-Link) ein.'
+      )
       return
     }
 
@@ -354,10 +596,17 @@ export function RecipeEditorModal({
           ? initialRecipe.proteinGrams
           : 0)
 
+    const fallbackSubtitle =
+      validIngredients.length > 0
+        ? `${validIngredients.length} Zutaten · ${prepMinutes} Min.`
+        : detectSocialRecipeSource(cleanSourceUrl) === 'instagram'
+          ? 'Instagram-Rezept — Original-Video verlinkt'
+          : 'Verlinktes Rezept'
+
     const recipe: Recipe = {
       id: initialRecipe?.id ?? createId('custom'),
       title: cleanTitle,
-      subtitle: subtitle.trim() || `${validIngredients.length} Zutaten · ${prepMinutes} Min.`,
+      subtitle: subtitle.trim() || fallbackSubtitle,
       image,
       coverEmoji: artChoice === 'auto' ? undefined : `art:${artChoice}`,
       prepMinutes: Math.max(5, Number(prepMinutes) || 25),
@@ -369,8 +618,13 @@ export function RecipeEditorModal({
       mealTypes: tags.includes('Frühstück') ? ['breakfast', 'main'] : ['main', 'lunch', 'dinner'],
       tags: tags.filter((t) => !LEGACY_NON_FOOD_TAGS.has(t)),
       ingredients: validIngredients,
-      steps: steps.length > 0 ? steps : ['Zutaten vorbereiten und nach Geschmack zubereiten.'],
-      sourceUrl: sourceUrl.trim() || undefined,
+      steps:
+        steps.length > 0
+          ? steps
+          : hasLink
+            ? ['Zubereitung direkt im verlinkten Original-Rezept ansehen.']
+            : ['Zutaten vorbereiten und nach Geschmack zubereiten.'],
+      sourceUrl: cleanSourceUrl || undefined,
       familyNote: initialRecipe?.familyNote,
       cookedCount: initialRecipe?.cookedCount,
       lastCookedAt: initialRecipe?.lastCookedAt,
@@ -386,7 +640,11 @@ export function RecipeEditorModal({
     <ModalSheet onClose={onClose} ariaLabelledBy="editor-title">
         <div className="modal-header">
           <h2 id="editor-title" className="modal-title">
-            {initialRecipe ? 'Gericht bearbeiten' : 'Neues Gericht & Import'}
+            {initialRecipe
+              ? 'Gericht bearbeiten'
+              : tab === 'instagram'
+                ? 'Instagram & Video-Rezept'
+                : 'Neues Gericht & Import'}
           </h2>
           <button type="button" className="btn btn-secondary btn-icon" onClick={onClose} aria-label="Schließen">
             <X size={18} />
@@ -399,15 +657,32 @@ export function RecipeEditorModal({
               <button
                 type="button"
                 className={`segment-btn ${tab === 'edit' ? 'active' : ''}`}
-                onClick={() => setTab('edit')}
+                onClick={() => {
+                  setImportError(null)
+                  setTab('edit')
+                }}
               >
                 <Plus size={14} style={{ verticalAlign: '-2px', marginRight: 3 }} />
                 Editor
               </button>
               <button
                 type="button"
+                className={`segment-btn ${tab === 'instagram' ? 'active' : ''}`}
+                onClick={() => {
+                  setImportError(null)
+                  setTab('instagram')
+                }}
+              >
+                <Film size={14} style={{ verticalAlign: '-2px', marginRight: 3 }} />
+                Instagram
+              </button>
+              <button
+                type="button"
                 className={`segment-btn ${tab === 'url' ? 'active' : ''}`}
-                onClick={() => setTab('url')}
+                onClick={() => {
+                  setImportError(null)
+                  setTab('url')
+                }}
               >
                 <Globe size={14} style={{ verticalAlign: '-2px', marginRight: 3 }} />
                 Link
@@ -415,7 +690,10 @@ export function RecipeEditorModal({
               <button
                 type="button"
                 className={`segment-btn ${tab === 'text' ? 'active' : ''}`}
-                onClick={() => setTab('text')}
+                onClick={() => {
+                  setImportError(null)
+                  setTab('text')
+                }}
               >
                 <FileText size={14} style={{ verticalAlign: '-2px', marginRight: 3 }} />
                 Text
@@ -423,7 +701,10 @@ export function RecipeEditorModal({
               <button
                 type="button"
                 className={`segment-btn ${tab === 'photo' ? 'active' : ''}`}
-                onClick={() => setTab('photo')}
+                onClick={() => {
+                  setImportError(null)
+                  setTab('photo')
+                }}
               >
                 <Camera size={14} style={{ verticalAlign: '-2px', marginRight: 3 }} />
                 Foto
@@ -434,7 +715,11 @@ export function RecipeEditorModal({
           {!initialRecipe && tab !== 'edit' && hasGemini && (
             <div className="ai-active-badge">
               <Sparkles size={13} />
-              <span>Gemini KI aktiv — liest Rezepte, Mengen &amp; Schritte automatisch sauber aus</span>
+              <span>
+                {tab === 'instagram'
+                  ? 'Gemini KI bereit — wandelt Reel-Videos (mit Ton!), Screenshots & Beschreibungen direkt um'
+                  : 'Gemini KI aktiv — liest Rezepte, Mengen & Schritte automatisch sauber aus'}
+              </span>
             </div>
           )}
 
@@ -465,6 +750,173 @@ export function RecipeEditorModal({
               }}
             >
               {importSuccess}
+            </div>
+          )}
+
+          {tab === 'instagram' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <label className="form-field">
+                <span className="form-label">Instagram- / Reel-Link *</span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="url"
+                    className="text-input"
+                    placeholder="https://www.instagram.com/reel/…"
+                    value={socialUrl}
+                    onChange={(e) => setSocialUrl(e.target.value)}
+                  />
+                  {socialUrlValid && (
+                    <a
+                      href={normalizedSocialUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-secondary btn-icon"
+                      title="Link testen & öffnen"
+                      aria-label="Link öffnen"
+                    >
+                      <ExternalLink size={16} />
+                    </a>
+                  )}
+                </div>
+              </label>
+
+              {/* Path A: Fast Bookmark + Optional Ingredients */}
+              <div className="instagram-card-box">
+                <div className="instagram-card-head">
+                  <Link2 size={15} />
+                  <strong>1. Schnell als Instagram-Rezept speichern</strong>
+                </div>
+                <p className="muted-note" style={{ margin: 0 }}>
+                  Name rein, optional kurz die wichtigsten Zutaten — und du kannst das Video später mit einem Tipp direkt auf Instagram öffnen.
+                </p>
+
+                <label className="form-field">
+                  <span className="form-label">Name des Gerichts *</span>
+                  <input
+                    type="text"
+                    className="text-input"
+                    placeholder="z. B. Cremige Feta-Gnocchi aus dem Ofen"
+                    value={socialTitle}
+                    onChange={(e) => setSocialTitle(e.target.value)}
+                  />
+                </label>
+
+                <label className="form-field">
+                  <span className="form-label">Zutaten (optional — mit Komma oder neuer Zeile)</span>
+                  <textarea
+                    rows={3}
+                    className="textarea-input"
+                    placeholder="z. B. 500 g Gnocchi, 200 g Feta, 250 g Kirschtomaten, Babyspinat, Knoblauch"
+                    value={socialIngredientsText}
+                    onChange={(e) => setSocialIngredientsText(e.target.value)}
+                  />
+                </label>
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    id="btn-save-instagram-quick"
+                    className="btn btn-instagram"
+                    style={{ flex: 1 }}
+                    disabled={importLoading || !socialTitle.trim() || !socialUrlValid}
+                    onClick={() => handleSaveInstagramQuick(false)}
+                  >
+                    <Check size={16} />
+                    Direkt speichern
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={importLoading || !socialTitle.trim() || !socialUrlValid}
+                    onClick={() => handleSaveInstagramQuick(true)}
+                  >
+                    Im Editor verfeinern
+                  </button>
+                </div>
+              </div>
+
+              {/* Path B: Convert Reel Video / Screenshots / Caption with Gemini AI */}
+              <div className="instagram-card-box">
+                <div className="instagram-card-head">
+                  <Sparkles size={15} color="var(--sage)" />
+                  <strong>2. Oder Reel-Video / Screenshots mit KI umwandeln</strong>
+                </div>
+                <p className="muted-note" style={{ margin: 0 }}>
+                  Lade ein gespeichertes Reel oder eine kurze Bildschirmaufnahme hoch (Gemini hört den Ton &amp; liest Text-Einblendungen!), wähle 1–5 Screenshots oder füge die Instagram-Beschreibung ein. Dein Link oben bleibt automatisch verknüpft!
+                </p>
+
+                <input
+                  ref={socialVideoInputRef}
+                  type="file"
+                  accept="video/*"
+                  style={{ display: 'none' }}
+                  onChange={handleSocialVideoConvert}
+                />
+                <input
+                  ref={socialShotsInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  style={{ display: 'none' }}
+                  onChange={handleSocialScreenshotsConvert}
+                />
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ flex: 1 }}
+                    disabled={importLoading}
+                    onClick={() => socialVideoInputRef.current?.click()}
+                  >
+                    <Video size={15} />
+                    {importLoading && importStatus ? importStatus : 'Reel / Video umwandeln'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ flex: 1 }}
+                    disabled={importLoading}
+                    onClick={() => socialShotsInputRef.current?.click()}
+                  >
+                    <ImageIcon size={15} />
+                    Screenshots (1–5)
+                  </button>
+                </div>
+
+                <label className="form-field">
+                  <span className="form-label">Oder Instagram-Beschreibung (Caption) einfügen</span>
+                  <textarea
+                    rows={3}
+                    className="textarea-input"
+                    placeholder="Text unter dem Instagram-Reel hier einfügen…"
+                    value={socialCaptionText}
+                    onChange={(e) => setSocialCaptionText(e.target.value)}
+                  />
+                </label>
+
+                {socialCaptionText.trim().length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sage btn-sm"
+                    disabled={importLoading}
+                    onClick={handleSocialCaptionConvert}
+                  >
+                    <Sparkles size={14} />
+                    {importLoading
+                      ? 'Lese Beschreibung aus…'
+                      : hasGemini
+                        ? 'Beschreibung mit KI in Rezept umwandeln'
+                        : 'Zutaten aus Beschreibung erkennen'}
+                  </button>
+                )}
+
+                {!hasGemini && (
+                  <p className="muted-note" style={{ margin: 0 }}>
+                    Hinweis: Für die Video- &amp; Screenshot-Umwandlung einmal den kostenlosen Gemini API-Key unter <strong>Haushalt → Admin</strong> hinterlegen. Direktes Speichern &amp; Caption-Erkennung funktionieren auch ohne Key!
+                  </p>
+                )}
+              </div>
             </div>
           )}
 
@@ -511,6 +963,25 @@ export function RecipeEditorModal({
                   onChange={(e) => setImportUrl(e.target.value)}
                 />
               </label>
+
+              {(detectedUrlTabSocial === 'instagram' || detectedUrlTabSocial === 'tiktok') && (
+                <div className="instagram-card-box">
+                  <p className="muted-note" style={{ margin: 0 }}>
+                    <strong>{detectedUrlTabSocial === 'instagram' ? 'Instagram' : 'TikTok'}</strong> blockiert automatisches Auslesen von Links. Im Tab <strong>Instagram</strong> kannst du den Link direkt klickbar speichern oder das Reel-Video / Screenshots mit KI umwandeln!
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-instagram btn-sm"
+                    onClick={() => {
+                      setSocialUrl(normalizeRecipeUrl(importUrl))
+                      setTab('instagram')
+                    }}
+                  >
+                    <Film size={14} /> Als Instagram-Rezept öffnen
+                  </button>
+                </div>
+              )}
+
               <button
                 type="button"
                 className="btn btn-primary"
@@ -574,6 +1045,31 @@ export function RecipeEditorModal({
                   value={subtitle}
                   onChange={(e) => setSubtitle(e.target.value)}
                 />
+              </label>
+
+              <label className="form-field">
+                <span className="form-label">Instagram- / Rezept-Link (optional — direkt klickbar)</span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="url"
+                    className="text-input"
+                    placeholder="https://www.instagram.com/reel/… oder Rezept-URL"
+                    value={sourceUrl}
+                    onChange={(e) => setSourceUrl(e.target.value)}
+                  />
+                  {/^https?:\/\//i.test(normalizeRecipeUrl(sourceUrl)) && (
+                    <a
+                      href={normalizeRecipeUrl(sourceUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-secondary btn-icon"
+                      title="Link öffnen"
+                      aria-label="Link öffnen"
+                    >
+                      <ExternalLink size={16} />
+                    </a>
+                  )}
+                </div>
               </label>
 
               <div className="form-grid-2">

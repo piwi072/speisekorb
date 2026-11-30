@@ -115,10 +115,11 @@ async function discoverFlashModels(cleanKey: string, alreadyTried: Set<string>):
 async function requestGeminiModel<T>(
   cleanKey: string,
   model: string,
-  parts: GeminiPart[]
+  parts: GeminiPart[],
+  timeoutMs = 30_000
 ): Promise<{ ok: true; data: T } | { ok: false; fatalAuth: boolean; error: string }> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 30_000)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
     const res = await fetch(
@@ -198,12 +199,14 @@ async function requestGeminiModel<T>(
 
 export async function callGeminiJson<T>(
   apiKey: string,
-  parts: GeminiPart[]
+  parts: GeminiPart[],
+  options?: { timeoutMs?: number }
 ): Promise<{ data: T; model: string }> {
   const cleanKey = apiKey.trim()
   if (!cleanKey) {
     throw new Error('Kein Gemini API-Key hinterlegt.')
   }
+  const timeoutMs = options?.timeoutMs ?? 30_000
 
   const orderedModels: string[] = lastWorkingModel
     ? [lastWorkingModel, ...GEMINI_MODELS.filter((m) => m !== lastWorkingModel)]
@@ -214,7 +217,7 @@ export async function callGeminiJson<T>(
 
   for (const model of orderedModels) {
     tried.add(model)
-    const attempt = await requestGeminiModel<T>(cleanKey, model, parts)
+    const attempt = await requestGeminiModel<T>(cleanKey, model, parts, timeoutMs)
     if (attempt.ok) {
       lastWorkingModel = model
       return { data: attempt.data, model }
@@ -228,7 +231,7 @@ export async function callGeminiJson<T>(
   // Dynamic fallback: query available Flash models on the user's API key so future Gemini releases work automatically
   const discovered = await discoverFlashModels(cleanKey, tried)
   for (const model of discovered) {
-    const attempt = await requestGeminiModel<T>(cleanKey, model, parts)
+    const attempt = await requestGeminiModel<T>(cleanKey, model, parts, timeoutMs)
     if (attempt.ok) {
       lastWorkingModel = model
       return { data: attempt.data, model }
@@ -423,30 +426,61 @@ Regeln:
 - Wenn ein Backrezept "40 Stück" angibt, setze defaultServings auf 4.
 - Gib realistische deutsche Einkaufs-Zutaten zurück (z. B. Vanillezucker nicht zu Zucker umbenennen).`
 
+function dataUrlToInlinePart(dataUrl: string, fallbackMime: string): GeminiPart {
+  const base64 = dataUrl.split(',')[1]
+  if (!base64) throw new Error('Ungültiges Medienformat.')
+  const mimeMatch = dataUrl.match(/^data:([^;]+);base64,/)
+  const mimeType = mimeMatch?.[1] ?? fallbackMime
+  return { inline_data: { mime_type: mimeType, data: base64 } }
+}
+
 export async function extractRecipeWithGemini(
   apiKey: string,
-  input: { text?: string; sourceUrl?: string; imageDataUrl?: string }
+  input: {
+    text?: string
+    sourceUrl?: string
+    imageDataUrl?: string
+    imageDataUrls?: string[]
+    videoDataUrl?: string
+  }
 ): Promise<ImportedRecipeDraft> {
-  const parts: GeminiPart[] = [{ text: RECIPE_EXTRACTION_PROMPT }]
+  const isVideoOrMultiFrame = Boolean(
+    input.videoDataUrl || (input.imageDataUrls && input.imageDataUrls.length > 1)
+  )
+  const parts: GeminiPart[] = [
+    {
+      text: isVideoOrMultiFrame
+        ? `${RECIPE_EXTRACTION_PROMPT}\n\nZusatz für Koch-Videos / Instagram-Reels / mehrere Screenshots:\n- Nutze sowohl gesprochene Sprache (Audio), Text-Einblendungen im Video als auch sichtbare Zutaten im Bild.\n- Wenn Mengen nicht exakt genannt werden, schätze realistische Standard-Mengen für deutsche Supermarkt-Einkäufe (z. B. 400 g Nudeln, 200 ml Sahne, 1 Zwiebel) statt Zutaten wegzulassen.`
+        : RECIPE_EXTRACTION_PROMPT,
+    },
+  ]
 
-  if (input.text) {
+  if (input.text?.trim()) {
     // Trim very long scraped webpages to keep token usage small & fast
-    const trimmed = input.text.slice(0, 14_000)
-    parts.push({ text: `Rezept-Quelle:\n${trimmed}` })
+    const trimmed = input.text.trim().slice(0, 14_000)
+    parts.push({ text: `Rezept-Quelle / Beschreibung:\n${trimmed}` })
+  }
+
+  if (input.videoDataUrl) {
+    parts.push(dataUrlToInlinePart(input.videoDataUrl, 'video/mp4'))
   }
 
   if (input.imageDataUrl) {
-    const base64 = input.imageDataUrl.split(',')[1]
-    if (!base64) throw new Error('Ungültiges Bildformat.')
-    const mimeMatch = input.imageDataUrl.match(/^data:([^;]+);base64,/)
-    const mimeType = mimeMatch?.[1] ?? 'image/jpeg'
-    parts.push({ inline_data: { mime_type: mimeType, data: base64 } })
+    parts.push(dataUrlToInlinePart(input.imageDataUrl, 'image/jpeg'))
   }
 
-  const { data } = await callGeminiJson<RawGeminiRecipe>(apiKey, parts)
+  if (input.imageDataUrls && input.imageDataUrls.length > 0) {
+    for (const imgUrl of input.imageDataUrls.slice(0, 10)) {
+      parts.push(dataUrlToInlinePart(imgUrl, 'image/jpeg'))
+    }
+  }
+
+  const { data } = await callGeminiJson<RawGeminiRecipe>(apiKey, parts, {
+    timeoutMs: isVideoOrMultiFrame ? 65_000 : 35_000,
+  })
   const draft = sanitizeGeminiRecipe(data, input.sourceUrl)
   if (draft.ingredients.length === 0) {
-    throw new Error('Die KI konnte auf dieser Seite/diesem Bild keine eindeutigen Zutaten erkennen.')
+    throw new Error('Die KI konnte in dieser Quelle keine eindeutigen Zutaten erkennen.')
   }
   return draft
 }

@@ -30,7 +30,7 @@ import { encodeCode128Bars, formatCardNumberGroups } from '../utils/barcode'
 import { createId } from '../utils/id'
 import { compressImageFile, cropImageDataUrl } from '../utils/image'
 import { normalizeKey } from '../utils/ingredients'
-import { shareTextOrCopy } from '../utils/notifications'
+import { getPushDiagnostics, shareTextOrCopy } from '../utils/notifications'
 import { ItemIcon } from './ItemIcon'
 import { ModalSheet } from './ModalSheet'
 
@@ -48,7 +48,7 @@ const CATALOG_TABS: Array<{ id: 'all' | CategoryId; label: string; emoji: string
   { id: 'canned', label: 'Gläser & Dosen', emoji: '🥫' },
   { id: 'frozen', label: 'Tiefkühl', emoji: '🧊' },
   { id: 'drinks', label: 'Getränke', emoji: '🥤' },
-  { id: 'household', label: 'Drogerie & Haus', emoji: '🧴' },
+  { id: 'household', label: 'dm & Haus', emoji: '🧴' },
 ]
 
 export function CatalogBrowserModal({
@@ -967,8 +967,9 @@ export function HouseholdPingModal({
 
       <div className="modal-body" style={{ gap: 10 }}>
         <p className="muted-note" style={{ margin: 0 }}>
-          Sendet direkt eine Live-Nachricht + Push-Mitteilung an alle verbundenen Handys im
-          Haushalt.
+          {getPushDiagnostics().vapidConfigured
+            ? 'Sendet direkt eine Live-Nachricht + Push-Mitteilung an alle verbundenen Handys im Haushalt.'
+            : 'Erscheint sofort live in der App auf allen verbundenen Handys. Für geschlossene iPhones zusätzlich unten per WhatsApp teilen (Hintergrund-Push benötigt VAPID).'}
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
