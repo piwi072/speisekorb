@@ -29,6 +29,7 @@ import type {
 import { formatWeekPlanText, getWeekCalendarDays } from '../utils/exportShare'
 import { shareTextOrCopy } from '../utils/notifications'
 import { DishCover } from './DishCover'
+import { ModalSheet } from './ModalSheet'
 
 interface WeekPlannerProps {
   householdName: string
@@ -740,15 +741,7 @@ export function WeekPlanner({
 
       {/* Week Templates Modal */}
       {templatesOpen && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setTemplatesOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="tpl-modal-title"
-        >
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-grabber" aria-hidden="true" />
+        <ModalSheet onClose={() => setTemplatesOpen(false)} ariaLabelledBy="tpl-modal-title">
             <div className="modal-header">
               <h2 id="tpl-modal-title" className="modal-title">
                 Wochenvorlagen
@@ -845,20 +838,12 @@ export function WeekPlanner({
                 })}
               </div>
             </div>
-          </div>
-        </div>
+        </ModalSheet>
       )}
 
       {/* Dish Picker Modal */}
       {pickerTarget && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setPickerTarget(null)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-grabber" aria-hidden="true" />
+        <ModalSheet onClose={() => setPickerTarget(null)}>
             <div className="modal-header">
               <h2 className="modal-title">Gericht wählen</h2>
               <button
@@ -909,8 +894,7 @@ export function WeekPlanner({
                 ))}
               </div>
             </div>
-          </div>
-        </div>
+        </ModalSheet>
       )}
     </section>
   )

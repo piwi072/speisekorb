@@ -26,6 +26,7 @@ import {
   resolveAisleOrder,
 } from '../utils/exportShare'
 import { GEMINI_MODELS, sanitizeGeminiRecipe } from '../utils/gemini'
+import { computeCropDrawRect } from '../utils/image'
 import {
   buildSyncedShoppingList,
   getCatalogItemByNormKey,
@@ -1500,6 +1501,50 @@ describe('Speisekorb v3.3 — Bring!-Parity (Barcode Wallet, Companions, Custom 
     expect(migrated.loyaltyCards).toHaveLength(1)
     expect(migrated.customLists).toHaveLength(2)
     expect(migrated.household.latestPing?.message).toContain('Bin im Laden')
+  })
+
+  it('computes exact 1:1 loyalty QR/barcode crop rectangles from full phone screenshots', () => {
+    // Uncropped tall Kaufland phone screenshot (1080×2400) centered at 1x zoom in 250×250 QR frame
+    const base = computeCropDrawRect({
+      naturalWidth: 1080,
+      naturalHeight: 2400,
+      viewWidth: 250,
+      viewHeight: 250,
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      outWidth: 720,
+      outHeight: 720,
+    })
+    expect(base).toEqual({ dx: 198, dy: 0, dw: 324, dh: 720 })
+
+    // Zoomed 3x and panned onto the QR code -> proportional 720×720 output coordinates
+    const zoomed = computeCropDrawRect({
+      naturalWidth: 1080,
+      naturalHeight: 2400,
+      viewWidth: 250,
+      viewHeight: 250,
+      zoom: 3,
+      panX: 10,
+      panY: -20,
+      outWidth: 720,
+      outHeight: 720,
+    })
+    expect(zoomed).toEqual({ dx: -97, dy: -778, dw: 972, dh: 2160 })
+
+    // Clamps degenerate zoom < 1 safely to 1x
+    const clamped = computeCropDrawRect({
+      naturalWidth: 1000,
+      naturalHeight: 1000,
+      viewWidth: 250,
+      viewHeight: 250,
+      zoom: 0.2,
+      panX: 0,
+      panY: 0,
+      outWidth: 720,
+      outHeight: 720,
+    })
+    expect(clamped).toEqual({ dx: 0, dy: 0, dw: 720, dh: 720 })
   })
 })
 

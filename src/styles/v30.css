@@ -1394,6 +1394,7 @@
 }
 
 .loyalty-card-tile {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1405,7 +1406,23 @@
   border: none;
   color: #fff;
   text-align: left;
+  cursor: pointer;
   box-shadow: var(--shadow-sm);
+}
+
+.loyalty-card-edit-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.24);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .loyalty-card-emoji {
@@ -1480,11 +1497,94 @@
 }
 
 .loyalty-photo-code {
-  max-height: 220px;
-  width: auto;
+  width: 100%;
+  max-width: 280px;
+  max-height: 280px;
   border-radius: 10px;
   object-fit: contain;
 }
+
+/* Loyalty QR / Barcode Interactive Cropper */
+.loyalty-cropper-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+}
+
+.loyalty-cropper-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.loyalty-crop-viewport {
+  position: relative;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 2.5px solid var(--terracotta);
+  box-shadow: var(--shadow-md);
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.loyalty-crop-viewport:active {
+  cursor: grabbing;
+}
+
+.loyalty-crop-guide {
+  position: absolute;
+  inset: 12px;
+  border: 1.5px dashed rgba(216, 82, 58, 0.55);
+  border-radius: 8px;
+  pointer-events: none;
+}
+
+.loyalty-crop-zoom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.loyalty-crop-slider {
+  flex: 1;
+  accent-color: var(--terracotta);
+}
+
+.loyalty-crop-zoom-val {
+  min-width: 34px;
+  text-align: right;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.loyalty-preview-wrap {
+  margin-top: 6px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  border: 1px solid var(--border-soft);
+  display: flex;
+  justify-content: center;
+}
+
+.loyalty-preview-img {
+  max-height: 150px;
+  max-width: 100%;
+  border-radius: 8px;
+  object-fit: contain;
+}
+
 
 
 

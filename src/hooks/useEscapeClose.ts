@@ -13,7 +13,11 @@ export function useEscapeClose(onClose: () => void, active = true): void {
   useEffect(() => {
     if (!active) return
     const prevOverflow = document.body.style.overflow
+    const prevBodyOverscroll = document.body.style.overscrollBehaviorY
+    const prevHtmlOverscroll = document.documentElement.style.overscrollBehaviorY
     document.body.style.overflow = 'hidden'
+    document.body.style.overscrollBehaviorY = 'none'
+    document.documentElement.style.overscrollBehaviorY = 'none'
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCloseRef.current()
@@ -21,6 +25,8 @@ export function useEscapeClose(onClose: () => void, active = true): void {
     window.addEventListener('keydown', handleKeyDown)
     return () => {
       document.body.style.overflow = prevOverflow
+      document.body.style.overscrollBehaviorY = prevBodyOverscroll
+      document.documentElement.style.overscrollBehaviorY = prevHtmlOverscroll
       window.removeEventListener('keydown', handleKeyDown)
     }
   }, [active])

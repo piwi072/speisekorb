@@ -36,6 +36,7 @@ import {
 } from '../utils/receipt'
 import { QUICK_ICON_PALETTE } from '../utils/smartItemMeta'
 import { ItemIcon } from './ItemIcon'
+import { ModalSheet } from './ModalSheet'
 
 const UNITS: Unit[] = ['Stk', 'Pack.', 'Becher', 'Dose', 'g', 'kg', 'ml', 'l', 'Bund']
 
@@ -91,9 +92,7 @@ export function EditShoppingItemModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-grabber" aria-hidden="true" />
+    <ModalSheet onClose={onClose}>
         <div className="modal-header">
           <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <ItemIcon name={item.name} fallback={item.icon} size={28} />
@@ -360,8 +359,7 @@ export function EditShoppingItemModal({
             Speichern
           </button>
         </div>
-      </div>
-    </div>
+    </ModalSheet>
   )
 }
 
@@ -379,9 +377,7 @@ export function BasicBoardModal({
   onDelete: (id: string) => void
 }) {
   return (
-    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-grabber" aria-hidden="true" />
+    <ModalSheet onClose={onClose}>
         <div className="modal-header">
           <h2 className="modal-title">
             {modal.editingId ? 'Basic bearbeiten' : 'Neues Basic hinzufügen'}
@@ -512,8 +508,7 @@ export function BasicBoardModal({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalSheet>
   )
 }
 
@@ -678,9 +673,7 @@ export function CheckoutModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-grabber" aria-hidden="true" />
+    <ModalSheet onClose={onClose}>
         <div className="modal-header">
           <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Receipt size={19} color="var(--sage)" />
@@ -922,8 +915,7 @@ export function CheckoutModal({
             {hasScanResults ? 'Übernehmen & Aktualisieren' : 'Abschließen'}
           </button>
         </div>
-      </div>
-    </div>
+    </ModalSheet>
   )
 }
 
@@ -939,9 +931,7 @@ export function CollectionEditorModal({
   onSave: () => void
 }) {
   return (
-    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-grabber" aria-hidden="true" />
+    <ModalSheet onClose={onClose}>
         <div className="modal-header">
           <h2 className="modal-title">
             {modal.editingId ? 'Sammlung bearbeiten' : 'Eigene Basics-Sammlung'}
@@ -985,8 +975,7 @@ export function CollectionEditorModal({
             Speichern
           </button>
         </div>
-      </div>
-    </div>
+    </ModalSheet>
   )
 }
 
@@ -1025,9 +1014,7 @@ export function ShareListModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-grabber" aria-hidden="true" />
+    <ModalSheet onClose={onClose}>
         <div className="modal-header">
           <h2 className="modal-title">Liste teilen &amp; exportieren</h2>
           <button type="button" className="btn btn-secondary btn-icon" onClick={onClose}>
@@ -1072,8 +1059,7 @@ export function ShareListModal({
             <Share2 size={15} /> Teilen
           </button>
         </div>
-      </div>
-    </div>
+    </ModalSheet>
   )
 }
 
@@ -1100,9 +1086,7 @@ export function AisleOrderModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-grabber" aria-hidden="true" />
+    <ModalSheet onClose={onClose}>
         <div className="modal-header">
           <h2 className="modal-title">Eigene Laufweg-Reihenfolge</h2>
           <button type="button" className="btn btn-secondary btn-icon" onClick={onClose}>
@@ -1163,8 +1147,7 @@ export function AisleOrderModal({
             Sortierung speichern
           </button>
         </div>
-      </div>
-    </div>
+    </ModalSheet>
   )
 }
 

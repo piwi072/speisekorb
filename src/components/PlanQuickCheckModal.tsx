@@ -11,6 +11,7 @@ import {
   resolveCanonicalCatalogKey,
 } from '../utils/ingredients'
 import { ItemIcon } from './ItemIcon'
+import { ModalSheet } from './ModalSheet'
 
 interface PlanQuickCheckModalProps {
   recipe: Recipe
@@ -157,15 +158,7 @@ export function PlanQuickCheckModal({
   }
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="quick-check-title"
-    >
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-grabber" aria-hidden="true" />
+    <ModalSheet onClose={onClose} ariaLabelledBy="quick-check-title">
         <div className="modal-header">
           <div style={{ minWidth: 0 }}>
             <h2 id="quick-check-title" className="modal-title">
@@ -347,7 +340,6 @@ export function PlanQuickCheckModal({
             Einplanen ({newBuyCount === 0 ? 'alles da!' : `${newBuyCount} auf Liste`})
           </button>
         </div>
-      </div>
-    </div>
+    </ModalSheet>
   )
 }

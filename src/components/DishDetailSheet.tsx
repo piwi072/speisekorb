@@ -43,6 +43,7 @@ import {
 import { sendLocalNotification } from '../utils/notifications'
 import { DishCover } from './DishCover'
 import { ItemIcon } from './ItemIcon'
+import { ModalSheet } from './ModalSheet'
 
 interface ActiveCookTimer {
   id: string
@@ -295,15 +296,7 @@ export function DishDetailSheet({
   }
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="dish-modal-title"
-    >
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-grabber" aria-hidden="true" />
+    <ModalSheet onClose={onClose} ariaLabelledBy="dish-modal-title">
         <div className="modal-header">
           <div style={{ minWidth: 0 }}>
             <h2 id="dish-modal-title" className="modal-title">
@@ -855,7 +848,6 @@ export function DishDetailSheet({
             {existingPlan ? 'Speichern' : 'Für diese Woche einplanen'}
           </button>
         </div>
-      </div>
-    </div>
+    </ModalSheet>
   )
 }

@@ -290,6 +290,7 @@ export function ShoppingList({
   const longPressTimerRef = useRef<number | null>(null)
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null)
   const suppressNextClickRef = useRef(false)
+  const manuallyExitedStoreModeRef = useRef(false)
 
   const speechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), [])
 
@@ -611,6 +612,12 @@ export function ShoppingList({
   const openItems = useMemo(() => filteredItems.filter((i) => !i.checked), [filteredItems])
   const checkedItems = useMemo(() => filteredItems.filter((i) => i.checked), [filteredItems])
 
+  useEffect(() => {
+    if (checkedItems.length === 0) {
+      manuallyExitedStoreModeRef.current = false
+    }
+  }, [checkedItems.length])
+
   const groupedOpen = useMemo(() => {
     const groups = new Map<CategoryId, ShoppingItem[]>()
     for (const item of openItems) {
@@ -708,6 +715,10 @@ export function ShoppingList({
     if (suppressNextClickRef.current) {
       suppressNextClickRef.current = false
       return
+    }
+    const target = listScopedItems.find((i) => i.id === itemId)
+    if (target && !target.checked && !storeMode && !manuallyExitedStoreModeRef.current) {
+      setStoreMode(true)
     }
     triggerHapticTap()
     onToggleItem(itemId)
@@ -922,6 +933,7 @@ export function ShoppingList({
             title="Ein-Daumen-Laden-Modus mit großen Abhak-Zonen, Gang-Navigation & aktivem Display"
             onClick={() => {
               const next = !storeMode
+              manuallyExitedStoreModeRef.current = !next
               setStoreMode(next)
               if (!next) {
                 setShowQuickAddInStore(false)
@@ -947,16 +959,17 @@ export function ShoppingList({
             <button
               type="button"
               id="btn-loyalty-cards"
-              className="btn btn-secondary btn-icon"
+              className="btn btn-secondary btn-sm"
               onClick={() => setLoyaltyOpen(true)}
               aria-label="Kundenkarten öffnen"
               title={
                 loyaltyCards.length > 0
                   ? `Kundenkarten (${loyaltyCards.length})`
-                  : 'Kundenkarten (REWE, PAYBACK, Lidl Plus…) speichern'
+                  : 'Kundenkarten (Kaufland, REWE, PAYBACK, Lidl Plus…) speichern'
               }
             >
-              <CreditCard size={15} />
+              <CreditCard size={14} />
+              <span>Kundenkarte</span>
             </button>
           )}
 
@@ -1005,6 +1018,7 @@ export function ShoppingList({
               id="btn-going-shopping"
               className="btn btn-secondary btn-sm"
               onClick={() => {
+                manuallyExitedStoreModeRef.current = false
                 onToggleShoppingNow()
                 setStoreMode(true)
               }}
@@ -1590,14 +1604,16 @@ export function ShoppingList({
 
                       <button
                         type="button"
-                        className="tile-edit-btn"
-                        aria-label={`${item.name} bearbeiten`}
+                        className="tile-edit-btn tile-remove-btn"
+                        aria-label={`${item.name} entfernen`}
+                        title="Von der Liste entfernen"
+                        onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation()
-                          setEditingItem(item)
+                          onDeleteItem(item.id)
                         }}
                       >
-                        <Pencil size={12} />
+                        <X size={13} />
                       </button>
 
                       {item.photo ? (
@@ -1708,13 +1724,15 @@ export function ShoppingList({
                     <button
                       type="button"
                       className="btn btn-ghost btn-icon"
-                      aria-label="Bearbeiten"
+                      aria-label={`${item.name} entfernen`}
+                      title="Von der Liste entfernen"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation()
-                        setEditingItem(item)
+                        onDeleteItem(item.id)
                       }}
                     >
-                      <Pencil size={15} />
+                      <X size={16} />
                     </button>
                   </div>
                 ))}
@@ -1864,7 +1882,7 @@ export function ShoppingList({
                 title="Kundenkarte an der Kasse zeigen"
               >
                 <CreditCard size={15} />
-                <span className="hide-xs">Karte</span>
+                <span>Karte</span>
               </button>
               <button
                 type="button"
@@ -2012,10 +2030,18 @@ export function ShoppingList({
           onConfirm={(spend) => {
             onCompleteShopping(spend, resolvedActiveListId ?? undefined)
             setCheckoutOpen(false)
+            setStoreMode(false)
+            setShowQuickAddInStore(false)
+            setShowPlanningInStore(false)
+            manuallyExitedStoreModeRef.current = false
           }}
           onApplyReceiptScan={(payload) => {
             onApplyReceiptScan(payload)
             setCheckoutOpen(false)
+            setStoreMode(false)
+            setShowQuickAddInStore(false)
+            setShowPlanningInStore(false)
+            manuallyExitedStoreModeRef.current = false
           }}
         />
       )}

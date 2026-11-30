@@ -24,6 +24,7 @@ import { DISH_ART_PRESETS, inferDishArtId, type DishArtId } from '../utils/dishA
 import { uploadRecipePhotoIfPossible } from '../utils/photoStorage'
 import { loadGeminiApiKey } from '../utils/sync'
 import { DishCover } from './DishCover'
+import { ModalSheet } from './ModalSheet'
 
 export interface SharedRecipePayload {
   title?: string
@@ -382,9 +383,7 @@ export function RecipeEditorModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="editor-title">
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-grabber" aria-hidden="true" />
+    <ModalSheet onClose={onClose} ariaLabelledBy="editor-title">
         <div className="modal-header">
           <h2 id="editor-title" className="modal-title">
             {initialRecipe ? 'Gericht bearbeiten' : 'Neues Gericht & Import'}
@@ -874,7 +873,6 @@ export function RecipeEditorModal({
             </button>
           </div>
         )}
-      </div>
-    </div>
+    </ModalSheet>
   )
 }

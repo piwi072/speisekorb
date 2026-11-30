@@ -1325,6 +1325,12 @@ input[type='number'] {
   opacity: 1;
 }
 
+.tile-remove-btn:hover,
+.tile-remove-btn:active {
+  background: rgba(185, 42, 42, 0.88);
+  opacity: 1;
+}
+
 .tile-emoji {
   font-size: 1.85rem;
   line-height: 1.1;
@@ -1455,6 +1461,12 @@ input[type='number'] {
 }
 
 /* Modal / Bottom Sheet */
+html:has(.modal-backdrop),
+body:has(.modal-backdrop) {
+  overscroll-behavior-y: none;
+  overflow: hidden;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1465,6 +1477,7 @@ input[type='number'] {
   align-items: flex-end;
   justify-content: center;
   padding: 0;
+  overscroll-behavior: none;
   animation: fadeIn 0.16s ease;
 }
 
@@ -1485,15 +1498,24 @@ input[type='number'] {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overscroll-behavior: contain;
+  will-change: transform;
   animation: slideUp 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
+.sheet-grabber-hit {
+  padding: 10px 0 4px;
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
 .sheet-grabber {
-  width: 36px;
+  width: 40px;
   height: 4px;
   border-radius: 999px;
   background: var(--border-strong);
-  margin: 8px auto 0;
+  margin: 0 auto;
   flex-shrink: 0;
 }
 
@@ -1502,6 +1524,7 @@ input[type='number'] {
     border-radius: var(--radius-lg);
     max-height: 88dvh;
   }
+  .sheet-grabber-hit,
   .sheet-grabber {
     display: none;
   }
