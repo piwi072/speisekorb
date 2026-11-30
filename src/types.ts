@@ -76,6 +76,7 @@ export interface Recipe {
   ingredients: IngredientSpec[]
   steps: string[]
   sourceUrl?: string
+  familyNote?: string // Persistent household cooking note (e.g. "400 g Nudeln reichen für uns")
   isCustom?: boolean
   favorite?: boolean
   cookedCount?: number

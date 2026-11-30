@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   ChefHat,
@@ -6,9 +6,13 @@ import {
   CopyPlus,
   ExternalLink,
   Heart,
+  MessageSquareText,
   Minus,
+  Pause,
   Pencil,
+  Play,
   Plus,
+  Timer,
   Trash2,
   Users,
   X,
@@ -24,9 +28,21 @@ import type {
   Recipe,
   ShoppingItem,
 } from '../types'
+import { extractStepTimers, formatTimerCountdown, playTimerChime } from '../utils/cookingTimers'
+import { createId } from '../utils/id'
 import { formatAmount, inferItemMeta, isLongLastingIngredient, normalizeKey } from '../utils/ingredients'
+import { sendLocalNotification } from '../utils/notifications'
 import { DishCover } from './DishCover'
 import { ItemIcon } from './ItemIcon'
+
+interface ActiveCookTimer {
+  id: string
+  stepNumber: number
+  label: string
+  endTimeMs: number | null
+  pausedRemainingSec: number
+  finished: boolean
+}
 
 interface DishDetailSheetProps {
   recipe: Recipe
@@ -53,6 +69,7 @@ interface DishDetailSheetProps {
   onRemovePlan: (mealId: string) => void
   onToggleDryStaple: (ingredientName: string) => void
   onToggleFavorite: (recipeId: string) => void
+  onUpdateFamilyNote?: (recipeId: string, familyNote: string) => void
   onEditRecipe: (recipe: Recipe) => void
   onDeleteRecipe: (recipeId: string) => void
 }
@@ -79,6 +96,7 @@ export function DishDetailSheet({
   onRemovePlan,
   onToggleDryStaple,
   onToggleFavorite,
+  onUpdateFamilyNote,
   onEditRecipe,
   onDeleteRecipe,
 }: DishDetailSheetProps) {
@@ -95,6 +113,13 @@ export function DishDetailSheet({
           : 'dinner')
   )
   const [note, setNote] = useState(existingPlan?.note ?? '')
+  const [editingFamilyNote, setEditingFamilyNote] = useState(false)
+  const [familyNoteDraft, setFamilyNoteDraft] = useState(recipe.familyNote ?? '')
+
+  const [timers, setTimers] = useState<ActiveCookTimer[]>([])
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const rangIdsRef = useRef<Set<string>>(new Set())
+
   const drySet = useMemo(() => new Set(pantry.dryStapleKeys), [pantry.dryStapleKeys])
   const fridgeSet = useMemo(() => new Set(pantry.fridgeKeys), [pantry.fridgeKeys])
   const onListSet = useMemo(
@@ -113,6 +138,92 @@ export function DishDetailSheet({
   const [viewMode, setViewMode] = useState<'plan' | 'cook'>('plan')
   const [doneSteps, setDoneSteps] = useState<number[]>([])
   const factor = servings / Math.max(1, recipe.defaultServings)
+
+  useEffect(() => {
+    const hasRunning = timers.some((t) => t.endTimeMs !== null && !t.finished)
+    if (!hasRunning) return
+
+    const id = window.setInterval(() => {
+      const curr = Date.now()
+      setNowMs(curr)
+      setTimers((prev) =>
+        prev.map((t) => {
+          if (t.endTimeMs !== null && !t.finished && curr >= t.endTimeMs) {
+            if (!rangIdsRef.current.has(t.id)) {
+              rangIdsRef.current.add(t.id)
+              playTimerChime()
+              sendLocalNotification(
+                `⏱ Timer fertig (${t.label})`,
+                `${recipe.title} — Schritt ${t.stepNumber}`,
+                { tag: `timer-${t.id}` }
+              )
+            }
+            return { ...t, endTimeMs: null, pausedRemainingSec: 0, finished: true }
+          }
+          return t
+        })
+      )
+    }, 500)
+
+    return () => window.clearInterval(id)
+  }, [timers, recipe.title])
+
+  const startStepTimer = (stepNumber: number, label: string, seconds: number) => {
+    const curr = Date.now()
+    setNowMs(curr)
+    setTimers((prev) => [
+      ...prev,
+      {
+        id: createId('timer'),
+        stepNumber,
+        label,
+        endTimeMs: curr + seconds * 1000,
+        pausedRemainingSec: seconds,
+        finished: false,
+      },
+    ])
+  }
+
+  const togglePauseTimer = (timerId: string) => {
+    const curr = Date.now()
+    setNowMs(curr)
+    setTimers((prev) =>
+      prev.map((t) => {
+        if (t.id !== timerId || t.finished) return t
+        if (t.endTimeMs !== null) {
+          const rem = Math.max(1, Math.ceil((t.endTimeMs - curr) / 1000))
+          return { ...t, endTimeMs: null, pausedRemainingSec: rem }
+        }
+        return { ...t, endTimeMs: curr + t.pausedRemainingSec * 1000 }
+      })
+    )
+  }
+
+  const addMinuteToTimer = (timerId: string) => {
+    const curr = Date.now()
+    setNowMs(curr)
+    setTimers((prev) =>
+      prev.map((t) => {
+        if (t.id !== timerId) return t
+        rangIdsRef.current.delete(t.id)
+        if (t.endTimeMs !== null && !t.finished) {
+          return { ...t, endTimeMs: t.endTimeMs + 60_000 }
+        }
+        const baseSec = t.finished ? 0 : t.pausedRemainingSec
+        return {
+          ...t,
+          endTimeMs: curr + (baseSec + 60) * 1000,
+          pausedRemainingSec: baseSec + 60,
+          finished: false,
+        }
+      })
+    )
+  }
+
+  const removeTimer = (timerId: string) => {
+    rangIdsRef.current.delete(timerId)
+    setTimers((prev) => prev.filter((t) => t.id !== timerId))
+  }
 
   useEffect(() => {
     if (viewMode !== 'cook' || !('wakeLock' in navigator)) return
@@ -206,6 +317,62 @@ export function DishDetailSheet({
         </div>
 
         <div className="modal-body">
+          {timers.length > 0 && (
+            <div className="active-timers-stack" role="region" aria-label="Aktive Koch-Timer">
+              {timers.map((t) => {
+                const remSec = t.finished
+                  ? 0
+                  : t.endTimeMs !== null
+                    ? Math.max(0, Math.ceil((t.endTimeMs - nowMs) / 1000))
+                    : t.pausedRemainingSec
+
+                return (
+                  <div key={t.id} className={`active-timer-bar ${t.finished ? 'done' : ''}`}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                      <Timer size={16} color={t.finished ? 'var(--terracotta)' : 'var(--sage)'} />
+                      <span className="active-timer-clock">
+                        {t.finished ? 'Fertig!' : formatTimerCountdown(remSec)}
+                      </span>
+                      <span className="muted-note" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        Schritt {t.stepNumber} ({t.label})
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '4px 8px', fontSize: '0.74rem' }}
+                        onClick={() => addMinuteToTimer(t.id)}
+                      >
+                        +1m
+                      </button>
+                      {!t.finished && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-icon"
+                          style={{ width: 28, height: 28 }}
+                          aria-label={t.endTimeMs !== null ? 'Pausieren' : 'Weiterlaufen'}
+                          onClick={() => togglePauseTimer(t.id)}
+                        >
+                          {t.endTimeMs !== null ? <Pause size={13} /> : <Play size={13} />}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon"
+                        style={{ width: 28, height: 28 }}
+                        aria-label="Timer beenden"
+                        onClick={() => removeTimer(t.id)}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
           <div className="detail-hero-cover">
             <DishCover recipe={recipe} />
           </div>
@@ -264,6 +431,68 @@ export function DishDetailSheet({
                 ))}
             </div>
           )}
+
+          {/* Persistent Household Note ("Wie war's? / Familien-Notiz") */}
+          {onUpdateFamilyNote &&
+            (editingFamilyNote ? (
+              <div className="family-note-box">
+                <span className="form-label" style={{ margin: 0 }}>
+                  Familien-Notiz für dieses Gericht
+                </span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    type="text"
+                    className="text-input"
+                    style={{ padding: '7px 10px', fontSize: '0.84rem' }}
+                    placeholder="z. B. Für uns reichen 400 g Nudeln, weniger Chili…"
+                    value={familyNoteDraft}
+                    onChange={(e) => setFamilyNoteDraft(e.target.value)}
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      onUpdateFamilyNote(recipe.id, familyNoteDraft)
+                      setEditingFamilyNote(false)
+                    }}
+                  >
+                    OK
+                  </button>
+                </div>
+              </div>
+            ) : recipe.familyNote ? (
+              <div className="family-note-box">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                    📌 <strong>Familien-Notiz:</strong> {recipe.familyNote}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '2px 7px', fontSize: '0.74rem' }}
+                    onClick={() => {
+                      setFamilyNoteDraft(recipe.familyNote ?? '')
+                      setEditingFamilyNote(true)
+                    }}
+                  >
+                    Ändern
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="family-note-trigger"
+                onClick={() => {
+                  setFamilyNoteDraft('')
+                  setEditingFamilyNote(true)
+                }}
+              >
+                <MessageSquareText size={13} />
+                Familien-Notiz merken (z. B. Menge / Geschmack)
+              </button>
+            ))}
 
           <div className="segment-group" role="tablist">
             <button
@@ -469,6 +698,7 @@ export function DishDetailSheet({
               </p>
               {recipe.steps.map((step, idx) => {
                 const isDone = doneSteps.includes(idx)
+                const stepTimers = extractStepTimers(step)
                 return (
                   <div
                     key={idx}
@@ -478,7 +708,27 @@ export function DishDetailSheet({
                     <span className="cook-step-num">
                       {isDone ? <Check size={14} /> : idx + 1}
                     </span>
-                    <span style={{ fontSize: '0.9rem' }}>{step}</span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '0.9rem' }}>{step}</div>
+                      {stepTimers.length > 0 && (
+                        <div className="step-timer-row">
+                          {stepTimers.map((st) => (
+                            <button
+                              key={st.seconds}
+                              type="button"
+                              className="step-timer-chip"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                startStepTimer(idx + 1, st.label, st.seconds)
+                              }}
+                            >
+                              <Timer size={12} />
+                              <span>{st.label} starten</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )
               })}

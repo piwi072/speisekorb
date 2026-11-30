@@ -1,6 +1,7 @@
 import type { BudgetTier, IngredientSpec, NutritionLabel, RecipeNutrition, Unit } from '../types'
 import { extractRecipeWithGemini } from './gemini'
 import { inferItemMeta, isExactCatalogMatch, lookupCatalogItem } from './ingredients'
+import { getSupabaseConfig } from './sync'
 
 const UNIT_ALIASES: Array<[RegExp, Unit]> = [
   [/^(kg|kilogramm|kilo)\b\.?/i, 'kg'],
@@ -584,6 +585,37 @@ export async function importRecipeFromUrl(
 
   const apiKey = options.apiKey?.trim() || ''
   let fallbackHtml = ''
+
+  // 0. Optional Supabase Edge Function (server-side CORS-free reader if deployed on project)
+  const sbCfg = getSupabaseConfig()
+  if (sbCfg) {
+    try {
+      const baseUrl = sbCfg.url.replace(/\/+$/, '')
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 4500)
+      const edgeRes = await fetch(
+        `${baseUrl}/functions/v1/recipe-proxy?url=${encodeURIComponent(cleanUrl)}`,
+        {
+          signal: controller.signal,
+          headers: {
+            apikey: sbCfg.anonKey,
+            Authorization: `Bearer ${sbCfg.anonKey}`,
+          },
+        }
+      )
+      clearTimeout(timer)
+      if (edgeRes.ok) {
+        const edgeJson = (await edgeRes.json()) as { html?: string }
+        if (edgeJson.html && edgeJson.html.length > 200) {
+          const extracted = extractRecipeFromJsonLd(edgeJson.html, cleanUrl)
+          if (extracted && extracted.ingredients.length > 0) return extracted
+          fallbackHtml = edgeJson.html
+        }
+      }
+    } catch {
+      // Seamless fallback to direct/public readers if Edge Function isn't deployed
+    }
+  }
 
   // 1. Direct browser fetch (works for CORS-enabled sites)
   try {

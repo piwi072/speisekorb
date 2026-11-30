@@ -1,6 +1,20 @@
-import { useState } from 'react'
-import { ArrowDown, ArrowUp, Check, Copy, Share2, Trash2, X } from 'lucide-react'
+import { useRef, useState } from 'react'
+import {
+  ArrowDown,
+  ArrowUp,
+  Camera,
+  Check,
+  Copy,
+  Image as ImageIcon,
+  Plus,
+  Receipt,
+  Share2,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { CATEGORIES, STORE_LABELS, SUPERMARKETS } from '../data/catalog'
+import type { ReceiptScanCommitPayload } from '../store/stateActions'
 import type {
   BasicBoardItem,
   CategoryId,
@@ -10,8 +24,14 @@ import type {
   Unit,
 } from '../types'
 import { formatShoppingListText, resolveAisleOrder } from '../utils/exportShare'
-import { inferItemMeta } from '../utils/ingredients'
+import { createId } from '../utils/id'
+import { compressImageFile, formatAmount, inferItemMeta, normalizeKey } from '../utils/ingredients'
 import { shareTextOrCopy } from '../utils/notifications'
+import {
+  extractReceiptWithGemini,
+  matchReceiptItemToShoppingList,
+  type ScannedReceiptItem,
+} from '../utils/receipt'
 import { ItemIcon } from './ItemIcon'
 
 const UNITS: Unit[] = ['Stk', 'Pack.', 'Becher', 'Dose', 'g', 'kg', 'ml', 'l', 'Bund']
@@ -312,30 +332,370 @@ export function BasicBoardModal({
 
 export function CheckoutModal({
   checkedCount,
+  allShoppingItems,
+  geminiApiKey,
   onClose,
   onConfirm,
+  onApplyReceiptScan,
 }: {
   checkedCount: number
+  allShoppingItems: ShoppingItem[]
+  geminiApiKey: string
   onClose: () => void
   onConfirm: (spend?: number) => void
+  onApplyReceiptScan: (payload: ReceiptScanCommitPayload) => void
 }) {
   const [spendInput, setSpendInput] = useState('')
+  const [detectedStore, setDetectedStore] = useState<SupermarketId | undefined>(undefined)
+  const [scannedItems, setScannedItems] = useState<ScannedReceiptItem[]>([])
+  const [receiptThumbs, setReceiptThumbs] = useState<string[]>([])
+  const [scanning, setScanning] = useState(false)
+  const [scanError, setScanError] = useState<string | null>(null)
+  const [updateKitchen, setUpdateKitchen] = useState(true)
+  const [updateShoppingList, setUpdateShoppingList] = useState(true)
+  const [manualAddText, setManualAddText] = useState('')
+
+  const cameraInputRef = useRef<HTMLInputElement | null>(null)
+  const uploadInputRef = useRef<HTMLInputElement | null>(null)
+  const hasGemini = Boolean(geminiApiKey.trim())
+
+  const handleReceiptFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? [])
+    e.target.value = ''
+    if (files.length === 0) return
+
+    setScanError(null)
+    setScanning(true)
+    try {
+      let latestStore = detectedStore
+      let latestTotal = spendInput ? Number(spendInput) : undefined
+      const mergedMap = new Map<string, ScannedReceiptItem>(
+        scannedItems.map((it) => [it.normalizedKey, { ...it }])
+      )
+      const newThumbs: string[] = []
+
+      for (const file of files) {
+        const compressed = await compressImageFile(file, 1280, 0.82)
+        newThumbs.push(compressed)
+        const result = await extractReceiptWithGemini(compressed, geminiApiKey, allShoppingItems)
+        if (result.store) latestStore = result.store
+        if (result.totalAmount && !latestTotal) latestTotal = result.totalAmount
+
+        for (const item of result.items) {
+          const existing = mergedMap.get(item.normalizedKey)
+          if (existing) {
+            existing.quantity = Math.round((existing.quantity + item.quantity) * 100) / 100
+            existing.matchedShoppingItemIds = Array.from(
+              new Set([...existing.matchedShoppingItemIds, ...item.matchedShoppingItemIds])
+            )
+          } else {
+            mergedMap.set(item.normalizedKey, item)
+          }
+        }
+      }
+
+      setReceiptThumbs((prev) => [...prev, ...newThumbs])
+      setDetectedStore(latestStore)
+      if (latestTotal && latestTotal > 0) {
+        setSpendInput(latestTotal.toFixed(2))
+      }
+      setScannedItems(Array.from(mergedMap.values()))
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : 'Kassenbon konnte nicht gelesen werden.')
+    } finally {
+      setScanning(false)
+    }
+  }
+
+  const toggleScannedItem = (id: string) => {
+    setScannedItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, selected: !it.selected } : it))
+    )
+  }
+
+  const handleAddMissedReceiptItem = (e: React.FormEvent) => {
+    e.preventDefault()
+    const clean = manualAddText.trim()
+    if (!clean) return
+    const meta = inferItemMeta(clean)
+    const displayName = meta.catalog?.name ?? clean.charAt(0).toUpperCase() + clean.slice(1)
+    const norm = normalizeKey(displayName)
+    if (!norm) return
+
+    setScannedItems((prev) => {
+      if (prev.some((p) => p.normalizedKey === norm)) return prev
+      const matched = matchReceiptItemToShoppingList(displayName, allShoppingItems)
+      return [
+        {
+          id: createId('bon-manual'),
+          rawLabel: clean,
+          name: displayName,
+          normalizedKey: norm,
+          quantity: meta.catalog?.defaultAmount ?? 1,
+          unit: meta.catalog?.defaultUnit ?? 'Stk',
+          category: meta.category,
+          icon: meta.icon,
+          selected: true,
+          matchedShoppingItemIds: matched,
+          goesToKitchen: meta.category !== 'household' && meta.category !== 'drinks',
+        },
+        ...prev,
+      ]
+    })
+    setManualAddText('')
+  }
+
+  const selectedItems = scannedItems.filter((i) => i.selected)
+  const matchedListCount = selectedItems.filter((i) => i.matchedShoppingItemIds.length > 0).length
+  const kitchenCount = selectedItems.filter((i) => i.goesToKitchen).length
+  const hasScanResults = scannedItems.length > 0
+
+  const handleConfirm = () => {
+    const parsedSpend = spendInput ? Number(spendInput.replace(',', '.')) : undefined
+    const validSpend = parsedSpend && parsedSpend > 0 ? parsedSpend : undefined
+
+    if (hasScanResults) {
+      onApplyReceiptScan({
+        items: scannedItems,
+        actualSpend: validSpend,
+        detectedStore,
+        updateKitchen,
+        updateShoppingList,
+        alsoCompleteCheckedItems: checkedCount > 0,
+      })
+      onClose()
+      return
+    }
+
+    if (checkedCount > 0) {
+      onConfirm(validSpend)
+      onClose()
+    } else if (validSpend) {
+      onApplyReceiptScan({
+        items: [],
+        actualSpend: validSpend,
+        detectedStore,
+        updateKitchen: false,
+        updateShoppingList: false,
+      })
+      onClose()
+    }
+  }
+
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-grabber" aria-hidden="true" />
         <div className="modal-header">
-          <h2 className="modal-title">Einkauf abschließen</h2>
+          <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Receipt size={19} color="var(--sage)" />
+            <span>{checkedCount > 0 ? 'Einkauf & Kassenbon' : 'Kassenbon scannen'}</span>
+          </h2>
           <button type="button" className="btn btn-secondary btn-icon" onClick={onClose}>
             <X size={18} />
           </button>
         </div>
+
         <div className="modal-body">
-          <p style={{ margin: 0, fontSize: '0.9rem' }}>
-            <strong>{checkedCount} gekaufte Artikel</strong> werden in deinen{' '}
-            <strong>Vorrat</strong> übernommen und im <strong>Alltags-Verbrauch</strong>{' '}
-            (isoliert von Rezepten) erfasst.
-          </p>
+          {checkedCount > 0 && !hasScanResults && (
+            <p className="muted-note" style={{ margin: 0 }}>
+              <strong>{checkedCount} abgehakte Artikel</strong> im Wagen bereit — du kannst direkt
+              abschließen oder zusätzlich deinen Kassenbon scannen.
+            </p>
+          )}
+
+          {/* Camera Photo OR Screenshot / Gallery Image Upload */}
+          <div className="receipt-scan-box">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ fontWeight: 700, fontSize: '0.86rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Sparkles size={15} color="var(--sage)" />
+                Kassenbon oder digitalen Bon auslesen
+              </span>
+              {detectedStore && SUPERMARKETS[detectedStore] && (
+                <span className="tier-tag basic">{SUPERMARKETS[detectedStore].label}</span>
+              )}
+            </div>
+            <p className="muted-note" style={{ margin: 0 }}>
+              Fotografiere den Bon oder lade einen Screenshot / ein Bild hoch — Artikel, Summe,{' '}
+              <strong>Küche</strong> und <strong>Einkaufsliste</strong> werden automatisch abgeglichen.
+            </p>
+
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              style={{ display: 'none' }}
+              onChange={handleReceiptFiles}
+            />
+            <input
+              ref={uploadInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              style={{ display: 'none' }}
+              onChange={handleReceiptFiles}
+            />
+
+            <div className="receipt-scan-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={scanning}
+                onClick={() => cameraInputRef.current?.click()}
+              >
+                <Camera size={15} />
+                {scanning ? 'Lese Bon…' : 'Foto aufnehmen'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={scanning}
+                onClick={() => uploadInputRef.current?.click()}
+              >
+                <ImageIcon size={15} />
+                {scanning
+                  ? 'Bitte warten…'
+                  : hasScanResults
+                    ? '+ Weiteres Bild'
+                    : 'Screenshot / Bild'}
+              </button>
+            </div>
+
+            {!hasGemini && (
+              <p className="muted-note" style={{ margin: 0 }}>
+                Hinweis: Bitte hinterlege einmal euren kostenlosen Gemini-Key oben rechts unter{' '}
+                <strong>Profil &amp; Haushalt → Admin</strong>.
+              </p>
+            )}
+
+            {receiptThumbs.length > 0 && (
+              <div className="receipt-thumb-strip">
+                {receiptThumbs.map((src, i) => (
+                  <img key={i} src={src} alt={`Bon ${i + 1}`} className="receipt-thumb" />
+                ))}
+                <span className="muted-note">
+                  {scannedItems.length} Artikel erkannt
+                  {matchedListCount > 0 ? ` · ${matchedListCount} auf Einkaufsliste` : ''}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {scanError && (
+            <div
+              style={{
+                padding: '9px 12px',
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--terracotta-soft)',
+                color: 'var(--terracotta-deep)',
+                fontSize: '0.82rem',
+                fontWeight: 600,
+              }}
+            >
+              {scanError}
+            </div>
+          )}
+
+          {hasScanResults && (
+            <>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span className="form-label">
+                    Erkannte Artikel ({selectedItems.length}/{scannedItems.length} ausgewählt)
+                  </span>
+                </div>
+
+                <div className="receipt-items-list">
+                  {scannedItems.map((it) => (
+                    <button
+                      key={it.id}
+                      type="button"
+                      className={`receipt-item-row ${it.selected ? 'selected' : 'unselected'}`}
+                      onClick={() => toggleScannedItem(it.id)}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <span className="receipt-check-circle">
+                          {it.selected && <Check size={12} />}
+                        </span>
+                        <ItemIcon name={it.name} fallback={it.icon} size={20} />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: '0.86rem' }}>
+                            {it.name}
+                            {it.quantity > 1 || it.unit !== 'Stk'
+                              ? ` (${formatAmount(it.quantity, it.unit)})`
+                              : ''}
+                          </div>
+                          {it.price !== undefined && (
+                            <div className="muted-note" style={{ fontSize: '0.72rem' }}>
+                              {it.price.toFixed(2).replace('.', ',')} €
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="receipt-badges">
+                        {it.matchedShoppingItemIds.length > 0 && (
+                          <span className="receipt-badge matched">✓ Einkaufsliste</span>
+                        )}
+                        {it.goesToKitchen ? (
+                          <span className="receipt-badge kitchen">→ Küche</span>
+                        ) : (
+                          <span className="receipt-badge neutral">Haushalt</span>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                <form onSubmit={handleAddMissedReceiptItem} style={{ display: 'flex', gap: 6, marginTop: 2 }}>
+                  <input
+                    type="text"
+                    className="text-input"
+                    style={{ padding: '7px 10px', fontSize: '0.84rem' }}
+                    placeholder="Artikel auf Bon gefehlt? Schnell ergänzen…"
+                    value={manualAddText}
+                    onChange={(e) => setManualAddText(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-secondary btn-sm"
+                    disabled={!manualAddText.trim()}
+                  >
+                    <Plus size={14} />
+                  </button>
+                </form>
+              </div>
+
+              <div className="receipt-sync-options">
+                <label className="receipt-toggle-opt">
+                  <input
+                    type="checkbox"
+                    checked={updateKitchen}
+                    onChange={(e) => setUpdateKitchen(e.target.checked)}
+                  />
+                  <span>
+                    Mit <strong>Küche</strong> synchronisieren ({kitchenCount} Lebensmittel als „Da“)
+                  </span>
+                </label>
+                <label className="receipt-toggle-opt">
+                  <input
+                    type="checkbox"
+                    checked={updateShoppingList}
+                    onChange={(e) => setUpdateShoppingList(e.target.checked)}
+                  />
+                  <span>
+                    <strong>Einkaufsliste</strong> aktualisieren (
+                    {matchedListCount + checkedCount > 0
+                      ? `${matchedListCount + checkedCount} Artikel abhaken`
+                      : 'gekaufte Artikel abgleichen'}
+                    )
+                  </span>
+                </label>
+              </div>
+            </>
+          )}
+
           <label className="form-field">
             <span className="form-label">Kassenbon-Summe in € (optional)</span>
             <input
@@ -349,6 +709,7 @@ export function CheckoutModal({
             />
           </label>
         </div>
+
         <div className="modal-footer">
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Abbrechen
@@ -356,12 +717,14 @@ export function CheckoutModal({
           <button
             type="button"
             className="btn btn-sage"
-            onClick={() => {
-              const val = spendInput ? Number(spendInput) : undefined
-              onConfirm(val && val > 0 ? val : undefined)
-            }}
+            disabled={
+              scanning ||
+              (!hasScanResults && checkedCount === 0 && !(Number(spendInput.replace(',', '.')) > 0))
+            }
+            onClick={handleConfirm}
           >
-            <Check size={16} /> Abschließen
+            <Check size={16} />
+            {hasScanResults ? 'Übernehmen & Aktualisieren' : 'Abschließen'}
           </button>
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import {
   Bell,
   CalendarDays,
@@ -8,12 +8,9 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react'
-import { DishDetailSheet } from './components/DishDetailSheet'
 import { DishOverview } from './components/DishOverview'
-import { HouseholdHub } from './components/HouseholdHub'
-import { KitchenHub } from './components/KitchenHub'
 import { PlanQuickCheckModal } from './components/PlanQuickCheckModal'
-import { RecipeEditorModal, type SharedRecipePayload } from './components/RecipeEditorModal'
+import type { SharedRecipePayload } from './components/RecipeEditorModal'
 import { ShoppingList } from './components/ShoppingList'
 import { WeekPlanner } from './components/WeekPlanner'
 import { useOverlayBackGuard } from './hooks/useEscapeClose'
@@ -21,6 +18,19 @@ import { useSpeisekorbStore } from './store/useSpeisekorbStore'
 import type { MealSlot, PlannedMeal, Recipe, TabId } from './types'
 import { getActiveReminderNow } from './utils/notifications'
 import { getJoinParamsFromUrl, loadActiveTab, saveActiveTab } from './utils/sync'
+
+const DishDetailSheet = lazy(() =>
+  import('./components/DishDetailSheet').then((m) => ({ default: m.DishDetailSheet }))
+)
+const HouseholdHub = lazy(() =>
+  import('./components/HouseholdHub').then((m) => ({ default: m.HouseholdHub }))
+)
+const KitchenHub = lazy(() =>
+  import('./components/KitchenHub').then((m) => ({ default: m.KitchenHub }))
+)
+const RecipeEditorModal = lazy(() =>
+  import('./components/RecipeEditorModal').then((m) => ({ default: m.RecipeEditorModal }))
+)
 
 type MainTabId = Exclude<TabId, 'household'>
 
@@ -288,6 +298,8 @@ export function App() {
               setQuickCheckTarget({ recipe, dayIndex, slot })
             }
             onToggleMealCooked={store.toggleMealCooked}
+            onToggleFavorite={store.toggleFavorite}
+            onUpdateFamilyNote={store.updateRecipeFamilyNote}
             onChangeMealServings={store.changePlannedServings}
             onRemoveMeal={store.removePlannedMeal}
             onAutoFillWeek={store.autoFillWeek}
@@ -301,24 +313,26 @@ export function App() {
         )}
 
         {activeTab === 'kitchen' && (
-          <KitchenHub
-            pantry={store.state.pantry}
-            recipes={store.liveRecipes}
-            openShoppingItems={store.liveShoppingItems}
-            defaultServings={store.state.settings.peopleCount}
-            geminiApiKey={store.effectiveGeminiKey}
-            onToggleDryStaple={store.toggleDryStaple}
-            onToggleFridgeItem={store.toggleFridgeItem}
-            onAddFridgeItemsBulk={store.addFridgeItemsBulk}
-            onMarkEmptyAndBuy={store.markEmptyAndBuy}
-            onAddMissingToShopping={(names) => {
-              names.forEach((n) => store.addShoppingItem({ name: n, sourceType: 'recipe' }))
-              store.showToast(`${names.length} Zutaten auf der Liste`)
-            }}
-            onOpenRecipeDetail={(recipe) => setDetailTarget({ recipe })}
-            onSaveDynamicRecipe={(recipe) => store.saveRecipe(recipe)}
-            onNotifyToast={(msg) => store.showToast(msg)}
-          />
+          <Suspense fallback={null}>
+            <KitchenHub
+              pantry={store.state.pantry}
+              recipes={store.liveRecipes}
+              openShoppingItems={store.liveShoppingItems}
+              defaultServings={store.state.settings.peopleCount}
+              geminiApiKey={store.effectiveGeminiKey}
+              onToggleDryStaple={store.toggleDryStaple}
+              onToggleFridgeItem={store.toggleFridgeItem}
+              onAddFridgeItemsBulk={store.addFridgeItemsBulk}
+              onMarkEmptyAndBuy={store.markEmptyAndBuy}
+              onAddMissingToShopping={(names) => {
+                names.forEach((n) => store.addShoppingItem({ name: n, sourceType: 'recipe' }))
+                store.showToast(`${names.length} Zutaten auf der Liste`)
+              }}
+              onOpenRecipeDetail={(recipe) => setDetailTarget({ recipe })}
+              onSaveDynamicRecipe={(recipe) => store.saveRecipe(recipe)}
+              onNotifyToast={(msg) => store.showToast(msg)}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'shopping' && (
@@ -335,6 +349,7 @@ export function App() {
             pantry={store.state.pantry}
             activeShopper={store.state.household.activeShopper}
             currentMemberName={store.currentMember.name}
+            geminiApiKey={store.effectiveGeminiKey}
             onChangeSupermarket={(s) => store.updateSettings({ supermarket: s })}
             onUpdateCustomAisleOrder={(order) =>
               store.updateSettings({ supermarket: 'custom', customAisleOrder: order })
@@ -351,35 +366,38 @@ export function App() {
             onSaveCustomCollection={store.saveCustomCollection}
             onDeleteCollection={store.deleteBasicCollection}
             onCompleteShopping={store.completeShopping}
+            onApplyReceiptScan={store.applyReceiptScan}
             onToggleShoppingNow={store.toggleShoppingNow}
             onNotifyToast={(msg) => store.showToast(msg)}
           />
         )}
 
         {activeTab === 'household' && (
-          <HouseholdHub
-            state={store.state}
-            currentMemberId={store.currentMember.id}
-            geminiApiKey={store.effectiveGeminiKey}
-            syncStatus={store.syncStatus}
-            syncError={store.syncError}
-            theme={store.theme}
-            onBack={() => setActiveTab(lastMainTab)}
-            onSelectMember={store.selectMember}
-            onUpdateHouseholdName={store.updateHouseholdName}
-            onUpdateGeminiKey={store.updateHouseholdGeminiKey}
-            onAddMember={store.addMember}
-            onRenameMember={store.renameMember}
-            onRemoveMember={store.removeMember}
-            onJoinHouseholdCode={store.joinHouseholdCode}
-            onReconnectSync={store.reconnectSync}
-            onUpdateReminder={store.updateReminder}
-            onAddReminder={store.addReminder}
-            onDeleteReminder={store.deleteReminder}
-            onRestoreBackup={store.restoreFromBackup}
-            onToggleTheme={store.toggleTheme}
-            onNotifyToast={(msg) => store.showToast(msg)}
-          />
+          <Suspense fallback={null}>
+            <HouseholdHub
+              state={store.state}
+              currentMemberId={store.currentMember.id}
+              geminiApiKey={store.effectiveGeminiKey}
+              syncStatus={store.syncStatus}
+              syncError={store.syncError}
+              theme={store.theme}
+              onBack={() => setActiveTab(lastMainTab)}
+              onSelectMember={store.selectMember}
+              onUpdateHouseholdName={store.updateHouseholdName}
+              onUpdateGeminiKey={store.updateHouseholdGeminiKey}
+              onAddMember={store.addMember}
+              onRenameMember={store.renameMember}
+              onRemoveMember={store.removeMember}
+              onJoinHouseholdCode={store.joinHouseholdCode}
+              onReconnectSync={store.reconnectSync}
+              onUpdateReminder={store.updateReminder}
+              onAddReminder={store.addReminder}
+              onDeleteReminder={store.deleteReminder}
+              onRestoreBackup={store.restoreFromBackup}
+              onToggleTheme={store.toggleTheme}
+              onNotifyToast={(msg) => store.showToast(msg)}
+            />
+          </Suspense>
         )}
       </main>
 
@@ -441,47 +459,53 @@ export function App() {
 
       {/* Dish Detail & Cooking Mode Modal */}
       {detailTarget && (
-        <DishDetailSheet
-          recipe={
-            store.liveRecipes.find((r) => r.id === detailTarget.recipe.id) ?? detailTarget.recipe
-          }
-          existingPlan={detailTarget.meal}
-          hasLinkedLeftover={
-            detailTarget.meal
-              ? store.livePlannedMeals.some((m) => m.parentMealId === detailTarget.meal!.id)
-              : false
-          }
-          defaultServings={store.state.settings.peopleCount}
-          daysCount={store.state.settings.daysCount}
-          planLayout={store.state.settings.planLayout}
-          mealMode={store.state.settings.mealMode}
-          pantry={store.state.pantry}
-          openShoppingItems={store.liveShoppingItems}
-          onClose={() => setDetailTarget(null)}
-          onSavePlan={store.savePlanFromDetail}
-          onRemovePlan={store.removePlannedMeal}
-          onToggleDryStaple={store.toggleDryStaple}
-          onToggleFavorite={store.toggleFavorite}
-          onEditRecipe={(r) => {
-            setDetailTarget(null)
-            setEditorTarget({ open: true, recipe: r, shareDraft: null })
-          }}
-          onDeleteRecipe={(id) => {
-            store.deleteRecipe(id)
-            setDetailTarget(null)
-          }}
-        />
+        <Suspense fallback={null}>
+          <DishDetailSheet
+            recipe={
+              store.liveRecipes.find((r) => r.id === detailTarget.recipe.id) ?? detailTarget.recipe
+            }
+            existingPlan={detailTarget.meal}
+            hasLinkedLeftover={
+              detailTarget.meal
+                ? store.livePlannedMeals.some((m) => m.parentMealId === detailTarget.meal!.id)
+                : false
+            }
+            defaultServings={store.state.settings.peopleCount}
+            daysCount={store.state.settings.daysCount}
+            planLayout={store.state.settings.planLayout}
+            mealMode={store.state.settings.mealMode}
+            pantry={store.state.pantry}
+            openShoppingItems={store.liveShoppingItems}
+            onClose={() => setDetailTarget(null)}
+            onSavePlan={store.savePlanFromDetail}
+            onRemovePlan={store.removePlannedMeal}
+            onToggleDryStaple={store.toggleDryStaple}
+            onToggleFavorite={store.toggleFavorite}
+            onUpdateFamilyNote={store.updateRecipeFamilyNote}
+            onEditRecipe={(r) => {
+              setDetailTarget(null)
+              setEditorTarget({ open: true, recipe: r, shareDraft: null })
+            }}
+            onDeleteRecipe={(id) => {
+              store.deleteRecipe(id)
+              setDetailTarget(null)
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Custom Recipe & Import Modal */}
       {editorTarget.open && (
-        <RecipeEditorModal
-          initialRecipe={editorTarget.recipe}
-          initialShareDraft={editorTarget.shareDraft}
-          geminiApiKey={store.effectiveGeminiKey}
-          onClose={() => setEditorTarget({ open: false, recipe: null, shareDraft: null })}
-          onSave={store.saveRecipe}
-        />
+        <Suspense fallback={null}>
+          <RecipeEditorModal
+            initialRecipe={editorTarget.recipe}
+            initialShareDraft={editorTarget.shareDraft}
+            householdCode={store.state.household.code}
+            geminiApiKey={store.effectiveGeminiKey}
+            onClose={() => setEditorTarget({ open: false, recipe: null, shareDraft: null })}
+            onSave={store.saveRecipe}
+          />
+        </Suspense>
       )}
 
       {/* Soft Apple-Style Frosted Floating Toast */}

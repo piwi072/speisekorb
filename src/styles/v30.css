@@ -1,0 +1,257 @@
+/* Speisekorb v3.0 Modular Styles: Kassenbon-Scanner, Koch-Timer & Familien-Notizen */
+
+/* 1. Kassenbon-Scanner & Einkauf-Abschließen Sheet */
+.receipt-scan-box {
+  background: var(--bg-subtle);
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.receipt-scan-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 390px) {
+  .receipt-scan-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+.receipt-thumb-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-top: 2px;
+}
+
+.receipt-thumb {
+  width: 52px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  flex-shrink: 0;
+}
+
+.receipt-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 270px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.receipt-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-surface);
+  text-align: left;
+  transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.receipt-item-row.selected {
+  border-color: var(--sage);
+  background: var(--sage-soft);
+}
+
+.receipt-item-row.unselected {
+  opacity: 0.55;
+}
+
+.receipt-check-circle {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--bg-surface);
+  color: #fff;
+}
+
+.receipt-item-row.selected .receipt-check-circle {
+  background: var(--sage);
+  border-color: var(--sage);
+}
+
+.receipt-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.receipt-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.receipt-badge.matched {
+  background: var(--terracotta-soft);
+  color: var(--terracotta-deep);
+}
+
+.receipt-badge.kitchen {
+  background: rgba(43, 122, 84, 0.16);
+  color: var(--sage);
+}
+
+.receipt-badge.neutral {
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+}
+
+.receipt-sync-options {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+}
+
+.receipt-toggle-opt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+  cursor: pointer;
+}
+
+.receipt-toggle-opt input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--sage);
+  flex-shrink: 0;
+}
+
+/* 2. Kochmodus Active Timer Bar & Step Timer Chips */
+.active-timers-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  z-index: 4;
+}
+
+.active-timer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1.5px solid var(--sage);
+  box-shadow: var(--shadow-sm);
+}
+
+.active-timer-bar.done {
+  border-color: var(--terracotta);
+  background: var(--terracotta-soft);
+  animation: timerPulse 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes timerPulse {
+  from {
+    box-shadow: 0 0 0 0 rgba(216, 82, 58, 0.25);
+  }
+  to {
+    box-shadow: 0 0 0 5px rgba(216, 82, 58, 0.08);
+  }
+}
+
+.active-timer-clock {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--sage);
+}
+
+.active-timer-bar.done .active-timer-clock {
+  color: var(--terracotta-deep);
+}
+
+.step-timer-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.step-timer-chip {
+  border: 1px solid rgba(43, 122, 84, 0.35);
+  background: var(--sage-soft);
+  color: var(--sage);
+  border-radius: var(--radius-pill);
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: transform 0.12s ease, background 0.14s ease;
+}
+
+.step-timer-chip:active {
+  transform: scale(0.96);
+}
+
+/* 3. Familien-Notiz ("Wie war's?") */
+.family-note-box {
+  background: var(--ochre-soft);
+  border: 1px solid rgba(200, 123, 26, 0.28);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.family-note-trigger {
+  align-self: flex-start;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--ink-secondary);
+  border-radius: var(--radius-pill);
+  padding: 5px 11px;
+  font-size: 0.77rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cooked-feedback-bar {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+}

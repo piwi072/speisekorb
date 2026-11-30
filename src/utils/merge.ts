@@ -239,7 +239,13 @@ export function mergedDiffersFromRemote(merged: AppState, remote: AppState): boo
     JSON.stringify({
       household: s.household,
       settings: s.settings,
-      recipes: (s.recipes ?? []).map((r) => [r.id, r.updatedAt, r.deletedAt, r.favorite]),
+      recipes: (s.recipes ?? []).map((r) => [
+        r.id,
+        r.updatedAt,
+        r.deletedAt,
+        r.favorite,
+        r.familyNote,
+      ]),
       meals: (s.plannedMeals ?? []).map((m) => [m.id, m.servings, m.cooked, m.updatedAt, m.deletedAt]),
       shopping: (s.shoppingItems ?? []).map((i) => [
         i.id,

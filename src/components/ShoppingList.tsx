@@ -10,6 +10,7 @@ import {
   List,
   Pencil,
   Plus,
+  Receipt,
   RefreshCw,
   Send,
   Share2,
@@ -26,6 +27,7 @@ import {
   SUPERMARKETS,
 } from '../data/catalog'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import type { ReceiptScanCommitPayload } from '../store/stateActions'
 import type {
   ActiveShopper,
   BasicBoardItem,
@@ -75,6 +77,7 @@ interface ShoppingListProps {
   pantry: PantryInventory
   activeShopper: ActiveShopper | null
   currentMemberName: string
+  geminiApiKey: string
   onChangeSupermarket: (store: SupermarketId) => void
   onUpdateCustomAisleOrder: (order: CategoryId[]) => void
   onUpdateBudget: (patch: { budgetEnabled?: boolean; weeklyBudget?: number }) => void
@@ -97,6 +100,7 @@ interface ShoppingListProps {
   onSaveCustomCollection: (col: BasicCollection) => void
   onDeleteCollection: (id: string) => void
   onCompleteShopping: (actualSpend?: number) => void
+  onApplyReceiptScan: (payload: ReceiptScanCommitPayload) => void
   onToggleShoppingNow: () => void
   onNotifyToast: (msg: string) => void
 }
@@ -114,6 +118,7 @@ export function ShoppingList({
   pantry,
   activeShopper,
   currentMemberName,
+  geminiApiKey,
   onChangeSupermarket,
   onUpdateCustomAisleOrder,
   onUpdateBudget,
@@ -128,6 +133,7 @@ export function ShoppingList({
   onSaveCustomCollection,
   onDeleteCollection,
   onCompleteShopping,
+  onApplyReceiptScan,
   onToggleShoppingNow,
   onNotifyToast,
 }: ShoppingListProps) {
@@ -391,6 +397,17 @@ export function ShoppingList({
               <Share2 size={15} />
             </button>
           )}
+
+          <button
+            type="button"
+            id="btn-scan-receipt"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setCheckoutOpen(true)}
+            title="Kassenbon fotografieren oder Screenshot hochladen"
+          >
+            <Receipt size={14} />
+            <span>Bon</span>
+          </button>
 
           {!activeShopper && (
             <button
@@ -1229,9 +1246,15 @@ export function ShoppingList({
       {checkoutOpen && (
         <CheckoutModal
           checkedCount={checkedItems.length}
+          allShoppingItems={items}
+          geminiApiKey={geminiApiKey}
           onClose={() => setCheckoutOpen(false)}
           onConfirm={(spend) => {
             onCompleteShopping(spend)
+            setCheckoutOpen(false)
+          }}
+          onApplyReceiptScan={(payload) => {
+            onApplyReceiptScan(payload)
             setCheckoutOpen(false)
           }}
         />

@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/index.css'
 import './styles/v23.css'
+import './styles/v30.css'
 import App from './App'
 import { captureInstallPrompt } from './utils/pwaInstall'
 

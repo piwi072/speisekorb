@@ -6,10 +6,12 @@ import type {
   PurchaseRecord,
   ShoppingItem,
   StoreType,
+  SupermarketId,
   Unit,
   WeekTemplate,
 } from '../types'
 import { createId, secureRandomIndex } from '../utils/id'
+import type { ScannedReceiptItem } from '../utils/receipt'
 import {
   buildSyncedShoppingList,
   formatAmount,
@@ -562,5 +564,185 @@ export function applyCompleteShopping(
           ? null
           : prev.household.activeShopper,
     },
+  }
+}
+
+export interface ReceiptScanCommitPayload {
+  items: ScannedReceiptItem[]
+  actualSpend?: number
+  detectedStore?: SupermarketId
+  updateKitchen: boolean
+  updateShoppingList: boolean
+  alsoCompleteCheckedItems?: boolean
+}
+
+/**
+ * Applies a scanned Kassenbon / eBon screenshot to Kitchen pantry, Shopping List,
+ * Purchase History, and Spend History in one conflict-free atomic update.
+ */
+export function applyReceiptScanToState(
+  prev: AppState,
+  payload: ReceiptScanCommitPayload,
+  currentMemberName: string,
+  nowIso = new Date().toISOString()
+): AppState {
+  const selected = payload.items.filter((i) => i.selected)
+  const extraChecked = payload.alsoCompleteCheckedItems
+    ? prev.shoppingItems.filter((i) => !i.deletedAt && i.checked)
+    : []
+
+  if (selected.length === 0 && extraChecked.length === 0 && !payload.actualSpend) {
+    return prev
+  }
+
+  // 1. Update Kitchen ("Was ist da?")
+  let pantry = prev.pantry
+  if (payload.updateKitchen) {
+    const addDry: string[] = []
+    const addFridge: string[] = []
+
+    for (const item of selected) {
+      if (isLongLastingIngredient(item.name, item.category)) {
+        addDry.push(item.normalizedKey)
+      } else if (item.goesToKitchen && item.category !== 'household' && item.category !== 'drinks') {
+        addFridge.push(item.normalizedKey)
+      }
+    }
+    for (const cartItem of extraChecked) {
+      if (isLongLastingIngredient(cartItem.name, cartItem.category)) {
+        addDry.push(cartItem.normalizedKey)
+      } else if (cartItem.category !== 'household' && cartItem.category !== 'drinks') {
+        addFridge.push(cartItem.normalizedKey)
+      }
+    }
+
+    if (addDry.length > 0 || addFridge.length > 0) {
+      pantry = updatePantryWithTimestamps(prev.pantry, { addDry, addFridge }, nowIso)
+    }
+  }
+
+  // 2. Update Shopping List (check off & clear matched items + optional checked cart items)
+  const completedIds = new Set<string>()
+  const boughtRecipeOrAutoKeys = new Set<string>(prev.dismissedAutoKeys)
+
+  if (payload.updateShoppingList) {
+    for (const item of selected) {
+      for (const id of item.matchedShoppingItemIds) {
+        completedIds.add(id)
+      }
+      boughtRecipeOrAutoKeys.add(item.normalizedKey)
+    }
+    for (const cartItem of extraChecked) {
+      completedIds.add(cartItem.id)
+      if (!cartItem.isManual) {
+        boughtRecipeOrAutoKeys.add(cartItem.normalizedKey)
+      }
+    }
+  }
+
+  const dismissedAutoKeys = Array.from(boughtRecipeOrAutoKeys)
+  const rawShopping = prev.shoppingItems.map((i) =>
+    completedIds.has(i.id) ? { ...i, checked: true, deletedAt: nowIso, updatedAt: nowIso } : i
+  )
+  const shoppingItems = payload.updateShoppingList
+    ? buildSyncedShoppingList(
+        prev.plannedMeals,
+        prev.recipes,
+        pantry,
+        rawShopping,
+        dismissedAutoKeys
+      )
+    : prev.shoppingItems
+
+  // 3. Record purchase history (without double-counting items that were both in cart & on receipt)
+  const recordedKeys = new Set<string>()
+  const newRecords: PurchaseRecord[] = []
+
+  for (const item of selected) {
+    recordedKeys.add(item.normalizedKey)
+    const matchedListEntry = prev.shoppingItems.find((s) =>
+      item.matchedShoppingItemIds.includes(s.id)
+    )
+    newRecords.push({
+      id: createId('hist'),
+      itemName: item.name,
+      normalizedKey: item.normalizedKey,
+      category: item.category,
+      icon: item.icon,
+      quantity: Math.max(1, Math.round(item.quantity || 1)),
+      unit: item.unit,
+      sourceType:
+        matchedListEntry && matchedListEntry.sourceType === 'recipe' && !matchedListEntry.isManual
+          ? 'recipe'
+          : 'staple',
+      purchasedAt: nowIso,
+    })
+  }
+
+  for (const cartItem of extraChecked) {
+    if (recordedKeys.has(cartItem.normalizedKey)) continue
+    recordedKeys.add(cartItem.normalizedKey)
+    newRecords.push({
+      id: createId('hist'),
+      itemName: cartItem.name,
+      normalizedKey: cartItem.normalizedKey,
+      category: cartItem.category,
+      icon: cartItem.icon,
+      quantity: Math.max(1, Math.round(cartItem.amount ?? 1)),
+      unit: cartItem.unit,
+      sourceType: cartItem.sourceType === 'recipe' && !cartItem.isManual ? 'recipe' : 'staple',
+      purchasedAt: nowIso,
+    })
+  }
+
+  const totalItemCount = Math.max(1, newRecords.length)
+
+  return {
+    ...prev,
+    dismissedAutoKeys,
+    pantry,
+    shoppingItems,
+    purchaseHistory: [...prev.purchaseHistory, ...newRecords].slice(-600),
+    spendHistory:
+      payload.actualSpend && payload.actualSpend > 0
+        ? [
+            {
+              id: createId('spend'),
+              date: nowIso,
+              amount: payload.actualSpend,
+              store: payload.detectedStore ?? prev.settings.supermarket,
+              itemCount: totalItemCount,
+            },
+            ...prev.spendHistory,
+          ].slice(0, 60)
+        : prev.spendHistory,
+    household: {
+      ...prev.household,
+      activeShopper:
+        prev.household.activeShopper?.memberName === currentMemberName
+          ? null
+          : prev.household.activeShopper,
+    },
+  }
+}
+
+export function applyUpdateRecipeFamilyNote(
+  prev: AppState,
+  recipeId: string,
+  familyNote: string,
+  nowIso = new Date().toISOString()
+): AppState {
+  const clean = familyNote.trim()
+  return {
+    ...prev,
+    recipes: prev.recipes.map((r) =>
+      r.id === recipeId
+        ? {
+            ...r,
+            familyNote: clean || undefined,
+            updatedAt: nowIso,
+          }
+        : r
+    ),
   }
 }

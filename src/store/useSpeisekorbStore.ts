@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { SUPERMARKETS } from '../data/catalog'
 import { createInitialState } from '../data/defaultState'
 import type {
   AppState,
@@ -15,6 +16,7 @@ import type {
 import { createId } from '../utils/id'
 import { buildSyncedShoppingList, formatAmount, normalizeKey } from '../utils/ingredients'
 import { parseBackupJson } from '../utils/migrate'
+import { sendLocalNotification, triggerHouseholdWebPush } from '../utils/notifications'
 import {
   getJoinParamsFromUrl,
   HouseholdSyncClient,
@@ -37,10 +39,13 @@ import {
   applyCompleteShopping,
   applyDeleteRecipe,
   applyLoadWeekTemplate,
+  applyReceiptScanToState,
   applyRemovePlannedMeal,
   applySavePlanFromDetail,
   applySaveWeekTemplate,
   applyToggleMealCooked,
+  applyUpdateRecipeFamilyNote,
+  type ReceiptScanCommitPayload,
   type SavePlanPayload,
 } from './stateActions'
 
@@ -124,25 +129,6 @@ export function useSpeisekorbStore() {
     }
   }, [])
 
-  // Hardened RPC + Broadcast Realtime sync
-  useEffect(() => {
-    const client = new HouseholdSyncClient()
-    syncClientRef.current = client
-    client.connect(
-      state.household.code,
-      () => stateRef.current,
-      (merged) => setState(merged),
-      (status, error) => {
-        setSyncStatus(status)
-        setSyncError(error ?? null)
-      }
-    )
-    return () => {
-      client.disconnect()
-      syncClientRef.current = null
-    }
-  }, [state.household.code, syncVersion])
-
   const currentMember = useMemo(() => {
     return (
       state.household.members.find((m) => m.id === currentMemberId) ||
@@ -155,11 +141,64 @@ export function useSpeisekorbStore() {
     )
   }, [state.household.members, currentMemberId])
 
+  const currentMemberNameRef = useRef(currentMember.name)
+  const lastNotifiedShopperRef = useRef<string | null>(
+    state.household.activeShopper?.startedAt ?? null
+  )
+
+  useEffect(() => {
+    currentMemberNameRef.current = currentMember.name
+  }, [currentMember.name])
+
   const showToast = useCallback((message: string, canUndo = false) => {
     setToast({ message, canUndo })
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
     toastTimerRef.current = window.setTimeout(() => setToast(null), canUndo ? 3200 : 2000)
   }, [])
+
+  // Hardened RPC + Broadcast Realtime sync
+  useEffect(() => {
+    const client = new HouseholdSyncClient()
+    syncClientRef.current = client
+    client.connect(
+      state.household.code,
+      () => stateRef.current,
+      (merged) => {
+        const shopper = merged.household.activeShopper
+        if (
+          shopper &&
+          shopper.startedAt !== lastNotifiedShopperRef.current &&
+          shopper.memberName !== currentMemberNameRef.current
+        ) {
+          lastNotifiedShopperRef.current = shopper.startedAt
+          const ageMs = Date.now() - new Date(shopper.startedAt).getTime()
+          if (ageMs >= 0 && ageMs < 25 * 60 * 1000) {
+            const storeLabel = SUPERMARKETS[shopper.store]?.label ?? 'Supermarkt'
+            const openCount = merged.shoppingItems.filter((i) => !i.deletedAt && !i.checked).length
+            sendLocalNotification(
+              `🛒 ${shopper.memberName} geht zu ${storeLabel}`,
+              openCount > 0
+                ? `${openCount} Artikel offen — braucht noch jemand was?`
+                : 'Braucht noch jemand etwas? Schnell in Speisekorb ergänzen!',
+              { tag: 'speisekorb-shopper', url: './?tab=shopping' }
+            )
+            showToast(`🛒 ${shopper.memberName} geht gerade zu ${storeLabel}!`)
+          }
+        } else if (!shopper) {
+          lastNotifiedShopperRef.current = null
+        }
+        setState(merged)
+      },
+      (status, error) => {
+        setSyncStatus(status)
+        setSyncError(error ?? null)
+      }
+    )
+    return () => {
+      client.disconnect()
+      syncClientRef.current = null
+    }
+  }, [state.household.code, syncVersion, showToast])
 
   const commit = useCallback(
     (updater: (prev: AppState) => AppState, opts?: { undoable?: boolean }) => {
@@ -736,7 +775,34 @@ export function useSpeisekorbStore() {
     [commit, currentMember.name, showToast]
   )
 
+  const applyReceiptScan = useCallback(
+    (payload: ReceiptScanCommitPayload) => {
+      const selectedCount = payload.items.filter((i) => i.selected).length
+      commit((prev) => applyReceiptScanToState(prev, payload, currentMember.name), {
+        undoable: true,
+      })
+      if (selectedCount > 0) {
+        showToast(`Kassenbon übernommen (${selectedCount} Artikel)`, true)
+      } else if (payload.actualSpend) {
+        showToast('Ausgabe gespeichert', true)
+      }
+    },
+    [commit, currentMember.name, showToast]
+  )
+
+  const updateRecipeFamilyNote = useCallback(
+    (recipeId: string, familyNote: string) => {
+      commit((prev) => applyUpdateRecipeFamilyNote(prev, recipeId, familyNote))
+      showToast(familyNote.trim() ? 'Familien-Notiz gespeichert' : 'Notiz entfernt')
+    },
+    [commit, showToast]
+  )
+
   const toggleShoppingNow = useCallback(() => {
+    const cur = stateRef.current
+    const isStarting = !cur.household.activeShopper
+    const startedAt = new Date().toISOString()
+
     commit((prev) => ({
       ...prev,
       household: {
@@ -745,11 +811,27 @@ export function useSpeisekorbStore() {
           ? null
           : {
               memberName: currentMember.name,
-              startedAt: new Date().toISOString(),
+              startedAt,
               store: prev.settings.supermarket,
             },
       },
     }))
+
+    if (isStarting) {
+      lastNotifiedShopperRef.current = startedAt
+      const storeLabel = SUPERMARKETS[cur.settings.supermarket]?.label ?? 'Supermarkt'
+      const openCount = cur.shoppingItems.filter((i) => !i.deletedAt && !i.checked).length
+      void triggerHouseholdWebPush({
+        householdCode: cur.household.code,
+        senderName: currentMember.name,
+        title: `🛒 ${currentMember.name} geht zu ${storeLabel}`,
+        body:
+          openCount > 0
+            ? `${openCount} Artikel offen — braucht noch jemand was?`
+            : 'Braucht noch jemand was? Schnell in Speisekorb ergänzen!',
+        url: './?tab=shopping',
+      })
+    }
   }, [commit, currentMember.name])
 
   // --- Household, Backup & Admin Actions ---
@@ -927,6 +1009,7 @@ export function useSpeisekorbStore() {
     toggleVote,
     toggleFavorite,
     saveRecipe,
+    updateRecipeFamilyNote,
     deleteRecipe,
     updateSettings,
     applyPeopleToAll,
@@ -944,6 +1027,7 @@ export function useSpeisekorbStore() {
     saveCustomCollection,
     deleteBasicCollection,
     completeShopping,
+    applyReceiptScan,
     toggleShoppingNow,
     selectMember,
     updateHouseholdName,

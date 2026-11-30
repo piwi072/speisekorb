@@ -21,6 +21,7 @@ import {
   type ImportedRecipeDraft,
 } from '../utils/ingredients'
 import { DISH_ART_PRESETS, inferDishArtId, type DishArtId } from '../utils/dishArt'
+import { uploadRecipePhotoIfPossible } from '../utils/photoStorage'
 import { loadGeminiApiKey } from '../utils/sync'
 import { DishCover } from './DishCover'
 
@@ -33,6 +34,7 @@ export interface SharedRecipePayload {
 interface RecipeEditorModalProps {
   initialRecipe?: Recipe | null
   initialShareDraft?: SharedRecipePayload | null
+  householdCode?: string
   geminiApiKey?: string
   onClose: () => void
   onSave: (recipe: Recipe) => void
@@ -101,6 +103,7 @@ function extractSharedUrlAndText(share?: SharedRecipePayload | null): {
 export function RecipeEditorModal({
   initialRecipe,
   initialShareDraft,
+  householdCode,
   geminiApiKey,
   onClose,
   onSave,
@@ -221,7 +224,8 @@ export function RecipeEditorModal({
     if (!file) return
     try {
       const compressed = await compressImageFile(file, 480, 0.68)
-      setImage(compressed)
+      const storedUrl = await uploadRecipePhotoIfPossible(compressed, householdCode ?? 'shared')
+      setImage(storedUrl)
     } catch {
       setImportError('Foto konnte nicht verarbeitet werden.')
     }
@@ -366,6 +370,9 @@ export function RecipeEditorModal({
       ingredients: validIngredients,
       steps: steps.length > 0 ? steps : ['Zutaten vorbereiten und nach Geschmack zubereiten.'],
       sourceUrl: sourceUrl.trim() || undefined,
+      familyNote: initialRecipe?.familyNote,
+      cookedCount: initialRecipe?.cookedCount,
+      lastCookedAt: initialRecipe?.lastCookedAt,
       isCustom: initialRecipe ? initialRecipe.isCustom : true,
       favorite: initialRecipe?.favorite ?? false,
     }

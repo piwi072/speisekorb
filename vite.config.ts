@@ -7,5 +7,19 @@ export default defineConfig(() => {
   return {
     base: './',
     plugins: isSingleFile ? [react(), viteSingleFile()] : [react()],
+    build: isSingleFile
+      ? undefined
+      : {
+          rolldownOptions: {
+            output: {
+              manualChunks(id) {
+                if (id.includes('@supabase/')) return 'supabase'
+                if (id.includes('node_modules/react')) return 'vendor'
+                if (id.includes('lucide-react')) return 'icons'
+                return undefined
+              },
+            },
+          },
+        },
   }
 })

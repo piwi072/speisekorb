@@ -25,7 +25,13 @@ import type { AppState, HouseholdMember, ReminderSetting } from '../types'
 import { downloadBackupFile } from '../utils/exportShare'
 import { testGeminiApiKey } from '../utils/gemini'
 import { createId } from '../utils/id'
-import { shareTextOrCopy } from '../utils/notifications'
+import {
+  getNotificationPermission,
+  notificationsSupported,
+  requestNotificationPermission,
+  sendLocalNotification,
+  shareTextOrCopy,
+} from '../utils/notifications'
 import { usePwaInstallPrompt } from '../utils/pwaInstall'
 import {
   buildInviteLink,
@@ -100,7 +106,26 @@ export function HouseholdHub({
     ok: boolean
     message: string
   } | null>(null)
+  const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission())
   const backupFileRef = useRef<HTMLInputElement | null>(null)
+
+  const currentMemberName =
+    state.household.members.find((m) => m.id === currentMemberId)?.name ?? 'Mitglied'
+
+  const handleEnableNotifications = async () => {
+    const res = await requestNotificationPermission(state.household.code, currentMemberName)
+    setNotifPerm(res)
+    if (res === 'granted') {
+      sendLocalNotification(
+        '🔔 Speisekorb Mitteilungen aktiv',
+        'Du wirst informiert, wenn jemand im Haushalt einkaufen geht oder dein Koch-Timer fertig ist.',
+        { tag: 'speisekorb-welcome' }
+      )
+      onNotifyToast('Mitteilungen aktiviert')
+    } else if (res === 'denied') {
+      onNotifyToast('Mitteilungen in den Browser-/Handy-Einstellungen gesperrt')
+    }
+  }
 
   const handleShareInvite = async () => {
     const link = buildInviteLink(state.household.code, existingCfg?.source === 'local')
@@ -188,7 +213,7 @@ export function HouseholdHub({
         </div>
 
         <div className="page-head-actions">
-          <span className="tier-tag">v2.9</span>
+          <span className="tier-tag">v3.0</span>
           <button
             type="button"
             id="btn-theme-toggle"
@@ -412,6 +437,16 @@ export function HouseholdHub({
                   }}
                 >
                   <Smartphone size={14} /> App installieren
+                </button>
+              )}
+              {notificationsSupported() && (
+                <button
+                  type="button"
+                  className={`btn ${notifPerm === 'granted' ? 'btn-sage' : 'btn-secondary'} btn-sm`}
+                  onClick={handleEnableNotifications}
+                >
+                  <Bell size={14} />
+                  {notifPerm === 'granted' ? 'Mitteilungen aktiv ✓' : 'Mitteilungen aktivieren'}
                 </button>
               )}
               <button

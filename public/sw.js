@@ -1,4 +1,4 @@
-const CACHE_NAME = 'speisekorb-v2.9';
+const CACHE_NAME = 'speisekorb-v3.0';
 const MAX_CACHE_ENTRIES = 80;
 const CORE_ASSETS = [
   './',
@@ -24,7 +24,71 @@ self.addEventListener('install', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
   }
+  if (event.data && event.data.type === 'SHOW_NOTIFICATION') {
+    const { title, body, tag, url } = event.data;
+    if (title) {
+      event.waitUntil(
+        self.registration.showNotification(title, {
+          body: body || '',
+          icon: './icon-192.png',
+          badge: './icon-192.png',
+          tag: tag || 'speisekorb-alert',
+          data: { url: url || './?tab=shopping' },
+        })
+      );
+    }
+  }
+});
+
+// Web Push Event (works on iOS Home-Screen PWA & Android Chrome even when app is closed)
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Speisekorb',
+    body: 'Neues Update in eurem Haushalt',
+    tag: 'speisekorb-push',
+    url: './?tab=shopping',
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: './icon-192.png',
+      badge: './icon-192.png',
+      tag: payload.tag || 'speisekorb-push',
+      data: { url: payload.url || './?tab=shopping' },
+    })
+  );
+});
+
+// Tapping a notification focuses the open app or opens directly on the target tab
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || './?tab=shopping';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
 });
 
 self.addEventListener('activate', (event) => {

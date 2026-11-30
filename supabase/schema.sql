@@ -103,3 +103,64 @@ revoke all on function public.upsert_household_by_code(text, jsonb, timestamptz,
 
 grant execute on function public.get_household_by_code(text) to anon, authenticated;
 grant execute on function public.upsert_household_by_code(text, jsonb, timestamptz, text) to anon, authenticated;
+
+-- ============================================================================
+-- Optional v3.0 Erweiterung: Web-Push-Abos & Foto-Storage-Bucket (0 € Free Tier)
+-- ============================================================================
+
+create table if not exists public.push_subscriptions (
+  endpoint text primary key,
+  household_code text not null check (char_length(household_code) >= 8),
+  member_name text,
+  subscription jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.push_subscriptions enable row level security;
+revoke all on table public.push_subscriptions from public, anon, authenticated;
+
+create or replace function public.upsert_push_subscription(
+  p_code text,
+  p_endpoint text,
+  p_subscription jsonb,
+  p_member_name text default 'Mitglied'
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_code text := upper(trim(coalesce(p_code, '')));
+begin
+  if char_length(v_code) < 8 or char_length(p_endpoint) < 12 then
+    return;
+  end if;
+
+  insert into public.push_subscriptions (endpoint, household_code, member_name, subscription, updated_at)
+  values (p_endpoint, v_code, left(coalesce(p_member_name, 'Mitglied'), 64), p_subscription, now())
+  on conflict (endpoint) do update
+    set household_code = excluded.household_code,
+        member_name = excluded.member_name,
+        subscription = excluded.subscription,
+        updated_at = now();
+end;
+$$;
+
+revoke all on function public.upsert_push_subscription(text, text, jsonb, text) from public;
+grant execute on function public.upsert_push_subscription(text, text, jsonb, text) to anon, authenticated;
+
+-- Optionaler Storage-Bucket für eigene Rezeptfotos (entlastet das Haushalts-JSON):
+insert into storage.buckets (id, name, public)
+values ('recipe-photos', 'recipe-photos', true)
+on conflict (id) do nothing;
+
+drop policy if exists "Rezeptfotos lesen" on storage.objects;
+create policy "Rezeptfotos lesen"
+  on storage.objects for select
+  using (bucket_id = 'recipe-photos');
+
+drop policy if exists "Rezeptfotos hochladen" on storage.objects;
+create policy "Rezeptfotos hochladen"
+  on storage.objects for insert
+  with check (bucket_id = 'recipe-photos');

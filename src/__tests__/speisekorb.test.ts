@@ -6,12 +6,16 @@ import {
   applyCompleteShopping,
   applyDeleteRecipe,
   applyLoadWeekTemplate,
+  applyReceiptScanToState,
   applyRemovePlannedMeal,
   applySavePlanFromDetail,
   applySaveWeekTemplate,
   applyToggleMealCooked,
+  applyUpdateRecipeFamilyNote,
 } from '../store/stateActions'
 import type { PlannedMeal, Recipe } from '../types'
+import { extractStepTimers, formatTimerCountdown } from '../utils/cookingTimers'
+import { inferDishArtId } from '../utils/dishArt'
 import {
   formatShoppingListText,
   formatWeekPlanText,
@@ -22,7 +26,7 @@ import { GEMINI_MODELS, sanitizeGeminiRecipe } from '../utils/gemini'
 import { buildSyncedShoppingList, inferItemMeta, normalizeKey } from '../utils/ingredients'
 import { mergeAppStates, mergedDiffersFromRemote } from '../utils/merge'
 import { migrateAppState, parseBackupJson, serializeBackup } from '../utils/migrate'
-import { inferDishArtId } from '../utils/dishArt'
+import { sanitizeReceiptExtraction } from '../utils/receipt'
 import { extractRecipeFromJsonLd, parseIngredientLine, parseRecipeFromText } from '../utils/recipeImport'
 import { generateHouseholdCode, loadActiveTab, saveActiveTab } from '../utils/sync'
 import {
@@ -624,5 +628,101 @@ describe('Speisekorb v2.3 — Import, Templates, Tracker & Backup', () => {
     }
     const mergedAfterClear = mergeAppStates(mergedBA, phoneACleared)
     expect(mergedAfterClear.household.geminiApiKey).toBeUndefined()
+  })
+
+  it('scans Kassenbon items and syncs both Kitchen inventory and open Shopping List cleanly', () => {
+    let state = createInitialState('KORB-BONTEST1')
+    state = {
+      ...state,
+      plannedMeals: [],
+      shoppingItems: [],
+      pantry: { dryStapleKeys: [], fridgeKeys: [], itemTimestamps: {}, updatedAt: state.updatedAt },
+    }
+
+    // Put Frischkäse & Tomaten on the open shopping list
+    state = applyAddShoppingItem(state, { name: 'Frischkäse', sourceType: 'staple' }, 'Person 1').nextState
+    state = applyAddShoppingItem(state, { name: 'Tomaten', sourceType: 'recipe' }, 'Person 1').nextState
+    expect(state.shoppingItems.filter((i) => !i.deletedAt && !i.checked)).toHaveLength(2)
+
+    // Simulate scanned receipt with Frischkäse, Tomaten, spontaneous Bananen, Oregano (spice), Toilettenpapier (household), plus noise lines
+    const scanned = sanitizeReceiptExtraction(
+      {
+        store: 'REWE Markt GmbH',
+        totalAmount: '34,85',
+        items: [
+          { rawLabel: 'JA! FRISCHK. D.RAHM', name: 'Frischkäse', quantity: 2, unit: 'Pack.', category: 'dairy', price: 2.38 },
+          { rawLabel: 'RISPENTOMATEN', name: 'Tomaten', quantity: 1, unit: 'Pack.', category: 'produce', price: 1.99 },
+          { rawLabel: 'BIO BANANEN', name: 'Bananen', quantity: 1, unit: 'Bund', category: 'produce', price: 1.79 },
+          { rawLabel: 'OREGANO REWE', name: 'Oregano', quantity: 1, unit: 'Stk', category: 'spices', price: 0.99 },
+          { rawLabel: 'TOILETTENPAPIER 3-LAG', name: 'Toilettenpapier', quantity: 1, unit: 'Pack.', category: 'household', price: 3.45 },
+          { rawLabel: 'EINWEGPFAND', name: 'Einwegpfand', quantity: 1, unit: 'Stk', category: 'drinks', price: 0.25 },
+          { rawLabel: 'EC-CASH KARTE', name: 'EC-Cash', quantity: 1, unit: 'Stk', category: 'household' },
+        ],
+      },
+      state.shoppingItems
+    )
+
+    expect(scanned.store).toBe('rewe')
+    expect(scanned.totalAmount).toBe(34.85)
+    expect(scanned.items.map((i) => i.name)).toEqual([
+      'Frischkäse',
+      'Tomaten',
+      'Bananen',
+      'Oregano',
+      'Toilettenpapier',
+    ])
+    // Frischkäse & Tomaten matched the open shopping list!
+    expect(scanned.items[0].matchedShoppingItemIds.length).toBeGreaterThan(0)
+    expect(scanned.items[1].matchedShoppingItemIds.length).toBeGreaterThan(0)
+    expect(scanned.items[4].goesToKitchen).toBe(false)
+
+    // Apply receipt scan -> updates Kitchen ("Da"), checks off Shopping List, logs spend & history!
+    const afterScan = applyReceiptScanToState(
+      state,
+      {
+        items: scanned.items,
+        actualSpend: scanned.totalAmount,
+        detectedStore: scanned.store,
+        updateKitchen: true,
+        updateShoppingList: true,
+      },
+      'Person 1'
+    )
+
+    expect(afterScan.shoppingItems.filter((i) => !i.deletedAt && !i.checked)).toHaveLength(0)
+    expect(afterScan.pantry.fridgeKeys).toContain('frischkaese')
+    expect(afterScan.pantry.fridgeKeys).toContain('tomaten')
+    expect(afterScan.pantry.fridgeKeys).toContain('bananen')
+    expect(afterScan.pantry.dryStapleKeys).toContain('oregano')
+    expect(afterScan.pantry.fridgeKeys).not.toContain('toilettenpapier')
+    expect(afterScan.spendHistory[0].amount).toBe(34.85)
+    expect(afterScan.spendHistory[0].store).toBe('rewe')
+  })
+
+  it('extracts cooking step timers accurately and syncs persistent family notes across phones', () => {
+    expect(extractStepTimers('Ofen auf 220 °C vorheizen und 12–14 Min. knusprig backen.')).toEqual([
+      { label: '12 Min.', seconds: 720 },
+    ])
+    expect(extractStepTimers('Mit 250 g Nudeln 20 Minuten köcheln lassen.')).toEqual([
+      { label: '20 Min.', seconds: 1200 },
+    ])
+    expect(extractStepTimers('1,5 Std. sanft schmoren.')).toEqual([
+      { label: '90 Min.', seconds: 5400 },
+    ])
+    expect(formatTimerCountdown(720)).toBe('12:00')
+    expect(formatTimerCountdown(65)).toBe('01:05')
+
+    const phoneA = createInitialState('KORB-NOTETEST')
+    const phoneB = { ...phoneA }
+    const updatedA = applyUpdateRecipeFamilyNote(
+      phoneA,
+      'spaghetti-bolognese',
+      'Für uns reichen 400 g Spaghetti',
+      '2026-11-30T12:00:00.000Z'
+    )
+    const merged = mergeAppStates(phoneB, updatedA)
+    const bolo = merged.recipes.find((r) => r.id === 'spaghetti-bolognese')!
+    expect(bolo.familyNote).toBe('Für uns reichen 400 g Spaghetti')
+    expect(mergedDiffersFromRemote(updatedA, phoneB)).toBe(true)
   })
 })

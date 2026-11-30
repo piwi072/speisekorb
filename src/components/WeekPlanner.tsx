@@ -6,7 +6,9 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Heart,
   ListChecks,
+  MessageSquareText,
   Minus,
   Plus,
   Share2,
@@ -40,6 +42,8 @@ interface WeekPlannerProps {
   onOpenDishDetail: (recipe: Recipe, meal?: PlannedMeal) => void
   onSelectRecipeForCheck: (recipe: Recipe, dayIndex: number, slot: MealSlot) => void
   onToggleMealCooked: (mealId: string) => void
+  onToggleFavorite: (recipeId: string) => void
+  onUpdateFamilyNote: (recipeId: string, familyNote: string) => void
   onChangeMealServings: (mealId: string, servings: number) => void
   onRemoveMeal: (mealId: string) => void
   onAutoFillWeek: () => void
@@ -69,6 +73,8 @@ export function WeekPlanner({
   onOpenDishDetail,
   onSelectRecipeForCheck,
   onToggleMealCooked,
+  onToggleFavorite,
+  onUpdateFamilyNote,
   onChangeMealServings,
   onRemoveMeal,
   onAutoFillWeek,
@@ -86,6 +92,8 @@ export function WeekPlanner({
   const [newTemplateName, setNewTemplateName] = useState('')
   const [weekOffset, setWeekOffset] = useState(0)
   const [selectedCalDay, setSelectedCalDay] = useState<number | null>(null)
+  const [feedbackMealId, setFeedbackMealId] = useState<string | null>(null)
+  const [feedbackDraft, setFeedbackDraft] = useState('')
 
   const closeTopModal = () => {
     if (pickerTarget) setPickerTarget(null)
@@ -419,8 +427,13 @@ export function WeekPlanner({
                 {cookedMeals.map((meal) => {
                   const recipe = recipeMap.get(meal.recipeId)
                   if (!recipe) return null
+                  const isEditingFeedback = feedbackMealId === meal.id
                   return (
-                    <div key={meal.id} className="flexible-meal-card cooked">
+                    <div
+                      key={meal.id}
+                      className="flexible-meal-card cooked"
+                      style={{ flexWrap: 'wrap' }}
+                    >
                       <div
                         className="planned-meal-info"
                         onClick={() => onOpenDishDetail(recipe, meal)}
@@ -431,8 +444,37 @@ export function WeekPlanner({
                         >
                           {meal.isLeftover ? `🍱 Reste: ${recipe.title}` : recipe.title}
                         </div>
-                        <div className="planned-meal-sub">{meal.servings} Pers. · gekocht</div>
+                        <div className="planned-meal-sub">
+                          {meal.servings} Pers. · gekocht
+                          {recipe.familyNote ? ` · 📌 ${recipe.familyNote}` : ''}
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon"
+                        style={{ color: recipe.favorite ? 'var(--terracotta)' : undefined }}
+                        title="Favorit"
+                        aria-label="Favorit umschalten"
+                        onClick={() => onToggleFavorite(recipe.id)}
+                      >
+                        <Heart size={15} fill={recipe.favorite ? 'currentColor' : 'none'} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        title="Familien-Notiz hinterlegen (Wie war's?)"
+                        onClick={() => {
+                          if (isEditingFeedback) {
+                            setFeedbackMealId(null)
+                          } else {
+                            setFeedbackDraft(recipe.familyNote ?? '')
+                            setFeedbackMealId(meal.id)
+                          }
+                        }}
+                      >
+                        <MessageSquareText size={13} />
+                        Notiz
+                      </button>
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
@@ -448,6 +490,30 @@ export function WeekPlanner({
                       >
                         <X size={15} />
                       </button>
+
+                      {isEditingFeedback && (
+                        <form
+                          className="cooked-feedback-bar"
+                          onSubmit={(e) => {
+                            e.preventDefault()
+                            onUpdateFamilyNote(recipe.id, feedbackDraft)
+                            setFeedbackMealId(null)
+                          }}
+                        >
+                          <input
+                            type="text"
+                            className="text-input"
+                            style={{ padding: '6px 10px', fontSize: '0.82rem' }}
+                            placeholder="Wie war's? (z. B. 400 g Nudeln reichen für uns)"
+                            value={feedbackDraft}
+                            onChange={(e) => setFeedbackDraft(e.target.value)}
+                            autoFocus
+                          />
+                          <button type="submit" className="btn btn-primary btn-sm">
+                            Merken
+                          </button>
+                        </form>
+                      )}
                     </div>
                   )
                 })}
