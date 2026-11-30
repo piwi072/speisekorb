@@ -22,8 +22,9 @@ import { GEMINI_MODELS, sanitizeGeminiRecipe } from '../utils/gemini'
 import { buildSyncedShoppingList, inferItemMeta, normalizeKey } from '../utils/ingredients'
 import { mergeAppStates, mergedDiffersFromRemote } from '../utils/merge'
 import { migrateAppState, parseBackupJson, serializeBackup } from '../utils/migrate'
+import { inferDishArtId } from '../utils/dishArt'
 import { extractRecipeFromJsonLd, parseIngredientLine, parseRecipeFromText } from '../utils/recipeImport'
-import { generateHouseholdCode } from '../utils/sync'
+import { generateHouseholdCode, loadActiveTab, saveActiveTab } from '../utils/sync'
 import {
   computeConsumptionInsights,
   createSamplePurchaseHistory,
@@ -504,16 +505,15 @@ describe('Speisekorb v2.3 — Import, Templates, Tracker & Backup', () => {
     expect(state.pantry.fridgeKeys).toContain('butter')
   })
 
-  it('sanitizes structured Gemini AI recipe responses safely', () => {
+  it('sanitizes structured Gemini AI recipe responses safely without meaningless Klassiker/Familie tags', () => {
     const draft = sanitizeGeminiRecipe(
       {
         title: 'Engelsaugen',
         subtitle: 'Mürbeteig-Plätzchen mit Gelee',
         prepMinutes: 30,
         defaultServings: 4,
-        proteinGrams: 7,
         tier: 'basic',
-        tags: ['Klassiker', 'UngültigerTag'],
+        tags: ['Süß', 'Klassiker', 'Familie', 'UngültigerTag'],
         ingredients: [
           { name: 'Mehl', amount: 250, unit: 'gramm', category: 'pantry' },
           { name: 'Vanillezucker', amount: 1, unit: 'Pck.', category: 'pantry' },
@@ -524,11 +524,53 @@ describe('Speisekorb v2.3 — Import, Templates, Tracker & Backup', () => {
       'https://www.chefkoch.de/rezepte/engelsaugen'
     )
     expect(draft.title).toBe('Engelsaugen')
-    expect(draft.tags).toEqual(['Klassiker'])
+    expect(draft.tags).toEqual(['Süß'])
+    expect(draft.proteinGrams).toBe(0)
+    expect(draft.nutrition).toBeUndefined()
     expect(draft.ingredients[0].unit).toBe('g')
     expect(draft.ingredients[1].name).toBe('Vanillezucker')
     expect(draft.ingredients[1].unit).toBe('Pack.')
     expect(draft.ingredients[2].note).toBe('weich')
+  })
+
+  it('matches painted dish illustrations automatically by dish keywords and strips legacy non-food tags on migration', () => {
+    expect(inferDishArtId({ title: 'Hausgemachte Salami Pizza' })).toBe('pizza')
+    expect(inferDishArtId({ title: 'Omas Engelsaugen' })).toBe('baking')
+    expect(inferDishArtId({ title: 'Spaghetti Carbonara' })).toBe('pasta')
+    expect(inferDishArtId({ title: 'Kürbissuppe mit Ingwer' })).toBe('soup')
+    expect(inferDishArtId({ title: 'Lachs vom Blech' })).toBe('fish')
+    expect(inferDishArtId({ title: 'Spezialrezept', coverEmoji: 'art:oven' })).toBe('oven')
+
+    const base = createInitialState('KORB-V29TEST')
+    const withLegacyCustom = {
+      ...base,
+      recipes: [
+        ...base.recipes,
+        {
+          id: 'custom-pizza-1',
+          title: 'Pizza Margherita',
+          subtitle: 'Knusprig',
+          prepMinutes: 25,
+          defaultServings: 4,
+          proteinGrams: 0,
+          tier: 'normal' as const,
+          mealTypes: ['main' as const],
+          tags: ['Familie', 'Klassiker', 'Vegetarisch', 'Ofengericht', 'Proteinreich'],
+          ingredients: [{ name: 'Mozzarella', amount: 2, unit: 'Stk' as const, category: 'dairy' as const }],
+          steps: ['Backen.'],
+          isCustom: true,
+        },
+      ],
+    }
+    const migrated = migrateAppState(withLegacyCustom)!
+    const customPizza = migrated.recipes.find((r) => r.id === 'custom-pizza-1')!
+    expect(customPizza.tags).toEqual(['Vegetarisch', 'Ofengericht'])
+    expect(customPizza.nutritionLabels).toEqual(['Proteinreich'])
+
+    saveActiveTab('shopping')
+    expect(loadActiveTab()).toBe('shopping')
+    saveActiveTab('kitchen')
+    expect(loadActiveTab()).toBe('kitchen')
   })
 
   it('uses current free-tier Gemini 3.x Flash models first and syncs household API key conflict-free across phones', () => {

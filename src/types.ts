@@ -49,16 +49,27 @@ export interface IngredientSpec {
   note?: string
 }
 
+export type NutritionLabel = 'Proteinreich' | 'Sättigend' | 'Leicht' | 'Ballaststoffreich'
+
+export interface RecipeNutrition {
+  kcal?: number
+  protein?: number
+  carbs?: number
+  fat?: number
+}
+
 export interface Recipe {
   id: string
   title: string
   subtitle: string
   image?: string // Only set if exact matching photo or user-uploaded photo
   coverAccent?: string // Editorial card color if no exact photo
-  coverEmoji?: string
+  coverEmoji?: string // Optional art override (e.g. 'art:pizza') or custom emoji
   prepMinutes: number
   defaultServings: number
-  proteinGrams: number // per serving, for post-workout / High-Protein filter
+  proteinGrams: number // 0 if unspecified; kept numeric for backwards compatibility
+  nutritionLabels?: NutritionLabel[] // Optional descriptive badges (e.g. Proteinreich, Sättigend)
+  nutrition?: RecipeNutrition // Optional exact numbers per serving
   tier: BudgetTier
   mealTypes: MealSlot[]
   tags: string[]

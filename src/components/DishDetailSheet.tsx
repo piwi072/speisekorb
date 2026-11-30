@@ -4,7 +4,6 @@ import {
   ChefHat,
   Clock,
   CopyPlus,
-  Dumbbell,
   ExternalLink,
   Heart,
   Minus,
@@ -169,9 +168,12 @@ export function DishDetailSheet({
             </h2>
             <p className="muted-note" style={{ marginTop: 2 }}>
               <Clock size={12} style={{ verticalAlign: '-1px', marginRight: 4 }} />
-              {recipe.prepMinutes} Min. ·{' '}
-              <Dumbbell size={12} style={{ verticalAlign: '-1px', marginRight: 3 }} />
-              ~{recipe.proteinGrams} g Protein/Pers.
+              {recipe.prepMinutes} Min.
+              {recipe.nutritionLabels && recipe.nutritionLabels.length > 0
+                ? ` · ${recipe.nutritionLabels.join(' · ')}`
+                : recipe.tags.length > 0
+                  ? ` · ${recipe.tags.slice(0, 2).join(' · ')}`
+                  : ''}
             </p>
           </div>
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -207,6 +209,61 @@ export function DishDetailSheet({
           <div className="detail-hero-cover">
             <DishCover recipe={recipe} />
           </div>
+
+          {recipe.nutrition &&
+            (recipe.nutrition.kcal ||
+              recipe.nutrition.protein ||
+              recipe.nutrition.carbs ||
+              recipe.nutrition.fat) && (
+              <div className="nutrition-strip" aria-label="Nährwerte pro Portion">
+                <span>Pro Portion:</span>
+                {recipe.nutrition.kcal ? (
+                  <span>
+                    <strong>{recipe.nutrition.kcal}</strong> kcal
+                  </span>
+                ) : null}
+                {recipe.nutrition.protein ? (
+                  <span>
+                    · <strong>{recipe.nutrition.protein} g</strong> Protein
+                  </span>
+                ) : null}
+                {recipe.nutrition.carbs ? (
+                  <span>
+                    · <strong>{recipe.nutrition.carbs} g</strong> KH
+                  </span>
+                ) : null}
+                {recipe.nutrition.fat ? (
+                  <span>
+                    · <strong>{recipe.nutrition.fat} g</strong> Fett
+                  </span>
+                ) : null}
+              </div>
+            )}
+
+          {((recipe.tags && recipe.tags.length > 0) ||
+            (recipe.nutritionLabels && recipe.nutritionLabels.length > 0)) && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {(recipe.nutritionLabels ?? []).map((lbl) => (
+                <span key={lbl} className="tier-tag basic">
+                  {lbl === 'Proteinreich'
+                    ? '💪 '
+                    : lbl === 'Sättigend'
+                      ? '🥣 '
+                      : lbl === 'Leicht'
+                        ? '🪶 '
+                        : '🌾 '}
+                  {lbl}
+                </span>
+              ))}
+              {recipe.tags
+                .filter((t) => !['Klassiker', 'Familie', 'Basic', 'Proteinreich'].includes(t))
+                .map((t) => (
+                  <span key={t} className="tier-tag">
+                    {t}
+                  </span>
+                ))}
+            </div>
+          )}
 
           <div className="segment-group" role="tablist">
             <button

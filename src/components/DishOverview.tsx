@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react'
 import {
   Check,
   Clock,
-  Dumbbell,
   Heart,
   Minus,
   Plus,
@@ -13,10 +12,32 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import type { BudgetTier, HouseholdMember, PantryInventory, PlannedMeal, Recipe } from '../types'
+import type {
+  BudgetTier,
+  HouseholdMember,
+  NutritionLabel,
+  PantryInventory,
+  PlannedMeal,
+  Recipe,
+} from '../types'
 import { secureRandomIndex } from '../utils/id'
 import { normalizeKey } from '../utils/ingredients'
 import { DishCover } from './DishCover'
+
+const NUTRITION_EMOJI: Record<NutritionLabel, string> = {
+  Proteinreich: '💪',
+  Sättigend: '🥣',
+  Leicht: '🪶',
+  Ballaststoffreich: '🌾',
+}
+
+function isProteinRichRecipe(r: Recipe): boolean {
+  return (
+    Boolean(r.nutritionLabels?.includes('Proteinreich')) ||
+    r.tags.includes('Proteinreich') ||
+    (r.nutrition?.protein ?? r.proteinGrams) >= 28
+  )
+}
 
 interface DishOverviewProps {
   recipes: Recipe[]
@@ -122,15 +143,16 @@ export function DishOverview({
         const inTitle = r.title.toLowerCase().includes(q)
         const inSub = r.subtitle.toLowerCase().includes(q)
         const inTags = r.tags.some((t) => t.toLowerCase().includes(q))
+        const inNut = (r.nutritionLabels ?? []).some((l) => l.toLowerCase().includes(q))
         const inIngs = r.ingredients.some((i) => i.name.toLowerCase().includes(q))
-        if (!inTitle && !inSub && !inTags && !inIngs) return false
+        if (!inTitle && !inSub && !inTags && !inNut && !inIngs) return false
       }
 
       if (filter === 'favorite') return Boolean(r.favorite)
       if (filter === 'planned') return plannedByRecipe.has(r.id)
       if (filter === 'voted') return (votes[r.id]?.length ?? 0) > 0
       if (filter === 'Schnell') return r.prepMinutes <= 25
-      if (filter === 'Proteinreich') return r.proteinGrams >= 28 || r.tags.includes('Proteinreich')
+      if (filter === 'Proteinreich') return isProteinRichRecipe(r)
       if (filter === 'pantry') return (pantryMatchMap.get(r.id)?.ratio ?? 0) >= 0.45
       if (filter !== 'all') return r.tags.includes(filter)
       return true
@@ -142,7 +164,9 @@ export function DishOverview({
       )
     }
     if (filter === 'Proteinreich') {
-      return [...list].sort((a, b) => b.proteinGrams - a.proteinGrams)
+      return [...list].sort(
+        (a, b) => (b.nutrition?.protein ?? b.proteinGrams) - (a.nutrition?.protein ?? a.proteinGrams)
+      )
     }
 
     return [...list].sort((a, b) => {
@@ -282,6 +306,21 @@ export function DishOverview({
             const pantryMatch = pantryMatchMap.get(recipe.id)
             const voterIds = votes[recipe.id] ?? []
             const iVoted = voterIds.includes(currentMemberId)
+            const foodTags = recipe.tags
+              .filter(
+                (t) =>
+                  !['Klassiker', 'Familie', 'Basic', 'Proteinreich', 'Schnell', 'Mealprep'].includes(
+                    t
+                  )
+              )
+              .slice(0, 2)
+            const nutLabels = (recipe.nutritionLabels ?? []).slice(0, 2)
+            const hasMeta =
+              Boolean(recipe.nutrition?.kcal) ||
+              Boolean(recipe.nutrition?.protein) ||
+              nutLabels.length > 0 ||
+              foodTags.length > 0 ||
+              Boolean(recipe.isCustom)
 
             return (
               <article key={recipe.id} className={`dish-card ${isPlanned ? 'planned' : ''}`}>
@@ -352,17 +391,25 @@ export function DishOverview({
                     {recipe.subtitle}
                   </p>
 
-                  {(recipe.proteinGrams >= 28 || recipe.isCustom) && (
+                  {hasMeta && (
                     <div className="dish-meta">
-                      {recipe.proteinGrams >= 28 && (
-                        <span
-                          className="tier-tag"
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                        >
-                          <Dumbbell size={11} />
-                          {recipe.proteinGrams} g Protein
-                        </span>
+                      {recipe.nutrition?.kcal ? (
+                        <span className="tier-tag">{recipe.nutrition.kcal} kcal</span>
+                      ) : null}
+                      {recipe.nutrition?.protein ? (
+                        <span className="tier-tag basic">💪 {recipe.nutrition.protein} g Protein</span>
+                      ) : (
+                        nutLabels.map((lbl) => (
+                          <span key={lbl} className="tier-tag basic">
+                            {NUTRITION_EMOJI[lbl]} {lbl}
+                          </span>
+                        ))
                       )}
+                      {foodTags.map((t) => (
+                        <span key={t} className="tier-tag">
+                          {t}
+                        </span>
+                      ))}
                       {recipe.isCustom && <span className="tier-tag">Eigenes</span>}
                     </div>
                   )}

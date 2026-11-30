@@ -1,4 +1,4 @@
-import type { BudgetTier, IngredientSpec, Unit } from '../types'
+import type { BudgetTier, IngredientSpec, NutritionLabel, RecipeNutrition, Unit } from '../types'
 import { extractRecipeWithGemini } from './gemini'
 import { inferItemMeta, isExactCatalogMatch, lookupCatalogItem } from './ingredients'
 
@@ -228,6 +228,8 @@ export interface ImportedRecipeDraft {
   prepMinutes: number
   defaultServings: number
   proteinGrams?: number
+  nutritionLabels?: NutritionLabel[]
+  nutrition?: RecipeNutrition
   tier?: BudgetTier
   tags?: string[]
   ingredients: IngredientSpec[]

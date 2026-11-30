@@ -28,9 +28,46 @@ export function migrateAppState(raw: unknown): AppState | null {
 
   const now = new Date().toISOString()
 
-  // Ensure starter recipes exist alongside any custom/edited recipes
+  // Ensure starter recipes exist alongside any custom/edited recipes and strip meaningless legacy tags
+  const starterMap = new Map(STARTER_RECIPES.map((s) => [s.id, s]))
+  const legacyDropTags = new Set(['Klassiker', 'Familie', 'Basic', 'Proteinreich'])
+
   const incomingRecipes = Array.isArray(obj.recipes) ? obj.recipes : STARTER_RECIPES
-  const byRecipeId = new Map(incomingRecipes.map((r) => [r.id, r]))
+  const byRecipeId = new Map(
+    incomingRecipes.map((r) => {
+      const starter = starterMap.get(r.id)
+      const rawTags = Array.isArray(r.tags) ? r.tags : []
+      const hadProteinTag = rawTags.includes('Proteinreich')
+      const cleanedTags =
+        starter && !r.isCustom && !r.updatedAt
+          ? starter.tags
+          : rawTags.filter((t) => !legacyDropTags.has(t))
+
+      const baseLabels =
+        Array.isArray(r.nutritionLabels) && r.nutritionLabels.length > 0
+          ? r.nutritionLabels
+          : starter && !r.isCustom && !r.updatedAt
+            ? starter.nutritionLabels
+            : hadProteinTag
+              ? (['Proteinreich'] as const)
+              : undefined
+
+      const coverEmoji =
+        starter && !r.isCustom && !r.updatedAt && starter.coverEmoji
+          ? starter.coverEmoji
+          : r.coverEmoji
+
+      return [
+        r.id,
+        {
+          ...r,
+          tags: cleanedTags,
+          ...(baseLabels ? { nutritionLabels: [...baseLabels] } : {}),
+          ...(coverEmoji ? { coverEmoji } : {}),
+        },
+      ] as const
+    })
+  )
   for (const starter of STARTER_RECIPES) {
     if (!byRecipeId.has(starter.id)) {
       byRecipeId.set(starter.id, starter)

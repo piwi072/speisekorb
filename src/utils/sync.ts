@@ -1,5 +1,5 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
-import type { AppState } from '../types'
+import type { AppState, TabId } from '../types'
 import { secureRandomIndex } from './id'
 import { mergeAppStates, mergedDiffersFromRemote } from './merge'
 import { migrateAppState } from './migrate'
@@ -9,6 +9,53 @@ const STORAGE_MEMBER_KEY = 'speisekorb_current_member_v1'
 const STORAGE_SUPABASE_KEY = 'speisekorb_supabase_cfg_v1'
 const STORAGE_GEMINI_KEY = 'speisekorb_gemini_key_v1'
 const STORAGE_THEME_KEY = 'speisekorb_theme_v1'
+const STORAGE_ACTIVE_TAB_KEY = 'speisekorb_active_tab_v1'
+
+const VALID_TABS = new Set<TabId>(['dishes', 'plan', 'kitchen', 'shopping', 'household'])
+let memoryActiveTab: TabId | null = null
+
+export function loadActiveTab(): TabId | null {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const fromSession = sessionStorage.getItem(STORAGE_ACTIVE_TAB_KEY)
+      if (fromSession && VALID_TABS.has(fromSession as TabId)) {
+        return fromSession as TabId
+      }
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
+      const fromLocal = localStorage.getItem(STORAGE_ACTIVE_TAB_KEY)
+      if (fromLocal && VALID_TABS.has(fromLocal as TabId)) {
+        return fromLocal as TabId
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return memoryActiveTab
+}
+
+export function saveActiveTab(tab: TabId): void {
+  if (!VALID_TABS.has(tab)) return
+  memoryActiveTab = tab
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(STORAGE_ACTIVE_TAB_KEY, tab)
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+      localStorage.setItem(STORAGE_ACTIVE_TAB_KEY, tab)
+    }
+  } catch {
+    // ignore
+  }
+}
 
 export interface SupabaseConfig {
   url: string

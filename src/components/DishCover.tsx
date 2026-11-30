@@ -1,7 +1,9 @@
 import type { Recipe } from '../types'
+import { inferDishArtId } from '../utils/dishArt'
+import { DishIllustration } from './DishIllustration'
 
 interface DishCoverProps {
-  recipe: Recipe
+  recipe: Pick<Recipe, 'title' | 'image' | 'tags' | 'ingredients' | 'coverEmoji'>
   compact?: boolean
   className?: string
 }
@@ -18,43 +20,6 @@ export function DishCover({ recipe, compact = false, className }: DishCoverProps
     )
   }
 
-  const accent = recipe.coverAccent ?? '#B85C3A'
-  if (compact) {
-    return (
-      <div
-        className={className}
-        style={{
-          width: '100%',
-          height: '100%',
-          borderRadius: 'inherit',
-          background: `linear-gradient(135deg, ${accent}, ${accent}dd)`,
-          color: '#fff',
-          display: 'grid',
-          placeItems: 'center',
-          fontSize: '1.45rem',
-        }}
-        aria-hidden="true"
-      >
-        {recipe.coverEmoji ?? '🍽️'}
-      </div>
-    )
-  }
-
-  return (
-    <div
-      className={`dish-cover-art ${className ?? ''}`}
-      style={{
-        background: `linear-gradient(135deg, ${accent} 0%, ${accent}cc 100%)`,
-      }}
-    >
-      <span className="dish-cover-emoji">{recipe.coverEmoji ?? '🍽️'}</span>
-      <div className="dish-cover-ingredients">
-        {recipe.ingredients.slice(0, 3).map((ing) => (
-          <span key={ing.name} className="dish-cover-chip">
-            {ing.name}
-          </span>
-        ))}
-      </div>
-    </div>
-  )
+  const artId = inferDishArtId(recipe)
+  return <DishIllustration artId={artId} compact={compact} className={className} />
 }

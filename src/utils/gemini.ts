@@ -239,6 +239,8 @@ interface RawGeminiRecipe {
   prepMinutes?: unknown
   defaultServings?: unknown
   proteinGrams?: unknown
+  nutritionLabels?: unknown
+  nutrition?: unknown
   tier?: unknown
   tags?: unknown
   ingredients?: unknown
@@ -273,22 +275,62 @@ export function sanitizeGeminiRecipe(
     String(raw.subtitle ?? '').trim().slice(0, 95) || 'Mit KI ausgelesen — frei anpassbar'
   const prepMinutes = Math.max(5, Math.min(240, Math.round(Number(raw.prepMinutes) || 25)))
   const defaultServings = Math.max(1, Math.min(12, Math.round(Number(raw.defaultServings) || 4)))
-  const proteinGrams = Math.max(0, Math.min(120, Math.round(Number(raw.proteinGrams) || 20)))
   const tier: BudgetTier = raw.tier === 'basic' ? 'basic' : 'normal'
 
   const allowedTags = new Set([
-    'Klassiker',
-    'Schnell',
-    'Proteinreich',
-    'Basic',
     'Vegetarisch',
-    'Familie',
+    'Schnell',
+    'Pasta',
+    'Reis',
+    'Ofengericht',
+    'Pfanne',
+    'Suppe',
+    'Salat',
+    'Fleisch',
+    'Fisch',
     'Frühstück',
+    'Süß',
     'Mealprep',
   ])
-  const tags = Array.isArray(raw.tags)
-    ? raw.tags.map(String).filter((t) => allowedTags.has(t))
-    : []
+  const rawTagList = Array.isArray(raw.tags) ? raw.tags.map(String) : []
+  const tags = Array.from(new Set(rawTagList.filter((t) => allowedTags.has(t))))
+
+  const allowedNutritionLabels = new Set([
+    'Proteinreich',
+    'Sättigend',
+    'Leicht',
+    'Ballaststoffreich',
+  ])
+  const rawLabels = Array.isArray(raw.nutritionLabels) ? raw.nutritionLabels.map(String) : []
+  if (rawTagList.includes('Proteinreich') && !rawLabels.includes('Proteinreich')) {
+    rawLabels.push('Proteinreich')
+  }
+  const nutritionLabels = Array.from(
+    new Set(rawLabels.filter((l) => allowedNutritionLabels.has(l)))
+  ) as ImportedRecipeDraft['nutritionLabels']
+
+  const rawNut =
+    raw.nutrition && typeof raw.nutrition === 'object'
+      ? (raw.nutrition as Record<string, unknown>)
+      : null
+  const nutKcal = rawNut ? Math.round(Number(rawNut.kcal) || 0) : 0
+  const nutProt = rawNut ? Math.round(Number(rawNut.protein) || 0) : 0
+  const nutCarbs = rawNut ? Math.round(Number(rawNut.carbs) || 0) : 0
+  const nutFat = rawNut ? Math.round(Number(rawNut.fat) || 0) : 0
+  const hasExactNut = nutKcal > 0 || nutProt > 0 || nutCarbs > 0 || nutFat > 0
+  const nutrition = hasExactNut
+    ? {
+        ...(nutKcal > 0 ? { kcal: Math.min(3000, nutKcal) } : {}),
+        ...(nutProt > 0 ? { protein: Math.min(180, nutProt) } : {}),
+        ...(nutCarbs > 0 ? { carbs: Math.min(400, nutCarbs) } : {}),
+        ...(nutFat > 0 ? { fat: Math.min(200, nutFat) } : {}),
+      }
+    : undefined
+
+  const rawProt = Math.max(0, Math.min(150, Math.round(Number(raw.proteinGrams) || 0)))
+  const proteinGrams =
+    nutrition?.protein ??
+    (rawProt > 0 ? rawProt : nutritionLabels?.includes('Proteinreich') ? 30 : 0)
 
   const ingredients: IngredientSpec[] = []
   if (Array.isArray(raw.ingredients)) {
@@ -324,8 +366,10 @@ export function sanitizeGeminiRecipe(
     prepMinutes,
     defaultServings,
     proteinGrams,
+    nutritionLabels: nutritionLabels && nutritionLabels.length > 0 ? nutritionLabels : undefined,
+    nutrition,
     tier,
-    tags: tags.length > 0 ? tags : ['Familie'],
+    tags,
     ingredients,
     steps: steps.length > 0 ? steps : ['Zutaten vorbereiten und nach Geschmack zubereiten.'],
     sourceUrl,
@@ -340,9 +384,10 @@ Antworte AUSSCHLIESSLICH als JSON-Objekt mit diesem Schema (auf Deutsch, ggf. au
   "subtitle": "Kurze leckere Beschreibung max. 80 Zeichen",
   "prepMinutes": 25,
   "defaultServings": 4,
-  "proteinGrams": 24,
   "tier": "basic" oder "normal",
-  "tags": ["aus: Klassiker, Schnell, Proteinreich, Basic, Vegetarisch, Familie, Frühstück, Mealprep"],
+  "tags": ["nur passende Essens-Tags aus: Vegetarisch, Schnell, Pasta, Reis, Ofengericht, Pfanne, Suppe, Salat, Fleisch, Fisch, Frühstück, Süß, Mealprep"],
+  "nutritionLabels": ["optional passende aus: Proteinreich, Sättigend, Leicht, Ballaststoffreich"],
+  "nutrition": { "kcal": 520, "protein": 28, "carbs": 55, "fat": 16 },
   "ingredients": [
     {
       "name": "Sauberer Zutatname auf Deutsch (z. B. Mehl, Butter, Vanillezucker)",
@@ -355,6 +400,8 @@ Antworte AUSSCHLIESSLICH als JSON-Objekt mit diesem Schema (auf Deutsch, ggf. au
   "steps": ["Kurzer klarer Schritt 1", "Schritt 2"]
 }
 Regeln:
+- Verwende NIEMALS nichtssagende Tags wie "Klassiker" oder "Familie". Nutze nur Tags, die das Essen beschreiben.
+- Gib "nutrition" NUR an, wenn im Rezept Nährwerte stehen (sonst weglassen, nichts erfinden).
 - Zwischenüberschriften wie "Für den Teig:" oder "Für die Füllung:" sind KEINE Zutaten!
 - Wenn ein Backrezept "40 Stück" angibt, setze defaultServings auf 4.
 - Gib realistische deutsche Einkaufs-Zutaten zurück (z. B. Vanillezucker nicht zu Zucker umbenennen).`

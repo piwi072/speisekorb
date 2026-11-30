@@ -71,10 +71,20 @@ export function matchRecipesToKitchen(
       score += haveFreshCount * 18 + coverage * 25
     }
     if (goals.includes('protein')) {
-      if (recipe.proteinGrams >= 30) {
+      const effectiveProt = recipe.nutrition?.protein ?? recipe.proteinGrams
+      const hasProtLabel =
+        Boolean(recipe.nutritionLabels?.includes('Proteinreich')) ||
+        recipe.tags.includes('Proteinreich')
+      if (effectiveProt >= 30 || hasProtLabel) {
         score += 38
-        reasons.push(`💪 ${recipe.proteinGrams} g Protein`)
-      } else if (recipe.proteinGrams >= 22) {
+        reasons.push(
+          recipe.nutrition?.protein
+            ? `💪 ${recipe.nutrition.protein} g Protein`
+            : !recipe.isCustom && effectiveProt >= 30
+              ? `💪 ${effectiveProt} g Protein`
+              : '💪 Proteinreich'
+        )
+      } else if (effectiveProt >= 22) {
         score += 16
       } else {
         score -= 15
@@ -167,14 +177,14 @@ export function buildDynamicFridgeRecipe(
       id: createId('fridge-idea'),
       title: isProteinFocus ? 'Schnelle Protein-Obst-Bowl' : 'Frische Vorrats-Bowl',
       subtitle: `Direkt aus deinen Zutaten (${used.map((u) => u.name).join(', ')})`,
-      coverAccent: '#516B8A',
-      coverEmoji: '🥣',
+      coverEmoji: 'art:breakfast',
       prepMinutes: 8,
       defaultServings: servings,
-      proteinGrams: isProteinFocus ? 32 : 20,
+      proteinGrams: isProteinFocus ? 32 : 0,
+      nutritionLabels: isProteinFocus ? ['Proteinreich', 'Leicht'] : ['Leicht'],
       tier: 'basic',
       mealTypes: ['breakfast', 'main'],
-      tags: ['Schnell', 'Vegetarisch', 'Basic', ...(isProteinFocus ? ['Proteinreich'] : [])],
+      tags: ['Schnell', 'Vegetarisch', 'Frühstück'],
       ingredients,
       steps: [
         'Quark/Joghurt mit einem kleinen Schluck Wasser oder Milch cremig rühren.',
@@ -221,22 +231,25 @@ export function buildDynamicFridgeRecipe(
     ? `${isProteinFocus ? 'High-Protein ' : ''}${chosenProtein.name}-Pfanne${vegNames ? ` mit ${vegNames}` : ''}`
     : `Schnelle ${vegNames || 'Gemüse'}-Pfanne`
 
+  const isProt = Boolean(isProteinFocus || chosenProtein?.isProtein)
+
   return {
     id: createId('fridge-idea'),
     title,
     subtitle: 'Dynamisch aus deinen frischen Zutaten zusammengestellt',
-    coverAccent: isProteinFocus ? '#2B7A54' : '#C87B1A',
-    coverEmoji: isProteinFocus ? '💪' : '🍳',
+    coverEmoji: 'art:skillet',
     prepMinutes: isQuick ? 18 : 25,
     defaultServings: servings,
-    proteinGrams: chosenProtein ? (isProteinFocus ? 38 : 28) : 16,
+    proteinGrams: isProt ? 32 : 0,
+    nutritionLabels: isProt ? ['Proteinreich'] : undefined,
     tier: 'basic',
     mealTypes: ['main', 'lunch', 'dinner'],
     tags: [
+      'Pfanne',
       'Schnell',
-      'Basic',
-      ...(isProteinFocus || chosenProtein?.isProtein ? ['Proteinreich'] : []),
-      ...(goals.includes('veggie') || chosenProtein?.category !== 'meat' ? ['Vegetarisch'] : []),
+      ...(goals.includes('veggie') || chosenProtein?.category !== 'meat'
+        ? ['Vegetarisch']
+        : ['Fleisch']),
     ],
     ingredients,
     steps: [

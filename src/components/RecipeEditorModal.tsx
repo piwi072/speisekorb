@@ -2,7 +2,15 @@ import { useRef, useState } from 'react'
 import { Camera, Download, FileText, Globe, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { CATEGORIES } from '../data/catalog'
 import { useEscapeClose } from '../hooks/useEscapeClose'
-import type { BudgetTier, CategoryId, IngredientSpec, Recipe, Unit } from '../types'
+import type {
+  BudgetTier,
+  CategoryId,
+  IngredientSpec,
+  NutritionLabel,
+  Recipe,
+  RecipeNutrition,
+  Unit,
+} from '../types'
 import { createId } from '../utils/id'
 import {
   compressImageFile,
@@ -12,7 +20,9 @@ import {
   inferItemMeta,
   type ImportedRecipeDraft,
 } from '../utils/ingredients'
+import { DISH_ART_PRESETS, inferDishArtId, type DishArtId } from '../utils/dishArt'
 import { loadGeminiApiKey } from '../utils/sync'
+import { DishCover } from './DishCover'
 
 export interface SharedRecipePayload {
   title?: string
@@ -27,15 +37,6 @@ interface RecipeEditorModalProps {
   onClose: () => void
   onSave: (recipe: Recipe) => void
 }
-
-const ACCENT_CHOICES = [
-  { color: '#D8523A', emoji: '🍝' },
-  { color: '#2B7A54', emoji: '🥗' },
-  { color: '#C87B1A', emoji: '🍛' },
-  { color: '#3A6684', emoji: '🐟' },
-  { color: '#9A632C', emoji: '🥘' },
-  { color: '#5C7A47', emoji: '🍳' },
-]
 
 const UNITS: Unit[] = [
   'g',
@@ -54,13 +55,27 @@ const UNITS: Unit[] = [
 ]
 
 const TAG_SUGGESTIONS = [
-  'Klassiker',
-  'Schnell',
-  'Proteinreich',
   'Vegetarisch',
-  'Familie',
+  'Schnell',
+  'Pasta',
+  'Reis',
+  'Ofengericht',
+  'Pfanne',
+  'Suppe',
+  'Salat',
+  'Fleisch',
+  'Fisch',
   'Frühstück',
-  'Mealprep',
+  'Süß',
+]
+
+const LEGACY_NON_FOOD_TAGS = new Set(['Klassiker', 'Familie', 'Basic', 'Proteinreich'])
+
+const NUTRITION_BADGES: Array<{ id: NutritionLabel; emoji: string }> = [
+  { id: 'Proteinreich', emoji: '💪' },
+  { id: 'Sättigend', emoji: '🥣' },
+  { id: 'Leicht', emoji: '🪶' },
+  { id: 'Ballaststoffreich', emoji: '🌾' },
 ]
 
 function extractSharedUrlAndText(share?: SharedRecipePayload | null): {
@@ -106,13 +121,50 @@ export function RecipeEditorModal({
   const [title, setTitle] = useState(initialRecipe?.title ?? '')
   const [subtitle, setSubtitle] = useState(initialRecipe?.subtitle ?? '')
   const [image, setImage] = useState<string | undefined>(initialRecipe?.image)
-  const [coverAccent, setCoverAccent] = useState(initialRecipe?.coverAccent ?? '#D8523A')
-  const [coverEmoji, setCoverEmoji] = useState(initialRecipe?.coverEmoji ?? '🍽️')
+  const [artChoice, setArtChoice] = useState<'auto' | DishArtId>(() => {
+    if (initialRecipe?.coverEmoji?.startsWith('art:')) {
+      const id = initialRecipe.coverEmoji.slice(4) as DishArtId
+      if (DISH_ART_PRESETS.some((p) => p.id === id)) return id
+    }
+    return 'auto'
+  })
   const [prepMinutes, setPrepMinutes] = useState(initialRecipe?.prepMinutes ?? 25)
   const [defaultServings, setDefaultServings] = useState(initialRecipe?.defaultServings ?? 4)
-  const [proteinGrams, setProteinGrams] = useState(initialRecipe?.proteinGrams ?? 25)
+  const [nutritionLabels, setNutritionLabels] = useState<NutritionLabel[]>(() => {
+    if (initialRecipe?.nutritionLabels && initialRecipe.nutritionLabels.length > 0) {
+      return initialRecipe.nutritionLabels
+    }
+    if (initialRecipe?.tags.includes('Proteinreich')) {
+      return ['Proteinreich']
+    }
+    return []
+  })
+  const [showExactNutrition, setShowExactNutrition] = useState(() =>
+    Boolean(
+      initialRecipe?.nutrition &&
+        (initialRecipe.nutrition.kcal ||
+          initialRecipe.nutrition.protein ||
+          initialRecipe.nutrition.carbs ||
+          initialRecipe.nutrition.fat)
+    )
+  )
+  const [nutKcal, setNutKcal] = useState<string>(
+    initialRecipe?.nutrition?.kcal ? String(initialRecipe.nutrition.kcal) : ''
+  )
+  const [nutProtein, setNutProtein] = useState<string>(
+    initialRecipe?.nutrition?.protein ? String(initialRecipe.nutrition.protein) : ''
+  )
+  const [nutCarbs, setNutCarbs] = useState<string>(
+    initialRecipe?.nutrition?.carbs ? String(initialRecipe.nutrition.carbs) : ''
+  )
+  const [nutFat, setNutFat] = useState<string>(
+    initialRecipe?.nutrition?.fat ? String(initialRecipe.nutrition.fat) : ''
+  )
+
   const [tier, setTier] = useState<BudgetTier>(initialRecipe?.tier ?? 'normal')
-  const [tags, setTags] = useState<string[]>(initialRecipe?.tags ?? ['Familie'])
+  const [tags, setTags] = useState<string[]>(() =>
+    (initialRecipe?.tags ?? []).filter((t) => !LEGACY_NON_FOOD_TAGS.has(t))
+  )
   const [sourceUrl, setSourceUrl] = useState(initialRecipe?.sourceUrl ?? '')
   const [ingredients, setIngredients] = useState<IngredientSpec[]>(
     initialRecipe?.ingredients ?? [{ name: '', amount: 1, unit: 'Stk', category: 'produce' }]
@@ -122,14 +174,33 @@ export function RecipeEditorModal({
   const photoInputRef = useRef<HTMLInputElement | null>(null)
   const scanPhotoInputRef = useRef<HTMLInputElement | null>(null)
 
+  const autoArtId = inferDishArtId({
+    title: title.trim() || 'Gericht',
+    tags,
+    ingredients,
+  })
+  const autoArtLabel =
+    DISH_ART_PRESETS.find((p) => p.id === autoArtId)?.label ?? 'Teller (Klassisch)'
+
   const applyImportedDraft = (draft: ImportedRecipeDraft, fallbackUrl?: string) => {
     setTitle(draft.title)
     setSubtitle(draft.subtitle)
     setPrepMinutes(draft.prepMinutes)
     setDefaultServings(draft.defaultServings)
-    if (draft.proteinGrams !== undefined) setProteinGrams(draft.proteinGrams)
     if (draft.tier) setTier(draft.tier)
-    if (draft.tags && draft.tags.length > 0) setTags(draft.tags)
+    if (draft.tags) {
+      setTags(draft.tags.filter((t) => !LEGACY_NON_FOOD_TAGS.has(t)))
+    }
+    if (draft.nutritionLabels && draft.nutritionLabels.length > 0) {
+      setNutritionLabels(draft.nutritionLabels)
+    }
+    if (draft.nutrition) {
+      setNutKcal(draft.nutrition.kcal ? String(draft.nutrition.kcal) : '')
+      setNutProtein(draft.nutrition.protein ? String(draft.nutrition.protein) : '')
+      setNutCarbs(draft.nutrition.carbs ? String(draft.nutrition.carbs) : '')
+      setNutFat(draft.nutrition.fat ? String(draft.nutrition.fat) : '')
+      setShowExactNutrition(true)
+    }
     setIngredients(
       draft.ingredients.length > 0
         ? draft.ingredients
@@ -224,6 +295,12 @@ export function RecipeEditorModal({
     setTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]))
   }
 
+  const toggleNutritionLabel = (label: NutritionLabel) => {
+    setNutritionLabels((prev) =>
+      prev.includes(label) ? prev.filter((x) => x !== label) : [...prev, label]
+    )
+  }
+
   const handleSubmit = () => {
     const cleanTitle = title.trim()
     const validIngredients = ingredients
@@ -244,19 +321,48 @@ export function RecipeEditorModal({
       .map((s) => s.trim())
       .filter(Boolean)
 
+    const kcalNum = Math.max(0, Math.round(Number(nutKcal) || 0))
+    const protNum = Math.max(0, Math.round(Number(nutProtein) || 0))
+    const carbsNum = Math.max(0, Math.round(Number(nutCarbs) || 0))
+    const fatNum = Math.max(0, Math.round(Number(nutFat) || 0))
+    const hasExactNutrition =
+      showExactNutrition && (kcalNum > 0 || protNum > 0 || carbsNum > 0 || fatNum > 0)
+    const nutrition: RecipeNutrition | undefined = hasExactNutrition
+      ? {
+          ...(kcalNum > 0 ? { kcal: kcalNum } : {}),
+          ...(protNum > 0 ? { protein: protNum } : {}),
+          ...(carbsNum > 0 ? { carbs: carbsNum } : {}),
+          ...(fatNum > 0 ? { fat: fatNum } : {}),
+        }
+      : undefined
+
+    const finalLabels = [...nutritionLabels]
+    if (protNum >= 28 && !finalLabels.includes('Proteinreich')) {
+      finalLabels.push('Proteinreich')
+    }
+
+    const computedProteinGrams =
+      nutrition?.protein ??
+      (finalLabels.includes('Proteinreich')
+        ? Math.max(30, initialRecipe?.proteinGrams ?? 30)
+        : !initialRecipe?.isCustom && initialRecipe?.proteinGrams
+          ? initialRecipe.proteinGrams
+          : 0)
+
     const recipe: Recipe = {
       id: initialRecipe?.id ?? createId('custom'),
       title: cleanTitle,
       subtitle: subtitle.trim() || `${validIngredients.length} Zutaten · ${prepMinutes} Min.`,
       image,
-      coverAccent,
-      coverEmoji,
+      coverEmoji: artChoice === 'auto' ? undefined : `art:${artChoice}`,
       prepMinutes: Math.max(5, Number(prepMinutes) || 25),
       defaultServings: Math.max(1, Math.min(12, Number(defaultServings) || 4)),
-      proteinGrams: Math.max(0, Number(proteinGrams) || 20),
+      proteinGrams: computedProteinGrams,
+      nutritionLabels: finalLabels.length > 0 ? finalLabels : undefined,
+      nutrition,
       tier,
       mealTypes: tags.includes('Frühstück') ? ['breakfast', 'main'] : ['main', 'lunch', 'dinner'],
-      tags,
+      tags: tags.filter((t) => !LEGACY_NON_FOOD_TAGS.has(t)),
       ingredients: validIngredients,
       steps: steps.length > 0 ? steps : ['Zutaten vorbereiten und nach Geschmack zubereiten.'],
       sourceUrl: sourceUrl.trim() || undefined,
@@ -464,7 +570,7 @@ export function RecipeEditorModal({
                 />
               </label>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+              <div className="form-grid-2">
                 <label className="form-field">
                   <span className="form-label">Portionen</span>
                   <input
@@ -487,85 +593,152 @@ export function RecipeEditorModal({
                     onChange={(e) => setPrepMinutes(Number(e.target.value))}
                   />
                 </label>
-                <label className="form-field">
-                  <span className="form-label">Protein (g)</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={120}
-                    className="text-input"
-                    value={proteinGrams}
-                    onChange={(e) => setProteinGrams(Number(e.target.value))}
-                  />
-                </label>
               </div>
 
-              {/* Own Camera Photo OR Clean Editorial Card */}
+              {/* Optional Nutrition: Quick Badges OR Exact Numbers */}
               <div className="form-field">
-                <span className="form-label">Eigenes Teller-Foto oder Farbkarte</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <input
-                    ref={photoInputRef}
-                    type="file"
-                    accept="image/*"
-                    style={{ display: 'none' }}
-                    onChange={handlePhotoSelect}
-                  />
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span className="form-label">Nährwerte (optional)</span>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => photoInputRef.current?.click()}
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                    onClick={() => setShowExactNutrition((v) => !v)}
                   >
-                    <Camera size={15} />
-                    {image ? 'Foto wechseln' : 'Eigenes Foto wählen'}
+                    {showExactNutrition ? 'Zahlen ausblenden' : '+ Genaue Zahlen'}
                   </button>
-                  {image && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => setImage(undefined)}
-                    >
-                      Foto entfernen
-                    </button>
-                  )}
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {ACCENT_CHOICES.map((c) => (
-                      <button
-                        key={c.color}
-                        type="button"
-                        onClick={() => {
-                          setImage(undefined)
-                          setCoverAccent(c.color)
-                          setCoverEmoji(c.emoji)
-                        }}
-                        style={{
-                          width: 32,
-                          height: 32,
-                          borderRadius: 9,
-                          border:
-                            !image && coverAccent === c.color
-                              ? '2px solid var(--ink-primary)'
-                              : 'none',
-                          background: c.color,
-                          fontSize: '0.95rem',
-                        }}
-                      >
-                        {c.emoji}
-                      </button>
-                    ))}
-                  </div>
                 </div>
-                {image && (
-                  <img
-                    src={image}
-                    alt="Vorschau"
-                    style={{ width: 140, height: 92, objectFit: 'cover', borderRadius: 10, marginTop: 6 }}
-                  />
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {NUTRITION_BADGES.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className={`chip ${nutritionLabels.includes(b.id) ? 'sage-active' : ''}`}
+                      onClick={() => toggleNutritionLabel(b.id)}
+                    >
+                      {b.emoji} {b.id}
+                    </button>
+                  ))}
+                </div>
+
+                {showExactNutrition && (
+                  <div className="nutrition-grid-4">
+                    <label className="form-field">
+                      <span className="form-label">Kalorien (kcal)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={3000}
+                        placeholder="z. B. 520"
+                        className="text-input"
+                        value={nutKcal}
+                        onChange={(e) => setNutKcal(e.target.value)}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="form-label">Protein (g)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={180}
+                        placeholder="z. B. 32"
+                        className="text-input"
+                        value={nutProtein}
+                        onChange={(e) => setNutProtein(e.target.value)}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="form-label">Kohlenhydrate (g)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={400}
+                        placeholder="z. B. 58"
+                        className="text-input"
+                        value={nutCarbs}
+                        onChange={(e) => setNutCarbs(e.target.value)}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="form-label">Fett (g)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={200}
+                        placeholder="z. B. 16"
+                        className="text-input"
+                        value={nutFat}
+                        onChange={(e) => setNutFat(e.target.value)}
+                      />
+                    </label>
+                  </div>
                 )}
               </div>
 
+              {/* Own Photo Upload OR Automatic Painted Dish Illustration */}
               <div className="form-field">
-                <span className="form-label">Tags</span>
+                <span className="form-label">Gericht-Bild (eigenes Foto oder automatisches Motiv)</span>
+                <div className="editor-cover-row">
+                  <div className="editor-cover-preview">
+                    <DishCover
+                      recipe={{
+                        title: title.trim() || 'Gericht',
+                        image,
+                        tags,
+                        ingredients,
+                        coverEmoji: artChoice === 'auto' ? undefined : `art:${artChoice}`,
+                      }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+                    <input
+                      ref={photoInputRef}
+                      type="file"
+                      accept="image/*"
+                      style={{ display: 'none' }}
+                      onChange={handlePhotoSelect}
+                    />
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => photoInputRef.current?.click()}
+                      >
+                        <Camera size={15} />
+                        {image ? 'Foto wechseln' : 'Eigenes Foto hochladen'}
+                      </button>
+                      {image && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => setImage(undefined)}
+                        >
+                          Foto entfernen
+                        </button>
+                      )}
+                    </div>
+                    {!image && (
+                      <select
+                        className="select-input"
+                        style={{ padding: '7px 32px 7px 10px', fontSize: '0.8rem' }}
+                        value={artChoice}
+                        onChange={(e) => setArtChoice(e.target.value as 'auto' | DishArtId)}
+                        aria-label="Gemaltes Gericht-Motiv wählen"
+                      >
+                        <option value="auto">Motiv: Automatisch ({autoArtLabel})</option>
+                        {DISH_ART_PRESETS.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            Motiv: {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="form-field">
+                <span className="form-label">Tags (optional)</span>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   {TAG_SUGGESTIONS.map((t) => (
                     <button

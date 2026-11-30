@@ -20,28 +20,37 @@ import { useOverlayBackGuard } from './hooks/useEscapeClose'
 import { useSpeisekorbStore } from './store/useSpeisekorbStore'
 import type { MealSlot, PlannedMeal, Recipe, TabId } from './types'
 import { getActiveReminderNow } from './utils/notifications'
-import { getJoinParamsFromUrl } from './utils/sync'
+import { getJoinParamsFromUrl, loadActiveTab, saveActiveTab } from './utils/sync'
 
 type MainTabId = Exclude<TabId, 'household'>
+
+function resolveInitialTab(): TabId {
+  const tabParam = getJoinParamsFromUrl().tab
+  if (
+    tabParam === 'shopping' ||
+    tabParam === 'plan' ||
+    tabParam === 'kitchen' ||
+    tabParam === 'household' ||
+    tabParam === 'dishes'
+  ) {
+    return tabParam
+  }
+  return loadActiveTab() ?? 'dishes'
+}
 
 export function App() {
   const store = useSpeisekorbStore()
 
-  const [activeTab, setActiveTab] = useState<TabId>(() => {
-    const tabParam = getJoinParamsFromUrl().tab
-    if (
-      tabParam === 'shopping' ||
-      tabParam === 'plan' ||
-      tabParam === 'kitchen' ||
-      tabParam === 'household' ||
-      tabParam === 'dishes'
-    ) {
-      return tabParam
-    }
-    return 'dishes'
+  const [activeTab, setActiveTab] = useState<TabId>(resolveInitialTab)
+
+  const [lastMainTab, setLastMainTab] = useState<MainTabId>(() => {
+    const initial = resolveInitialTab()
+    return initial !== 'household' ? initial : 'dishes'
   })
 
-  const [lastMainTab, setLastMainTab] = useState<MainTabId>('dishes')
+  useEffect(() => {
+    saveActiveTab(activeTab)
+  }, [activeTab])
 
   const switchMainTab = (tab: MainTabId) => {
     setLastMainTab(tab)
