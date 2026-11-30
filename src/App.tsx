@@ -342,6 +342,7 @@ export function App() {
             customAisleOrder={store.state.settings.customAisleOrder}
             weeklyBasics={store.liveWeeklyBasics}
             basicCollections={store.liveBasicCollections}
+            customItems={store.liveCustomItems}
             purchaseHistory={store.state.purchaseHistory}
             spendHistory={store.state.spendHistory}
             budgetEnabled={store.state.settings.budgetEnabled}
@@ -360,6 +361,7 @@ export function App() {
             onAddManualItem={store.addShoppingItem}
             onUpdateItem={store.updateShoppingItem}
             onDeleteItem={store.deleteShoppingItem}
+            onDeleteCustomItem={store.deleteCustomItem}
             onSaveBasicItem={store.saveBasicBoardItem}
             onDeleteBasicItem={store.deleteBasicBoardItem}
             onAddEntireCollection={store.addEntireCollection}

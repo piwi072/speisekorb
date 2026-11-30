@@ -244,6 +244,19 @@ export interface PantryInventory {
   updatedAt: string
 }
 
+export interface CustomItemTemplate {
+  id: string // normalizedKey
+  name: string
+  icon: string
+  defaultAmount: number
+  defaultUnit: Unit
+  category: CategoryId
+  store: StoreType
+  specification?: string
+  updatedAt: string
+  deletedAt?: string
+}
+
 export interface AppState {
   version: number
   updatedAt: string
@@ -258,6 +271,7 @@ export interface AppState {
   votes: Record<string, string[]> // recipeId -> array of memberIds who want this dish this week
   weeklyBasics: BasicBoardItem[] // Fully customizable Bring-style quick-add everyday basics!
   basicCollections: BasicCollection[]
+  customItems?: CustomItemTemplate[] // Learned & custom household items ("Meine Sachen") synced across phones
   purchaseHistory: PurchaseRecord[]
   spendHistory: SpendRecord[]
   reminders: ReminderSetting[]

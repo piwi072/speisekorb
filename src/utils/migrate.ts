@@ -180,6 +180,7 @@ export function migrateAppState(raw: unknown): AppState | null {
     votes: obj.votes && typeof obj.votes === 'object' ? obj.votes : {},
     weeklyBasics,
     basicCollections,
+    customItems: Array.isArray(obj.customItems) ? obj.customItems : [],
     purchaseHistory: Array.isArray(obj.purchaseHistory) ? obj.purchaseHistory.slice(-600) : [],
     spendHistory: Array.isArray(obj.spendHistory) ? obj.spendHistory.slice(0, 60) : [],
     reminders: Array.isArray(obj.reminders) ? obj.reminders : [],

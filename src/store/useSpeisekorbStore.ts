@@ -45,6 +45,7 @@ import {
   applySaveWeekTemplate,
   applyToggleMealCooked,
   applyUpdateRecipeFamilyNote,
+  applyUpdateShoppingItem,
   type ReceiptScanCommitPayload,
   type SavePlanPayload,
 } from './stateActions'
@@ -253,6 +254,10 @@ export function useSpeisekorbStore() {
   const liveWeekTemplates = useMemo(
     () => (state.weekTemplates ?? []).filter((t) => !t.deletedAt),
     [state.weekTemplates]
+  )
+  const liveCustomItems = useMemo(
+    () => (state.customItems ?? []).filter((c) => !c.deletedAt),
+    [state.customItems]
   )
 
   // --- Dish & Week Actions ---
@@ -537,6 +542,7 @@ export function useSpeisekorbStore() {
       specification?: string
       category?: CategoryId
       store?: StoreType
+      icon?: string
       sourceType?: 'staple' | 'manual' | 'recipe'
     }) => {
       const cleanName = payload.name.trim()
@@ -594,20 +600,26 @@ export function useSpeisekorbStore() {
 
   const updateShoppingItem = useCallback(
     (itemId: string, patch: Partial<ShoppingItem>) => {
-      const now = new Date().toISOString()
-      commit((prev) => ({
-        ...prev,
-        shoppingItems: prev.shoppingItems.map((i) => {
-          if (i.id !== itemId) return i
-          const next = { ...i, ...patch, updatedAt: now }
-          if (patch.amount !== undefined || patch.unit !== undefined) {
-            next.displayAmount = formatAmount(next.amount, next.unit)
-          }
-          return next
-        }),
-      }))
+      commit((prev) => applyUpdateShoppingItem(prev, itemId, patch))
     },
     [commit]
+  )
+
+  const deleteCustomItem = useCallback(
+    (customId: string) => {
+      const now = new Date().toISOString()
+      commit(
+        (prev) => ({
+          ...prev,
+          customItems: (prev.customItems ?? []).map((c) =>
+            c.id === customId ? { ...c, deletedAt: now, updatedAt: now } : c
+          ),
+        }),
+        { undoable: true }
+      )
+      showToast('Aus eigenen Sachen entfernt', true)
+    },
+    [commit, showToast]
   )
 
   const deleteShoppingItem = useCallback(
@@ -989,6 +1001,7 @@ export function useSpeisekorbStore() {
     liveWeeklyBasics,
     liveBasicCollections,
     liveWeekTemplates,
+    liveCustomItems,
     currentMember,
     effectiveGeminiKey,
     theme,
@@ -1021,6 +1034,7 @@ export function useSpeisekorbStore() {
     toggleShoppingItem,
     updateShoppingItem,
     deleteShoppingItem,
+    deleteCustomItem,
     saveBasicBoardItem,
     deleteBasicBoardItem,
     addEntireCollection,

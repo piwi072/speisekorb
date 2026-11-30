@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpDown,
+  Bookmark,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -15,6 +16,7 @@ import {
   Send,
   Share2,
   ShoppingCart,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   TrendingUp,
@@ -33,6 +35,7 @@ import type {
   BasicBoardItem,
   BasicCollection,
   CategoryId,
+  CustomItemTemplate,
   PantryInventory,
   PurchaseRecord,
   ShoppingItem,
@@ -45,6 +48,7 @@ import { resolveAisleOrder } from '../utils/exportShare'
 import { createId } from '../utils/id'
 import { formatAmount, formatEuro, inferItemMeta, normalizeKey } from '../utils/ingredients'
 import { shareTextOrCopy } from '../utils/notifications'
+import { parseQuickAddEntries } from '../utils/smartItemMeta'
 import {
   computeConsumptionInsights,
   formatPerWeek,
@@ -70,6 +74,7 @@ interface ShoppingListProps {
   customAisleOrder?: CategoryId[]
   weeklyBasics: BasicBoardItem[]
   basicCollections: BasicCollection[]
+  customItems: CustomItemTemplate[]
   purchaseHistory: PurchaseRecord[]
   spendHistory: SpendRecord[]
   budgetEnabled: boolean
@@ -90,10 +95,12 @@ interface ShoppingListProps {
     specification?: string
     category?: CategoryId
     store?: StoreType
+    icon?: string
     sourceType?: 'staple' | 'manual'
   }) => void
   onUpdateItem: (itemId: string, patch: Partial<ShoppingItem>) => void
   onDeleteItem: (itemId: string) => void
+  onDeleteCustomItem: (id: string) => void
   onSaveBasicItem: (item: BasicBoardItem) => void
   onDeleteBasicItem: (id: string) => void
   onAddEntireCollection: (collectionId: string) => void
@@ -105,12 +112,26 @@ interface ShoppingListProps {
   onNotifyToast: (msg: string) => void
 }
 
+interface SearchCandidate {
+  key: string
+  name: string
+  amount: number
+  unit: Unit
+  category: CategoryId
+  store: StoreType
+  icon: string
+  specification?: string
+  badge?: string
+  score: number
+}
+
 export function ShoppingList({
   items,
   supermarket,
   customAisleOrder,
   weeklyBasics,
   basicCollections,
+  customItems,
   purchaseHistory,
   spendHistory,
   budgetEnabled,
@@ -127,6 +148,7 @@ export function ShoppingList({
   onAddManualItem,
   onUpdateItem,
   onDeleteItem,
+  onDeleteCustomItem,
   onSaveBasicItem,
   onDeleteBasicItem,
   onAddEntireCollection,
@@ -146,12 +168,30 @@ export function ShoppingList({
   const [aisleModalOpen, setAisleModalOpen] = useState(false)
 
   const [editBasicsMode, setEditBasicsMode] = useState(false)
+  const [editCustomMode, setEditCustomMode] = useState(false)
   const [basicModal, setBasicModal] = useState<BasicModalState | null>(null)
 
   const [showCollections, setShowCollections] = useState(false)
   const [colModal, setColModal] = useState<CollectionModalState | null>(null)
   const [insightsOpen, setInsightsOpen] = useState(false)
+  const [justAddedKey, setJustAddedKey] = useState<string | null>(null)
+  const justAddedTimerRef = useRef<number | null>(null)
   const [nowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    return () => {
+      if (justAddedTimerRef.current) window.clearTimeout(justAddedTimerRef.current)
+    }
+  }, [])
+
+  const armQuickAdjust = (key: string) => {
+    if (!key) return
+    setJustAddedKey(key)
+    if (justAddedTimerRef.current) window.clearTimeout(justAddedTimerRef.current)
+    justAddedTimerRef.current = window.setTimeout(() => {
+      setJustAddedKey(null)
+    }, 9000)
+  }
 
   const hasAnyModal = Boolean(
     editingItem || basicModal || colModal || checkoutOpen || shareOpen || aisleModalOpen
@@ -171,13 +211,167 @@ export function ShoppingList({
     [supermarket, customAisleOrder]
   )
 
-  const autocompleteMatches = useMemo(() => {
-    const q = quickInput.trim().toLowerCase()
-    if (!q) return []
-    return GROCERY_CATALOG.filter(
-      (c) => c.name.toLowerCase().includes(q) || c.keywords?.some((kw) => kw.includes(q))
-    ).slice(0, 6)
-  }, [quickInput])
+  const parsedQuickEntries = useMemo(
+    () => parseQuickAddEntries(quickInput),
+    [quickInput]
+  )
+
+  const searchPreview = useMemo(() => {
+    if (parsedQuickEntries.length === 0) {
+      return {
+        multiEntries: [] as typeof parsedQuickEntries,
+        candidates: [] as SearchCandidate[],
+        customNewOption: null as SearchCandidate | null,
+      }
+    }
+
+    if (parsedQuickEntries.length > 1) {
+      return {
+        multiEntries: parsedQuickEntries,
+        candidates: [] as SearchCandidate[],
+        customNewOption: null as SearchCandidate | null,
+      }
+    }
+
+    const entry = parsedQuickEntries[0]
+    const q = entry.name.toLowerCase()
+    const qKey = normalizeKey(entry.name)
+    if (!q || !qKey) {
+      return {
+        multiEntries: [],
+        candidates: [],
+        customNewOption: null,
+      }
+    }
+
+    const byKey = new Map<string, SearchCandidate>()
+
+    const resolveQty = (defaultAmt: number, defaultUnit: Unit) => {
+      const unit = entry.explicitUnit ?? defaultUnit
+      if (
+        entry.explicitAmount !== undefined &&
+        entry.explicitUnit === undefined &&
+        (defaultUnit === 'g' || defaultUnit === 'ml') &&
+        entry.explicitAmount < 20
+      ) {
+        return { amount: entry.explicitAmount, unit: 'Pack.' as Unit }
+      }
+      return {
+        amount: entry.explicitAmount ?? (entry.explicitUnit ? 1 : defaultAmt),
+        unit,
+      }
+    }
+
+    // 1. Household's own learned / custom items ("Meine Sachen")
+    for (const c of customItems) {
+      const cLower = c.name.toLowerCase()
+      if (cLower.includes(q) || c.id.includes(qKey)) {
+        const score = c.id === qKey ? 105 : cLower.startsWith(q) ? 95 : 80
+        const qty = resolveQty(c.defaultAmount, c.defaultUnit)
+        byKey.set(c.id, {
+          key: c.id,
+          name: c.name,
+          amount: qty.amount,
+          unit: qty.unit,
+          category: c.category,
+          store: c.store,
+          icon: c.icon,
+          specification: entry.specification ?? c.specification,
+          badge: 'Meine Sachen',
+          score,
+        })
+      }
+    }
+
+    // 2. Household's Wochen-Basics
+    for (const b of weeklyBasics) {
+      const bKey = normalizeKey(b.name)
+      const bLower = b.name.toLowerCase()
+      if (!byKey.has(bKey) && (bLower.includes(q) || bKey.includes(qKey))) {
+        const score = bKey === qKey ? 102 : bLower.startsWith(q) ? 92 : 76
+        const qty = resolveQty(b.amount, b.unit)
+        byKey.set(bKey, {
+          key: bKey,
+          name: b.name,
+          amount: qty.amount,
+          unit: qty.unit,
+          category: b.category,
+          store: b.store,
+          icon: b.icon,
+          specification: entry.specification ?? b.specification,
+          badge: 'Basic',
+          score,
+        })
+      }
+    }
+
+    // 3. Built-in German Grocery & Drogerie Catalog (exact & prefix ranked above substring!)
+    for (const c of GROCERY_CATALOG) {
+      const cKey = normalizeKey(c.name)
+      if (byKey.has(cKey)) continue
+      const cLower = c.name.toLowerCase()
+      const kwExact = c.keywords?.some((kw) => kw === q || normalizeKey(kw) === qKey)
+      const kwPrefix = c.keywords?.some((kw) => kw.startsWith(q))
+      const kwSub = c.keywords?.some((kw) => kw.includes(q))
+
+      if (cLower.includes(q) || kwSub) {
+        const score =
+          cKey === qKey || cLower === q
+            ? 100
+            : kwExact
+              ? 94
+              : cLower.startsWith(q)
+                ? 88
+                : kwPrefix
+                  ? 78
+                  : 65
+        const defAmt = c.defaultAmount ?? 1
+        const defUnit = c.defaultUnit ?? 'Stk'
+        const qty = resolveQty(defAmt, defUnit)
+        byKey.set(cKey, {
+          key: cKey,
+          name: c.name,
+          amount: qty.amount,
+          unit: qty.unit,
+          category: c.category,
+          store: c.store ?? CATEGORIES[c.category].defaultStore,
+          icon: c.icon,
+          specification: entry.specification,
+          score,
+        })
+      }
+    }
+
+    const candidates = Array.from(byKey.values())
+      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'de'))
+      .slice(0, 6)
+
+    // 4. Universal Bring!-style "Add anything" option whenever the exact typed item is new!
+    const hasExactKey = byKey.has(qKey) || candidates.some((c) => c.score >= 94 && c.key === qKey)
+    let customNewOption: SearchCandidate | null = null
+    if (!hasExactKey) {
+      const meta = inferItemMeta(entry.name, undefined, customItems)
+      const qty = resolveQty(meta.defaultAmount, meta.defaultUnit)
+      customNewOption = {
+        key: qKey,
+        name: entry.name,
+        amount: qty.amount,
+        unit: qty.unit,
+        category: meta.category,
+        store: meta.store,
+        icon: meta.icon,
+        specification: entry.specification,
+        badge: 'Neu',
+        score: 110,
+      }
+    }
+
+    return {
+      multiEntries: [],
+      candidates,
+      customNewOption,
+    }
+  }, [parsedQuickEntries, customItems, weeklyBasics])
 
   const filteredItems = useMemo(() => {
     if (storeFilter === 'all') return items
@@ -259,22 +453,76 @@ export function ShoppingList({
   const showStoreFilter =
     storeCounts.drogerie > 0 || storeCounts.bakery > 0 || storeFilter !== 'all'
 
+  const justAddedItem = useMemo(() => {
+    if (!justAddedKey) return null
+    return items.find((i) => !i.checked && i.normalizedKey === justAddedKey) ?? null
+  }, [items, justAddedKey])
+
+  const justAddedPresets = useMemo((): Array<{ label: string; amount: number; unit: Unit }> => {
+    if (!justAddedItem) return []
+    const u = justAddedItem.unit ?? 'Stk'
+    if (u === 'g' || u === 'kg') {
+      return [
+        { label: '250 g', amount: 250, unit: 'g' },
+        { label: '500 g', amount: 500, unit: 'g' },
+        { label: '1 kg', amount: 1, unit: 'kg' },
+        { label: '1 Pack.', amount: 1, unit: 'Pack.' },
+      ]
+    }
+    if (u === 'l' || u === 'ml') {
+      return [
+        { label: '500 ml', amount: 500, unit: 'ml' },
+        { label: '1 l', amount: 1, unit: 'l' },
+        { label: '1,5 l', amount: 1.5, unit: 'l' },
+        { label: '2 l', amount: 2, unit: 'l' },
+      ]
+    }
+    if (u === 'Becher' || u === 'Dose' || u === 'Bund') {
+      return [
+        { label: `1 ${u}`, amount: 1, unit: u },
+        { label: `2 ${u}`, amount: 2, unit: u },
+        { label: `3 ${u}`, amount: 3, unit: u },
+        { label: '1 Pack.', amount: 1, unit: 'Pack.' },
+      ]
+    }
+    return [
+      { label: '1 Stk', amount: 1, unit: 'Stk' },
+      { label: '2 Stk', amount: 2, unit: 'Stk' },
+      { label: '3 Stk', amount: 3, unit: 'Stk' },
+      { label: '1 Pack.', amount: 1, unit: 'Pack.' },
+    ]
+  }, [justAddedItem])
+
+  const triggerAddItem = (payload: {
+    name: string
+    amount?: number
+    unit?: Unit
+    specification?: string
+    category?: CategoryId
+    store?: StoreType
+    icon?: string
+    sourceType?: 'staple' | 'manual'
+  }) => {
+    const meta = inferItemMeta(payload.name, payload.category, customItems)
+    const targetStore = payload.store ?? meta.store
+    if (storeFilter !== 'all' && storeFilter !== targetStore) {
+      setStoreFilter('all')
+    }
+    onAddManualItem(payload)
+    armQuickAdjust(normalizeKey(payload.name))
+  }
+
   const handleQuickSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    const clean = quickInput.trim()
-    if (!clean) return
-    const match = autocompleteMatches[0]
-    if (match && match.name.toLowerCase() === clean.toLowerCase()) {
-      onAddManualItem({
-        name: match.name,
-        amount: match.defaultAmount,
-        unit: match.defaultUnit,
-        category: match.category,
-        store: match.store,
+    if (parsedQuickEntries.length === 0) return
+    for (const entry of parsedQuickEntries) {
+      triggerAddItem({
+        name: entry.name,
+        amount: entry.explicitAmount,
+        unit: entry.explicitUnit,
+        specification: entry.specification,
         sourceType: 'staple',
       })
-    } else {
-      onAddManualItem({ name: clean, sourceType: 'staple' })
     }
     setQuickInput('')
   }
@@ -289,7 +537,7 @@ export function ShoppingList({
   const handleSaveBasicModal = () => {
     if (!basicModal || !basicModal.name.trim()) return
     const cleanName = basicModal.name.trim()
-    const meta = inferItemMeta(cleanName, basicModal.category)
+    const meta = inferItemMeta(cleanName, basicModal.category, customItems)
     onSaveBasicItem({
       id: basicModal.editingId ?? createId(`basic-${normalizeKey(cleanName)}`),
       name: cleanName.charAt(0).toUpperCase() + cleanName.slice(1),
@@ -322,11 +570,11 @@ export function ShoppingList({
       description: `${rawItems.length} Basics`,
       emoji: existing?.emoji ?? '🧺',
       items: rawItems.map((name) => {
-        const meta = inferItemMeta(name)
+        const meta = inferItemMeta(name, undefined, customItems)
         return {
           name,
-          amount: meta.catalog?.defaultAmount ?? 1,
-          unit: meta.catalog?.defaultUnit ?? 'Stk',
+          amount: meta.defaultAmount,
+          unit: meta.defaultUnit,
           category: meta.category,
           store: meta.store,
           icon: meta.icon,
@@ -336,6 +584,11 @@ export function ShoppingList({
     onSaveCustomCollection(col)
     setColModal(null)
   }
+
+  const showAutocomplete =
+    searchPreview.multiEntries.length > 1 ||
+    Boolean(searchPreview.customNewOption) ||
+    searchPreview.candidates.length > 0
 
   return (
     <section aria-labelledby="shopping-heading">
@@ -444,54 +697,214 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* Quick Add Bar */}
+      {/* Bring!-Style Universal Search & Quick Add Bar */}
       <form className="quick-add-box" onSubmit={handleQuickSubmit}>
         <div className="quick-add-row">
-          <input
-            id="shopping-quick-add"
-            type="text"
-            className="text-input"
-            placeholder="Artikel hinzufügen (z. B. Milch, Brot)…"
-            value={quickInput}
-            onChange={(e) => setQuickInput(e.target.value)}
-            autoComplete="off"
-          />
+          <div className="quick-input-wrap">
+            <input
+              id="shopping-quick-add"
+              type="text"
+              className="text-input"
+              placeholder="Alles suchen oder frei eintippen (z. B. Deo, Sprühdeo, 500g Erdbeeren)…"
+              value={quickInput}
+              onChange={(e) => setQuickInput(e.target.value)}
+              autoComplete="off"
+            />
+            {quickInput && (
+              <button
+                type="button"
+                className="quick-input-clear"
+                aria-label="Eingabe löschen"
+                onClick={() => setQuickInput('')}
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
           <button type="submit" className="btn btn-primary btn-icon-lg" aria-label="Hinzufügen">
             <Plus size={19} />
           </button>
         </div>
 
-        {autocompleteMatches.length > 0 && (
+        {showAutocomplete && (
           <div className="autocomplete-panel" role="listbox">
-            {autocompleteMatches.map((entry) => (
+            {searchPreview.multiEntries.length > 1 ? (
               <button
-                key={entry.name}
                 type="button"
-                className="autocomplete-item"
+                className="autocomplete-item autocomplete-new-item"
                 onClick={() => {
-                  onAddManualItem({
-                    name: entry.name,
-                    amount: entry.defaultAmount,
-                    unit: entry.defaultUnit,
-                    category: entry.category,
-                    store: entry.store,
-                    sourceType: 'staple',
-                  })
+                  for (const entry of searchPreview.multiEntries) {
+                    triggerAddItem({
+                      name: entry.name,
+                      amount: entry.explicitAmount,
+                      unit: entry.explicitUnit,
+                      specification: entry.specification,
+                      sourceType: 'staple',
+                    })
+                  }
                   setQuickInput('')
                 }}
               >
-                <span style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 600 }}>
-                  <ItemIcon name={entry.name} fallback={entry.icon} size={24} />
-                  <span>{entry.name}</span>
-                </span>
-                <span className="muted-note">
-                  {STORE_LABELS[entry.store ?? CATEGORIES[entry.category].defaultStore].label}
+                <span style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700 }}>
+                  <Plus size={18} color="var(--terracotta)" />
+                  <span>
+                    Alle {searchPreview.multiEntries.length} Artikel hinzufügen:{' '}
+                    {searchPreview.multiEntries.map((m) => m.name).join(', ')}
+                  </span>
                 </span>
               </button>
-            ))}
+            ) : (
+              <>
+                {searchPreview.customNewOption && (
+                  <button
+                    key={`new-${searchPreview.customNewOption.key}`}
+                    type="button"
+                    className="autocomplete-item autocomplete-new-item"
+                    onClick={() => {
+                      const opt = searchPreview.customNewOption!
+                      triggerAddItem({
+                        name: opt.name,
+                        amount: opt.amount,
+                        unit: opt.unit,
+                        specification: opt.specification,
+                        category: opt.category,
+                        store: opt.store,
+                        icon: opt.icon,
+                        sourceType: 'staple',
+                      })
+                      setQuickInput('')
+                    }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700 }}>
+                      <ItemIcon
+                        name={searchPreview.customNewOption.name}
+                        fallback={searchPreview.customNewOption.icon}
+                        size={26}
+                      />
+                      <span>
+                        „{searchPreview.customNewOption.name}“ hinzufügen
+                      </span>
+                    </span>
+                    <span className="autocomplete-meta">
+                      <span className="autocomplete-qty">
+                        {formatAmount(
+                          searchPreview.customNewOption.amount,
+                          searchPreview.customNewOption.unit
+                        )}
+                      </span>
+                      <span>
+                        {STORE_LABELS[searchPreview.customNewOption.store].label}
+                      </span>
+                    </span>
+                  </button>
+                )}
+
+                {searchPreview.candidates.map((cand) => {
+                  const alreadyOpen = openKeys.has(cand.key)
+                  return (
+                    <button
+                      key={cand.key}
+                      type="button"
+                      className="autocomplete-item"
+                      onClick={() => {
+                        triggerAddItem({
+                          name: cand.name,
+                          amount: cand.amount,
+                          unit: cand.unit,
+                          specification: cand.specification,
+                          category: cand.category,
+                          store: cand.store,
+                          icon: cand.icon,
+                          sourceType: 'staple',
+                        })
+                        setQuickInput('')
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          fontWeight: 600,
+                          minWidth: 0,
+                        }}
+                      >
+                        <ItemIcon name={cand.name} fallback={cand.icon} size={25} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {cand.name}
+                        </span>
+                        {cand.badge && <span className="autocomplete-badge">{cand.badge}</span>}
+                      </span>
+                      <span className="autocomplete-meta">
+                        <span className={`autocomplete-qty ${alreadyOpen ? 'on-list' : ''}`}>
+                          {alreadyOpen
+                            ? `✓ +${formatAmount(cand.amount, cand.unit)}`
+                            : formatAmount(cand.amount, cand.unit)}
+                        </span>
+                        <span>{STORE_LABELS[cand.store].label}</span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </>
+            )}
           </div>
         )}
       </form>
+
+      {/* Instant 1-Tap Quantity & Icon Quick-Adjust Bar after adding any item */}
+      {justAddedItem && (
+        <div className="quick-adjust-bar" role="region" aria-label="Menge schnell anpassen">
+          <div className="quick-adjust-top">
+            <span className="quick-adjust-title">
+              <ItemIcon name={justAddedItem.name} fallback={justAddedItem.icon} size={20} />
+              <strong>{justAddedItem.name}</strong>
+              <span className="quick-adjust-current">
+                {justAddedItem.displayAmount ||
+                  formatAmount(justAddedItem.amount, justAddedItem.unit)}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="quick-adjust-close"
+              aria-label="Mengenauswahl schließen"
+              onClick={() => setJustAddedKey(null)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <div className="quick-adjust-chips">
+            {justAddedPresets.map((preset) => {
+              const active =
+                justAddedItem.amount === preset.amount && justAddedItem.unit === preset.unit
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className={`quick-adjust-chip ${active ? 'active' : ''}`}
+                  onClick={() => {
+                    onUpdateItem(justAddedItem.id, { amount: preset.amount, unit: preset.unit })
+                    armQuickAdjust(justAddedItem.normalizedKey)
+                  }}
+                >
+                  {preset.label}
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              className="quick-adjust-chip edit"
+              onClick={() => {
+                setEditingItem(justAddedItem)
+                setJustAddedKey(null)
+              }}
+            >
+              <SlidersHorizontal size={12} />
+              <span>Mehr / Icon</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Store Filter Tabs — only visible if Drogerie or Bäcker items exist */}
       {showStoreFilter && (
@@ -713,7 +1126,68 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* 3. COMPACT SUGGESTIONS & ZULETZT PILLS */}
+      {/* 3. MEINE SACHEN, FÄLLIG & ZULETZT PILLS */}
+      {customItems.length > 0 && (
+        <div className="my-items-card">
+          <div className="my-items-head">
+            <span className="recent-strip-label" style={{ color: 'var(--ink-primary)' }}>
+              <Bookmark size={13} color="var(--terracotta)" />
+              <span>Meine Sachen ({customItems.length})</span>
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: '2px 8px', fontSize: '0.74rem' }}
+              onClick={() => setEditCustomMode((v) => !v)}
+            >
+              {editCustomMode ? 'Fertig' : 'Verwalten'}
+            </button>
+          </div>
+          <div className="my-items-grid">
+            {customItems.map((c) => {
+              const onList = openKeys.has(c.id)
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`recent-quick-pill my-item-pill ${onList ? 'on-list' : ''} ${
+                    editCustomMode ? 'editing' : ''
+                  }`}
+                  onClick={() => {
+                    if (editCustomMode) {
+                      onDeleteCustomItem(c.id)
+                    } else {
+                      triggerAddItem({
+                        name: c.name,
+                        amount: c.defaultAmount,
+                        unit: c.defaultUnit,
+                        specification: c.specification,
+                        category: c.category,
+                        store: c.store,
+                        icon: c.icon,
+                        sourceType: 'staple',
+                      })
+                    }
+                  }}
+                >
+                  <ItemIcon name={c.name} fallback={c.icon} size={18} />
+                  <span>{c.name}</span>
+                  {editCustomMode ? (
+                    <X size={13} color="var(--terracotta)" />
+                  ) : onList ? (
+                    <Check size={13} color="var(--sage)" />
+                  ) : (
+                    <span className="my-item-pill-qty">
+                      {formatAmount(c.defaultAmount, c.defaultUnit)}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {smartSuggestions.length > 0 && (
         <div className="recent-strip-wrap" style={{ marginTop: 10 }}>
           <span className="recent-strip-label" style={{ color: 'var(--ochre)' }}>
@@ -727,9 +1201,8 @@ export function ShoppingList({
                 type="button"
                 className="recent-quick-pill"
                 onClick={() =>
-                  onAddManualItem({
+                  triggerAddItem({
                     name: s.itemName,
-                    amount: 1,
                     category: s.category,
                     sourceType: 'staple',
                   })
@@ -757,7 +1230,7 @@ export function ShoppingList({
                 type="button"
                 className="recent-quick-pill"
                 onClick={() =>
-                  onAddManualItem({
+                  triggerAddItem({
                     name: rec.itemName,
                     unit: rec.unit,
                     category: rec.category,
@@ -834,12 +1307,12 @@ export function ShoppingList({
                       type="button"
                       className="btn btn-sage btn-sm curation-action-btn"
                       onClick={() => {
-                        const meta = inferItemMeta(s.itemName, s.category)
+                        const meta = inferItemMeta(s.itemName, s.category, customItems)
                         onSaveBasicItem({
                           id: createId(`basic-${s.normalizedKey}`),
                           name: s.itemName,
-                          amount: meta.catalog?.defaultAmount ?? 1,
-                          unit: s.unit ?? meta.catalog?.defaultUnit ?? 'Stk',
+                          amount: meta.defaultAmount,
+                          unit: s.unit ?? meta.defaultUnit,
                           category: s.category,
                           store: meta.store,
                           icon: meta.icon,
@@ -925,13 +1398,14 @@ export function ShoppingList({
                     specification: entry.specification ?? '',
                   })
                 } else {
-                  onAddManualItem({
+                  triggerAddItem({
                     name: entry.name,
                     amount: entry.amount,
                     unit: entry.unit,
                     specification: entry.specification,
                     category: entry.category,
                     store: entry.store,
+                    icon: entry.icon,
                     sourceType: 'staple',
                   })
                 }
@@ -1026,12 +1500,13 @@ export function ShoppingList({
                           type="button"
                           className={`pack-mini-chip ${onList ? 'active' : ''}`}
                           onClick={() =>
-                            onAddManualItem({
+                            triggerAddItem({
                               name: pItem.name,
                               amount: pItem.amount,
                               unit: pItem.unit,
                               category: pItem.category,
                               store: pItem.store,
+                              icon: pItem.icon,
                               sourceType: 'staple',
                             })
                           }
@@ -1211,7 +1686,22 @@ export function ShoppingList({
       {editingItem && (
         <EditShoppingItemModal
           item={editingItem}
+          isPinnedBasic={weeklyBasics.some(
+            (b) => normalizeKey(b.name) === editingItem.normalizedKey
+          )}
           onChange={setEditingItem}
+          onPinToBasics={() => {
+            onSaveBasicItem({
+              id: createId(`basic-${editingItem.normalizedKey}`),
+              name: editingItem.name,
+              amount: editingItem.amount ?? 1,
+              unit: editingItem.unit ?? 'Stk',
+              category: editingItem.category,
+              store: editingItem.store,
+              icon: editingItem.icon,
+              specification: editingItem.specification?.trim() || undefined,
+            })
+          }}
           onClose={() => setEditingItem(null)}
           onDelete={() => {
             onDeleteItem(editingItem.id)
@@ -1224,6 +1714,7 @@ export function ShoppingList({
               specification: editingItem.specification?.trim() || undefined,
               category: editingItem.category,
               store: editingItem.store,
+              icon: editingItem.icon,
             })
             setEditingItem(null)
           }}

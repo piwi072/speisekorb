@@ -12,6 +12,7 @@ import {
   applySaveWeekTemplate,
   applyToggleMealCooked,
   applyUpdateRecipeFamilyNote,
+  applyUpdateShoppingItem,
 } from '../store/stateActions'
 import type { PlannedMeal, Recipe } from '../types'
 import { extractStepTimers, formatTimerCountdown } from '../utils/cookingTimers'
@@ -28,6 +29,7 @@ import { mergeAppStates, mergedDiffersFromRemote } from '../utils/merge'
 import { migrateAppState, parseBackupJson, serializeBackup } from '../utils/migrate'
 import { sanitizeReceiptExtraction } from '../utils/receipt'
 import { extractRecipeFromJsonLd, parseIngredientLine, parseRecipeFromText } from '../utils/recipeImport'
+import { parseQuickAddEntries } from '../utils/smartItemMeta'
 import { generateHouseholdCode, loadActiveTab, saveActiveTab } from '../utils/sync'
 import {
   computeConsumptionInsights,
@@ -724,5 +726,90 @@ describe('Speisekorb v2.3 — Import, Templates, Tracker & Backup', () => {
     const bolo = merged.recipes.find((r) => r.id === 'spaghetti-bolognese')!
     expect(bolo.familyNote).toBe('Für uns reichen 400 g Spaghetti')
     expect(mergedDiffersFromRemote(updatedA, phoneB)).toBe(true)
+  })
+
+  it('adds ANY item (Deo + einmal Sprühdeo + custom items) with smart icons, standard amounts, checked reactivation, and Meine Sachen sync', () => {
+    // 1. Natural German quick-add phrase parsing
+    expect(parseQuickAddEntries('einmal sprühdeo')).toEqual([
+      { name: 'Sprühdeo', explicitAmount: 1, explicitUnit: undefined, specification: undefined },
+    ])
+    expect(parseQuickAddEntries('Deo und einmal Sprühdeo')).toEqual([
+      { name: 'Deo', specification: undefined },
+      { name: 'Sprühdeo', explicitAmount: 1, explicitUnit: undefined, specification: undefined },
+    ])
+    expect(parseQuickAddEntries('500g Erdbeeren, 2x Deo')).toEqual([
+      { name: 'Erdbeeren', explicitAmount: 500, explicitUnit: 'g', specification: undefined },
+      { name: 'Deo', explicitAmount: 2, explicitUnit: undefined, specification: undefined },
+    ])
+    expect(parseQuickAddEntries('Mehl 405')[0].name).toBe('Mehl 405')
+    expect(parseQuickAddEntries('10er Eier')[0].name).toBe('10er Eier')
+
+    let state = createInitialState('KORB-BRING31')
+    state = { ...state, plannedMeals: [], shoppingItems: [] }
+
+    // 2. Adding "Deo" AND "einmal sprühdeo" keeps BOTH distinct on the open shopping list!
+    state = applyAddShoppingItem(state, { name: 'Deo', sourceType: 'staple' }, 'Person 1').nextState
+    state = applyAddShoppingItem(state, { name: 'einmal sprühdeo', sourceType: 'staple' }, 'Person 1').nextState
+
+    const open = state.shoppingItems.filter((i) => !i.deletedAt && !i.checked)
+    const deo = open.find((i) => i.normalizedKey === 'deo')
+    const spruehdeo = open.find((i) => i.normalizedKey === 'spruehdeo')
+    expect(deo).toBeDefined()
+    expect(spruehdeo).toBeDefined()
+    expect(deo?.name).toBe('Deo')
+    expect(deo?.displayAmount).toBe('1 Stk')
+    expect(deo?.store).toBe('drogerie')
+    expect(spruehdeo?.name).toBe('Sprühdeo')
+    expect(spruehdeo?.displayAmount).toBe('1 Stk')
+    expect(spruehdeo?.store).toBe('drogerie')
+    expect(spruehdeo?.icon).toBe('✨')
+
+    // 3. Re-adding an item that is currently checked ("Im Wagen") brings it right back to open!
+    state = {
+      ...state,
+      shoppingItems: state.shoppingItems.map((i) =>
+        i.normalizedKey === 'deo' ? { ...i, checked: true, checkedAt: '2026-11-30T10:00:00Z' } : i
+      ),
+    }
+    expect(state.shoppingItems.filter((i) => !i.checked)).toHaveLength(1)
+    state = applyAddShoppingItem(state, { name: 'Deo', sourceType: 'staple' }, 'Person 1').nextState
+    const reactivatedDeo = state.shoppingItems.find((i) => i.normalizedKey === 'deo' && !i.checked)
+    expect(reactivatedDeo).toBeDefined()
+    expect(state.shoppingItems.filter((i) => i.normalizedKey === 'deo')).toHaveLength(1)
+
+    // 4. Smart stem inference ("Wunderkerzen" -> '🕯️') AND completely unknown custom items ("Schnürsenkel" -> '📦', never lettuce '🥬')
+    // are both learned into "Meine Sachen" (customItems), remember user icon edits, and sync across phones!
+    state = applyAddShoppingItem(
+      state,
+      { name: 'Wunderkerzen', sourceType: 'staple' },
+      'Person 1',
+      '2026-11-30T11:00:00.000Z'
+    ).nextState
+    expect(state.shoppingItems.find((i) => i.normalizedKey === 'wunderkerzen')?.icon).toBe('🕯️')
+
+    state = applyAddShoppingItem(
+      state,
+      { name: 'Schnürsenkel', sourceType: 'staple' },
+      'Person 1',
+      '2026-11-30T11:01:00.000Z'
+    ).nextState
+    const sn = state.shoppingItems.find((i) => i.normalizedKey === 'schnuersenkel')!
+    expect(sn.icon).toBe('📦')
+    expect(sn.displayAmount).toBe('1 Stk')
+    expect(state.customItems?.some((c) => c.id === 'schnuersenkel')).toBe(true)
+
+    // User customizes icon & amount in EditShoppingItemModal -> saved into customItems template
+    const phoneA = applyUpdateShoppingItem(
+      state,
+      sn.id,
+      { icon: '✨', amount: 2, unit: 'Pack.' },
+      '2026-11-30T11:05:00.000Z'
+    )
+    const phoneB = createInitialState('KORB-BRING31')
+    const merged = mergeAppStates(phoneB, phoneA)
+    const syncedCustom = merged.customItems?.find((c) => c.id === 'schnuersenkel')
+    expect(syncedCustom?.icon).toBe('✨')
+    expect(syncedCustom?.defaultAmount).toBe(2)
+    expect(syncedCustom?.defaultUnit).toBe('Pack.')
   })
 })

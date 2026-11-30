@@ -306,7 +306,7 @@ export function ItemIcon({ name, fallback = '🛒', size = 32 }: ItemIconProps) 
   }
 
   // Tofu-Würfel (kein Eiswürfel mehr!)
-  if (key === 'tofu') {
+  if (key === 'tofu' || key.includes('raeuchertofu')) {
     return (
       <svg
         width={size}
@@ -325,6 +325,168 @@ export function ItemIcon({ name, fallback = '🛒', size = 32 }: ItemIconProps) 
         />
         <path d="M11 20L24 27L37 20" stroke="#8C7B5C" strokeWidth="1.8" strokeLinejoin="round" />
         <path d="M24 27V40" stroke="#8C7B5C" strokeWidth="1.8" />
+      </svg>
+    )
+  }
+
+  // Sprühdeo / Deospray / Haarspray (schlanke Spraydose mit Sprühkopf & feinem Sprühnebel)
+  if (
+    key.includes('spruehdeo') ||
+    key.includes('deospray') ||
+    key.includes('deo-spray') ||
+    key.includes('haarspray') ||
+    key.includes('raumspray') ||
+    key.endsWith('spray') ||
+    (key.includes('deo') && fallback === '✨')
+  ) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 48 48"
+        fill="none"
+        aria-hidden="true"
+        style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}
+      >
+        {/* Spray mist droplets */}
+        <circle cx="34" cy="11" r="1.6" fill="#5BA8D6" />
+        <circle cx="38.5" cy="8.5" r="1.4" fill="#5BA8D6" />
+        <circle cx="39" cy="13.5" r="1.4" fill="#5BA8D6" />
+        {/* Nozzle head */}
+        <rect
+          x="19"
+          y="8"
+          width="8"
+          height="5.5"
+          rx="1.8"
+          fill="#E8F4FA"
+          stroke="#2A5470"
+          strokeWidth="2"
+        />
+        <circle cx="25" cy="10.8" r="1" fill="#2A5470" />
+        {/* Curved shoulder + tall aerosol body */}
+        <path
+          d="M15 19C15 15.7 17.7 13.5 21 13.5H25C28.3 13.5 31 15.7 31 19V38.5C31 40.2 29.6 41.5 28 41.5H18C16.4 41.5 15 40.2 15 38.5V19Z"
+          fill="#FFFFFF"
+          stroke="#2A5470"
+          strokeWidth="2.2"
+        />
+        {/* Fresh turquoise accent band */}
+        <rect x="16.1" y="23" width="13.8" height="10" fill="#3AA39E" />
+        <path d="M19.5 28H26.5" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    )
+  }
+
+  // Deo / Roll-On / Antitranspirant (handlicher Deo-Roller mit Kugelkopf)
+  if (
+    key === 'deo' ||
+    key.startsWith('deo-') ||
+    key.includes('deoroller') ||
+    key.includes('deodorant') ||
+    key.includes('roll-on') ||
+    key.includes('antitranspirant')
+  ) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 48 48"
+        fill="none"
+        aria-hidden="true"
+        style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}
+      >
+        {/* Dome cap / roller top */}
+        <path
+          d="M16 17C16 11.8 19.6 8.5 24 8.5C28.4 8.5 32 11.8 32 17H16Z"
+          fill="#DCEFF8"
+          stroke="#2E5B7A"
+          strokeWidth="2.1"
+        />
+        {/* Ergonomic bottle body */}
+        <path
+          d="M14.5 17H33.5L31.5 38C31.3 40 29.6 41.5 27.6 41.5H20.4C18.4 41.5 16.7 40 16.5 38L14.5 17Z"
+          fill="#FFFFFF"
+          stroke="#2E5B7A"
+          strokeWidth="2.2"
+          strokeLinejoin="round"
+        />
+        <rect x="17" y="24" width="14" height="9.5" rx="2.5" fill="#4A90BC" />
+        <circle cx="24" cy="28.8" r="2.2" fill="#FFFFFF" />
+      </svg>
+    )
+  }
+
+  // Duschgel / Shampoo / Spülung / Bodylotion (Pflegeflasche mit Klappdeckel & Tropfen)
+  if (
+    key.includes('duschgel') ||
+    key.includes('duschbad') ||
+    key.includes('shampoo') ||
+    key.includes('spuelung') ||
+    key.includes('conditioner') ||
+    key.includes('bodylotion')
+  ) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 48 48"
+        fill="none"
+        aria-hidden="true"
+        style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}
+      >
+        <rect
+          x="19"
+          y="7.5"
+          width="10"
+          height="5"
+          rx="2"
+          fill="#2E6F7E"
+          stroke="#234F5B"
+          strokeWidth="1.8"
+        />
+        <path
+          d="M14 19C14 15 17.2 12.5 21 12.5H27C30.8 12.5 34 15 34 19L32.5 38.5C32.3 40.2 30.9 41.5 29.2 41.5H18.8C17.1 41.5 15.7 40.2 15.5 38.5L14 19Z"
+          fill="#F4FAFC"
+          stroke="#234F5B"
+          strokeWidth="2.2"
+        />
+        {/* Water drop emblem */}
+        <path
+          d="M24 22C24 22 28.5 27 28.5 30C28.5 32.5 26.5 34.5 24 34.5C21.5 34.5 19.5 32.5 19.5 30C19.5 27 24 22 24 22Z"
+          fill="#43A1B5"
+        />
+      </svg>
+    )
+  }
+
+  // Neutrales Bring!-Stil Einkaufspaket für völlig neue eigene Artikel (statt falschem Salatblatt!)
+  if (fallback === '📦') {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 48 48"
+        fill="none"
+        aria-hidden="true"
+        style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}
+      >
+        <path
+          d="M18 16V13.5C18 10.2 20.7 7.5 24 7.5C27.3 7.5 30 10.2 30 13.5V16"
+          stroke="#7A5B43"
+          strokeWidth="2.3"
+          strokeLinecap="round"
+        />
+        <path
+          d="M11 16H37L39 38C39.2 39.8 37.8 41.5 36 41.5H12C10.2 41.5 8.8 39.8 9 38L11 16Z"
+          fill="#F6E7D3"
+          stroke="#7A5B43"
+          strokeWidth="2.2"
+          strokeLinejoin="round"
+        />
+        <path d="M10.4 23H37.6" stroke="#DFC6A6" strokeWidth="2" />
+        <circle cx="19" cy="19.5" r="1.4" fill="#7A5B43" />
+        <circle cx="29" cy="19.5" r="1.4" fill="#7A5B43" />
       </svg>
     )
   }

@@ -32,6 +32,7 @@ import {
   matchReceiptItemToShoppingList,
   type ScannedReceiptItem,
 } from '../utils/receipt'
+import { QUICK_ICON_PALETTE } from '../utils/smartItemMeta'
 import { ItemIcon } from './ItemIcon'
 
 const UNITS: Unit[] = ['Stk', 'Pack.', 'Becher', 'Dose', 'g', 'kg', 'ml', 'l', 'Bund']
@@ -55,13 +56,17 @@ export interface CollectionModalState {
 
 export function EditShoppingItemModal({
   item,
+  isPinnedBasic,
   onChange,
+  onPinToBasics,
   onClose,
   onSave,
   onDelete,
 }: {
   item: ShoppingItem
+  isPinnedBasic?: boolean
   onChange: (next: ShoppingItem) => void
+  onPinToBasics?: () => void
   onClose: () => void
   onSave: () => void
   onDelete: () => void
@@ -113,12 +118,35 @@ export function EditShoppingItemModal({
             </label>
           </div>
 
+          <div className="quick-preset-chips">
+            {[
+              { label: '1 Stk', amount: 1, unit: 'Stk' as Unit },
+              { label: '2 Stk', amount: 2, unit: 'Stk' as Unit },
+              { label: '1 Pack.', amount: 1, unit: 'Pack.' as Unit },
+              { label: '250 g', amount: 250, unit: 'g' as Unit },
+              { label: '500 g', amount: 500, unit: 'g' as Unit },
+              { label: '1 l', amount: 1, unit: 'l' as Unit },
+            ].map((preset) => {
+              const active = item.amount === preset.amount && item.unit === preset.unit
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className={`chip ${active ? 'active' : ''}`}
+                  onClick={() => onChange({ ...item, amount: preset.amount, unit: preset.unit })}
+                >
+                  {preset.label}
+                </button>
+              )
+            })}
+          </div>
+
           <label className="form-field">
             <span className="form-label">Details / Notiz</span>
             <input
               type="text"
               className="text-input"
-              placeholder="z. B. laktosefrei, Bio, Kräuter…"
+              placeholder="z. B. laktosefrei, Bio, sensitiv…"
               value={item.specification ?? ''}
               onChange={(e) => onChange({ ...item, specification: e.target.value })}
             />
@@ -154,6 +182,43 @@ export function EditShoppingItemModal({
               </select>
             </label>
           </div>
+
+          <div className="form-field">
+            <span className="form-label">Icon wählen (wird für diesen Artikel gemerkt)</span>
+            <div className="icon-picker-grid">
+              {QUICK_ICON_PALETTE.map((ic) => (
+                <button
+                  key={ic}
+                  type="button"
+                  className={`icon-picker-btn ${item.icon === ic ? 'active' : ''}`}
+                  onClick={() => onChange({ ...item, icon: ic })}
+                  aria-label={`Icon ${ic}`}
+                >
+                  <ItemIcon name="" fallback={ic} size={22} />
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {onPinToBasics && (
+            <button
+              type="button"
+              className={`btn btn-sm ${isPinnedBasic ? 'btn-sage' : 'btn-secondary'}`}
+              style={{ alignSelf: 'flex-start' }}
+              disabled={isPinnedBasic}
+              onClick={onPinToBasics}
+            >
+              {isPinnedBasic ? (
+                <>
+                  <Check size={14} /> In Wochen-Basics enthalten
+                </>
+              ) : (
+                <>
+                  <Plus size={14} /> Zu Wochen-Basics aufnehmen
+                </>
+              )}
+            </button>
+          )}
 
           {item.packHint && <p className="muted-note">Berechnung: {item.packHint}</p>}
           {item.sourceRecipes.length > 0 && (
@@ -211,7 +276,7 @@ export function BasicBoardModal({
             <input
               type="text"
               className="text-input"
-              placeholder="z. B. Hafermilch, Frischkäse, Toast, Müllbeutel…"
+              placeholder="z. B. Hafermilch, Deo, Sprühdeo, Müllbeutel…"
               value={modal.name}
               onChange={(e) => {
                 const val = e.target.value
@@ -219,8 +284,10 @@ export function BasicBoardModal({
                 onChange({
                   ...modal,
                   name: val,
-                  category: meta.catalog ? meta.category : modal.category,
-                  store: meta.catalog ? meta.store : modal.store,
+                  category: val.trim().length >= 2 ? meta.category : modal.category,
+                  store: val.trim().length >= 2 ? meta.store : modal.store,
+                  amount: !modal.editingId && val.trim().length >= 2 ? meta.defaultAmount : modal.amount,
+                  unit: !modal.editingId && val.trim().length >= 2 ? meta.defaultUnit : modal.unit,
                 })
               }}
               autoFocus

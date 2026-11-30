@@ -1,6 +1,7 @@
 import type {
   AppState,
   CategoryId,
+  CustomItemTemplate,
   MealSlot,
   PlannedMeal,
   PurchaseRecord,
@@ -16,9 +17,11 @@ import {
   buildSyncedShoppingList,
   formatAmount,
   inferItemMeta,
+  isExactCatalogMatch,
   isLongLastingIngredient,
   normalizeKey,
 } from '../utils/ingredients'
+import { parseSingleQuickEntry } from '../utils/smartItemMeta'
 import { updatePantryWithTimestamps } from './pantryHelpers'
 
 export interface SavePlanPayload {
@@ -400,6 +403,24 @@ export function applyLoadWeekTemplate(
   return { ...prev, plannedMeals, shoppingItems, dismissedAutoKeys: [] }
 }
 
+export function upsertCustomItemTemplate(
+  existingList: CustomItemTemplate[] | undefined,
+  template: Omit<CustomItemTemplate, 'updatedAt' | 'deletedAt'>,
+  now: string
+): CustomItemTemplate[] {
+  const list = existingList ?? []
+  const idx = list.findIndex((c) => c.id === template.id)
+  const stamped: CustomItemTemplate = {
+    ...template,
+    updatedAt: now,
+    deletedAt: undefined,
+  }
+  if (idx >= 0) {
+    return list.map((c, i) => (i === idx ? stamped : c))
+  }
+  return [stamped, ...list].slice(0, 250)
+}
+
 export function applyAddShoppingItem(
   prev: AppState,
   payload: {
@@ -409,16 +430,56 @@ export function applyAddShoppingItem(
     specification?: string
     category?: CategoryId
     store?: StoreType
+    icon?: string
     sourceType?: 'staple' | 'manual' | 'recipe'
   },
   actorName: string,
   now = new Date().toISOString()
-): { nextState: AppState; alreadyOnListNotice: boolean } {
-  const cleanName = payload.name.trim()
+): { nextState: AppState; alreadyOnListNotice: boolean; addedKey: string } {
+  const parsed =
+    payload.amount === undefined && payload.sourceType !== 'recipe'
+      ? parseSingleQuickEntry(payload.name)
+      : null
+
+  const cleanName = (parsed?.name ?? payload.name).trim()
   const key = normalizeKey(cleanName)
-  const meta = inferItemMeta(cleanName, payload.category)
+  if (!cleanName || !key) {
+    return { nextState: prev, alreadyOnListNotice: false, addedKey: '' }
+  }
+
+  const meta = inferItemMeta(cleanName, payload.category, prev.customItems)
   const longLasting = isLongLastingIngredient(cleanName, payload.category)
   let alreadyOnListNotice = false
+
+  const exactCatalog = isExactCatalogMatch(cleanName, meta.catalog)
+  const displayName =
+    meta.customItem?.name ??
+    (exactCatalog && meta.catalog
+      ? meta.catalog.name
+      : cleanName.charAt(0).toUpperCase() + cleanName.slice(1))
+
+  const explicitAmount = payload.amount ?? parsed?.explicitAmount
+  const explicitUnit = payload.unit ?? parsed?.explicitUnit
+  const specification = payload.specification ?? parsed?.specification ?? meta.customItem?.specification
+
+  // Avoid silly "1 g Erdbeeren" when user types "einmal Erdbeeren" or "2x Erdbeeren"
+  let resolvedUnit: Unit = explicitUnit ?? meta.defaultUnit ?? 'Stk'
+  let amt: number
+  if (
+    explicitAmount !== undefined &&
+    explicitUnit === undefined &&
+    (meta.defaultUnit === 'g' || meta.defaultUnit === 'ml') &&
+    explicitAmount < 20
+  ) {
+    resolvedUnit = 'Pack.'
+    amt = explicitAmount
+  } else {
+    amt = explicitAmount ?? (explicitUnit ? 1 : meta.defaultAmount ?? 1)
+  }
+
+  const category = payload.category ?? meta.category
+  const store = payload.store ?? meta.store
+  const icon = payload.icon ?? meta.icon
 
   const dismissedAutoKeys = prev.dismissedAutoKeys.filter((k) => k !== key)
 
@@ -430,26 +491,38 @@ export function applyAddShoppingItem(
       ? updatePantryWithTimestamps(prev.pantry, { removeDry, removeFridge }, now)
       : prev.pantry
 
-  const existingIdx = prev.shoppingItems.findIndex(
+  const openIdx = prev.shoppingItems.findIndex(
     (i) => !i.deletedAt && !i.checked && i.normalizedKey === key
   )
+  const checkedIdx =
+    openIdx === -1
+      ? prev.shoppingItems.findIndex((i) => !i.deletedAt && i.checked && i.normalizedKey === key)
+      : -1
 
   let shoppingItems: ShoppingItem[]
-  if (existingIdx >= 0) {
-    const existing = prev.shoppingItems[existingIdx]
+  if (openIdx >= 0) {
+    const existing = prev.shoppingItems[openIdx]
     if (longLasting) {
       alreadyOnListNotice = true
       shoppingItems = prev.shoppingItems
     } else {
-      const nextAmount = (existing.amount ?? 1) + (payload.amount ?? 1)
-      const unit = existing.unit ?? payload.unit ?? meta.catalog?.defaultUnit ?? 'Stk'
+      const existingUnit = existing.unit ?? resolvedUnit
+      const increment =
+        existingUnit === resolvedUnit
+          ? amt
+          : existingUnit === 'g' || existingUnit === 'ml'
+            ? 250
+            : 1
+      const nextAmount = (existing.amount ?? 1) + increment
       shoppingItems = prev.shoppingItems.map((item, idx) =>
-        idx === existingIdx
+        idx === openIdx
           ? {
               ...item,
               amount: nextAmount,
-              unit,
-              displayAmount: formatAmount(nextAmount, unit),
+              unit: existingUnit,
+              displayAmount: formatAmount(nextAmount, existingUnit),
+              specification: specification ?? item.specification,
+              icon: payload.icon ?? item.icon,
               isManual: true,
               sourceType: payload.sourceType ?? item.sourceType,
               updatedAt: now,
@@ -457,28 +530,70 @@ export function applyAddShoppingItem(
           : item
       )
     }
+  } else if (checkedIdx >= 0) {
+    // Item was in cart ("Im Wagen") -> uncheck & bring right back onto the open shopping list!
+    const prevChecked = prev.shoppingItems[checkedIdx]
+    const reactivated: ShoppingItem = {
+      ...prevChecked,
+      name: displayName,
+      amount: amt,
+      unit: resolvedUnit,
+      displayAmount: formatAmount(amt, resolvedUnit),
+      specification: specification ?? prevChecked.specification,
+      category,
+      store,
+      icon,
+      checked: false,
+      checkedAt: undefined,
+      isManual: true,
+      sourceType: payload.sourceType ?? 'manual',
+      addedBy: actorName,
+      updatedAt: now,
+    }
+    shoppingItems = [
+      reactivated,
+      ...prev.shoppingItems.filter((_, idx) => idx !== checkedIdx),
+    ]
   } else {
-    const amt = payload.amount ?? meta.catalog?.defaultAmount ?? 1
-    const unit = payload.unit ?? meta.catalog?.defaultUnit ?? 'Stk'
     const newItem: ShoppingItem = {
       id: createId(`manual-${key}`),
-      name: meta.catalog?.name ?? cleanName.charAt(0).toUpperCase() + cleanName.slice(1),
+      name: displayName,
       normalizedKey: key,
       amount: amt,
-      unit,
-      displayAmount: formatAmount(amt, unit),
-      specification: payload.specification,
-      category: payload.category ?? meta.category,
-      store: payload.store ?? meta.store,
+      unit: resolvedUnit,
+      displayAmount: formatAmount(amt, resolvedUnit),
+      specification,
+      category,
+      store,
       checked: false,
       sourceRecipes: [],
       sourceType: payload.sourceType ?? 'manual',
       addedBy: actorName,
       isManual: true,
-      icon: meta.icon,
+      icon,
       updatedAt: now,
     }
     shoppingItems = [newItem, ...prev.shoppingItems]
+  }
+
+  // Remember custom / non-catalog items in "Meine Sachen" across all household phones
+  let customItems = prev.customItems
+  if (!exactCatalog && payload.sourceType !== 'recipe') {
+    const existingCustom = meta.customItem
+    customItems = upsertCustomItemTemplate(
+      prev.customItems,
+      {
+        id: key,
+        name: displayName,
+        icon: payload.icon ?? existingCustom?.icon ?? icon,
+        defaultAmount: existingCustom?.defaultAmount ?? amt,
+        defaultUnit: existingCustom?.defaultUnit ?? resolvedUnit,
+        category: payload.category ?? existingCustom?.category ?? category,
+        store: payload.store ?? existingCustom?.store ?? store,
+        specification: specification ?? existingCustom?.specification,
+      },
+      now
+    )
   }
 
   const mergedList = buildSyncedShoppingList(
@@ -490,8 +605,69 @@ export function applyAddShoppingItem(
   )
 
   return {
-    nextState: { ...prev, pantry, shoppingItems: mergedList, dismissedAutoKeys },
+    nextState: {
+      ...prev,
+      pantry,
+      shoppingItems: mergedList,
+      dismissedAutoKeys,
+      customItems,
+    },
     alreadyOnListNotice,
+    addedKey: key,
+  }
+}
+
+export function applyUpdateShoppingItem(
+  prev: AppState,
+  itemId: string,
+  patch: Partial<ShoppingItem>,
+  now = new Date().toISOString()
+): AppState {
+  let updatedTarget: ShoppingItem | null = null
+  const shoppingItems = prev.shoppingItems.map((i) => {
+    if (i.id !== itemId) return i
+    const next: ShoppingItem = { ...i, ...patch, updatedAt: now }
+    if (patch.amount !== undefined || patch.unit !== undefined) {
+      next.displayAmount = formatAmount(next.amount, next.unit)
+    }
+    updatedTarget = next
+    return next
+  })
+
+  if (!updatedTarget) return prev
+  const target: ShoppingItem = updatedTarget
+
+  // Persist customized icon / store / department / default unit into household's customItems
+  // whenever user edits an item's metadata or when it's already a custom item
+  const meta = inferItemMeta(target.name, undefined, prev.customItems)
+  const exactCatalog = isExactCatalogMatch(target.name, meta.catalog)
+  const metadataCustomized =
+    patch.icon !== undefined ||
+    patch.category !== undefined ||
+    patch.store !== undefined
+
+  let customItems = prev.customItems
+  if (!exactCatalog || metadataCustomized || Boolean(meta.customItem)) {
+    customItems = upsertCustomItemTemplate(
+      prev.customItems,
+      {
+        id: target.normalizedKey,
+        name: target.name,
+        icon: target.icon,
+        defaultAmount: target.amount ?? meta.defaultAmount ?? 1,
+        defaultUnit: target.unit ?? meta.defaultUnit ?? 'Stk',
+        category: target.category,
+        store: target.store,
+        specification: target.specification,
+      },
+      now
+    )
+  }
+
+  return {
+    ...prev,
+    shoppingItems,
+    customItems,
   }
 }
 

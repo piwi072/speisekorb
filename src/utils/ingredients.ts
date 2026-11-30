@@ -1,6 +1,7 @@
 import { CATEGORIES, GROCERY_CATALOG, type CatalogItem } from '../data/catalog'
 import type {
   CategoryId,
+  CustomItemTemplate,
   PantryInventory,
   PlannedMeal,
   Recipe,
@@ -8,6 +9,7 @@ import type {
   StoreType,
   Unit,
 } from '../types'
+import { inferUnknownItemDetails } from './smartItemMeta'
 
 export function normalizeKey(name: string): string {
   return name
@@ -60,58 +62,87 @@ export function isExactCatalogMatch(name: string, catalog?: CatalogItem): boolea
 
 export function inferItemMeta(
   name: string,
-  fallbackCategory?: CategoryId
+  fallbackCategory?: CategoryId,
+  customItems?: CustomItemTemplate[]
 ): {
   category: CategoryId
   store: StoreType
   icon: string
+  defaultAmount: number
+  defaultUnit: Unit
   catalog?: CatalogItem
+  customItem?: CustomItemTemplate
 } {
+  const norm = normalizeKey(name)
+
+  // 1. Check household's own learned / custom items ("Meine Sachen") first
+  if (customItems && norm) {
+    const customMatch = customItems.find(
+      (c) => !c.deletedAt && (c.id === norm || normalizeKey(c.name) === norm)
+    )
+    if (customMatch) {
+      const cat = fallbackCategory ?? customMatch.category
+      const maybeCatalog = lookupCatalogItem(name)
+      return {
+        category: cat,
+        store: fallbackCategory ? CATEGORIES[fallbackCategory].defaultStore : customMatch.store,
+        icon: customMatch.icon,
+        defaultAmount: customMatch.defaultAmount,
+        defaultUnit: customMatch.defaultUnit,
+        catalog: isExactCatalogMatch(name, maybeCatalog) ? maybeCatalog : undefined,
+        customItem: customMatch,
+      }
+    }
+  }
+
+  // 2. Exact built-in catalog match (name or exact synonym keyword)
   const match = lookupCatalogItem(name)
+  if (match && isExactCatalogMatch(name, match)) {
+    const cat = fallbackCategory ?? match.category
+    return {
+      category: cat,
+      store: match.store ?? CATEGORIES[cat].defaultStore,
+      icon: match.icon,
+      defaultAmount: match.defaultAmount ?? 1,
+      defaultUnit: match.defaultUnit ?? 'Stk',
+      catalog: match,
+    }
+  }
+
+  // 3. Smart German stem & department inference (handles compound words like "Kokos-Duschgel",
+  // "Nivea Sprühdeo", "Erdbeermarmelade", "Dinkelbrötchen" cleanly without clobbering!)
+  const inferred = inferUnknownItemDetails(name, fallbackCategory)
+  if (inferred.matchedRule) {
+    return {
+      category: inferred.category,
+      store: inferred.store,
+      icon: inferred.icon,
+      defaultAmount: inferred.defaultAmount,
+      defaultUnit: inferred.defaultUnit,
+      catalog: match && match.category === inferred.category ? match : undefined,
+    }
+  }
+
+  // 4. Fuzzy catalog fallback if no specific keyword rule matched
   if (match) {
     const cat = fallbackCategory ?? match.category
     return {
       category: cat,
       store: match.store ?? CATEGORIES[cat].defaultStore,
       icon: match.icon,
+      defaultAmount: match.defaultAmount ?? 1,
+      defaultUnit: match.defaultUnit ?? 'Stk',
       catalog: match,
     }
   }
 
-  const lower = name.toLowerCase()
-  if (/spül|papier|seife|beutel|folie|schwamm|wasch|putz|zahnpasta|shampoo|dusch|reiniger|tücher/.test(lower)) {
-    return { category: 'household', store: 'drogerie', icon: '🧽' }
-  }
-  if (/brot|brötchen|baguette|croissant|brezel/.test(lower)) {
-    return { category: 'bakery', store: 'bakery', icon: '🥖' }
-  }
-  if (/wasser|saft|cola|bier|wein|schorle|limo|tee|mate/.test(lower)) {
-    return { category: 'drinks', store: 'supermarket', icon: '🧃' }
-  }
-  if (/tk|tiefkühl|eis|pommes/.test(lower)) {
-    return { category: 'frozen', store: 'supermarket', icon: '❄️' }
-  }
-  if (/käse|milch|butter|sahne|joghurt|quark|skyr|ei|frischkäse|mozzarella|feta|schmand|creme/.test(lower)) {
-    return { category: 'dairy', store: 'supermarket', icon: '🧀' }
-  }
-  if (/fleisch|hack|hähnchen|pute|schwein|rind|lachs|fisch|wurst|schinken|speck|schnitzel|tofu|thunfisch/.test(lower)) {
-    return { category: 'meat', store: 'supermarket', icon: '🥩' }
-  }
-  if (/dose|tomatenmark|pesto|bohnen|mais|oliven|kokosmilch|apfelmus|glas/.test(lower)) {
-    return { category: 'canned', store: 'supermarket', icon: '🥫' }
-  }
-  if (/salz|pfeffer|öl|essig|gewürz|paprika.*pulver|curry|zimt|brühe|sojasauce|ketchup|senf|oregano|kümmel/.test(lower)) {
-    return { category: 'spices', store: 'supermarket', icon: '🧂' }
-  }
-  if (/nudel|spaghetti|pasta|reis|mehl|zucker|backpulver|linsen|hafer|müsli|kaffee|marmelade|honig|nüsse/.test(lower)) {
-    return { category: 'pantry', store: 'supermarket', icon: '🍝' }
-  }
-
-  const cat = fallbackCategory ?? 'produce'
+  // 5. Completely unknown custom item -> neutral package icon ('📦'), never false produce ('🥬')
   return {
-    category: cat,
-    store: CATEGORIES[cat].defaultStore,
-    icon: CATEGORIES[cat]?.emoji ?? '🛒',
+    category: inferred.category,
+    store: inferred.store,
+    icon: inferred.icon,
+    defaultAmount: inferred.defaultAmount,
+    defaultUnit: inferred.defaultUnit,
   }
 }
 
@@ -181,7 +212,10 @@ export function buildSyncedShoppingList(
   const liveExisting = existingItems.filter((i) => !i.deletedAt)
   const existingByKey = new Map<string, ShoppingItem>()
   for (const item of liveExisting) {
-    existingByKey.set(item.normalizedKey, item)
+    const prev = existingByKey.get(item.normalizedKey)
+    if (!prev || (prev.checked && !item.checked)) {
+      existingByKey.set(item.normalizedKey, item)
+    }
   }
 
   // 1. Aggregate all uncooked planned meal ingredients by canonical key
@@ -232,7 +266,7 @@ export function buildSyncedShoppingList(
         const notes = new Set<string>()
         if (ing.note) notes.add(ing.note)
         recipeNeed.set(key, {
-          name: meta.catalog?.name ?? ing.name,
+          name: isExactCatalogMatch(ing.name, meta.catalog) && meta.catalog ? meta.catalog.name : ing.name,
           normalizedKey: key,
           baseAmount: converted.baseAmount,
           baseUnit: converted.baseUnit,
@@ -252,10 +286,13 @@ export function buildSyncedShoppingList(
 
   const resultByKey = new Map<string, ShoppingItem>()
 
-  // 2. Keep all manual / staple items first
+  // 2. Keep all manual / staple items first (never let an older checked item overwrite an open item!)
   for (const item of liveExisting) {
     if (item.isManual) {
-      resultByKey.set(item.normalizedKey, { ...item })
+      const prev = resultByKey.get(item.normalizedKey)
+      if (!prev || (prev.checked && !item.checked)) {
+        resultByKey.set(item.normalizedKey, { ...item })
+      }
     }
   }
 

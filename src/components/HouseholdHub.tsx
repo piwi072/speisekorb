@@ -213,7 +213,7 @@ export function HouseholdHub({
         </div>
 
         <div className="page-head-actions">
-          <span className="tier-tag">v3.0</span>
+          <span className="tier-tag">v3.1</span>
           <button
             type="button"
             id="btn-theme-toggle"

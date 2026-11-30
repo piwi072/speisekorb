@@ -2,6 +2,7 @@ import type {
   AppState,
   BasicBoardItem,
   BasicCollection,
+  CustomItemTemplate,
   PantryInventory,
   PlannedMeal,
   PurchaseRecord,
@@ -154,6 +155,11 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     remote.basicCollections ?? []
   ).filter((c) => !c.deletedAt || c.deletedAt > cutoffIso)
 
+  const mergedCustomItems = mergeByIdTimestamp<CustomItemTemplate>(
+    local.customItems ?? [],
+    remote.customItems ?? []
+  ).filter((c) => !c.deletedAt || c.deletedAt > cutoffIso)
+
   const mergedHistory = unionById<PurchaseRecord>(
     local.purchaseHistory ?? [],
     remote.purchaseHistory ?? []
@@ -224,6 +230,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     votes: mergedVotes,
     weeklyBasics: mergedBasics,
     basicCollections: mergedCollections,
+    customItems: mergedCustomItems,
     purchaseHistory: mergedHistory,
     spendHistory: mergedSpend,
     reminders: remoteIsNewer ? (remote.reminders ?? local.reminders) : (local.reminders ?? remote.reminders),
@@ -257,6 +264,7 @@ export function mergedDiffersFromRemote(merged: AppState, remote: AppState): boo
       pantryDry: [...(s.pantry?.dryStapleKeys ?? [])].sort(),
       pantryFridge: [...(s.pantry?.fridgeKeys ?? [])].sort(),
       basics: (s.weeklyBasics ?? []).map((b) => [b.id, b.name, b.amount, b.updatedAt, b.deletedAt]),
+      customItems: (s.customItems ?? []).map((c) => [c.id, c.name, c.icon, c.defaultAmount, c.defaultUnit, c.updatedAt, c.deletedAt]),
       templates: (s.weekTemplates ?? []).map((t) => [t.id, t.updatedAt, t.deletedAt]),
       historyLen: (s.purchaseHistory ?? []).length,
       spendLen: (s.spendHistory ?? []).length,
