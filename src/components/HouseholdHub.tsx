@@ -48,6 +48,7 @@ interface HouseholdHubProps {
   syncStatus: SyncStatus
   syncError: string | null
   theme: 'light' | 'dark'
+  defaultOpenAdmin?: boolean
   onBack: () => void
   onSelectMember: (memberId: string) => void
   onUpdateHouseholdName: (name: string) => void
@@ -74,6 +75,7 @@ export function HouseholdHub({
   syncStatus,
   syncError,
   theme,
+  defaultOpenAdmin = false,
   onBack,
   onSelectMember,
   onUpdateHouseholdName,
@@ -96,7 +98,7 @@ export function HouseholdHub({
   const [newMemberAvatar, setNewMemberAvatar] = useState(AVATARS[0])
   const [editingMember, setEditingMember] = useState<HouseholdMember | null>(null)
   const [joinCode, setJoinCode] = useState('')
-  const [adminOpen, setAdminOpen] = useState(false)
+  const [adminOpen, setAdminOpen] = useState(defaultOpenAdmin)
   const [sbUrl, setSbUrl] = useState(existingCfg?.url ?? '')
   const [sbKey, setSbKey] = useState(existingCfg?.anonKey ?? '')
   const [geminiKeyDraft, setGeminiKeyDraft] = useState<string | null>(null)

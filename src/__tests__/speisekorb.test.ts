@@ -31,7 +31,11 @@ import {
   lookupCatalogItem,
   normalizeKey,
 } from '../utils/ingredients'
-import { buildDynamicFridgeRecipe, matchRecipesToKitchen } from '../utils/kitchenMatcher'
+import {
+  buildDynamicFridgeRecipe,
+  matchRecipesToKitchen,
+  sanitizeKitchenPhotoExtraction,
+} from '../utils/kitchenMatcher'
 import { mergeAppStates, mergedDiffersFromRemote } from '../utils/merge'
 import { migrateAppState, parseBackupJson, serializeBackup } from '../utils/migrate'
 import { sanitizeReceiptExtraction } from '../utils/receipt'
@@ -1275,5 +1279,60 @@ describe('Speisekorb v3.2 — Purchase History, Receipt & Kitchen Matcher Integr
       afterPlanRemove.shoppingItems.some((i) => !i.deletedAt && i.normalizedKey === 'lachsfilet')
     ).toBe(true)
   })
+
+  it('sanitizes Gemini kitchen photo responses across object & array shapes, splits fridge/dry, and normalizes synonyms', () => {
+    const pantry = {
+      dryStapleKeys: ['olivenoel'],
+      fridgeKeys: ['milch', 'lachs'],
+      updatedAt: '2026-11-30T10:00:00.000Z',
+    }
+
+    // 1. Structured JSON object with summary, synonyms, spices/oils, and non-food noise
+    const structured = sanitizeKitchenPhotoExtraction(
+      {
+        summary: 'Kühlschrank-Fach mit Gemüse, Milchprodukten und Öl',
+        items: [
+          { name: 'Karotten', storage: 'fridge', note: 'Bund' },
+          { name: 'Möhren', storage: 'fridge' }, // duplicate synonym -> deduplicated!
+          { name: 'Lachsfilet', storage: 'fridge' }, // already in pantry via synonym 'lachs'!
+          { name: 'Olivenöl', storage: 'fridge' }, // long-lasting oil -> forced to 'dry' + alreadyInPantry!
+          { name: 'Oregano', storage: 'dry' },
+          { name: 'Tupperdose', storage: 'fridge' }, // container noise -> filtered out!
+          { name: 'Kühlschrank', storage: 'fridge' }, // noise -> filtered out!
+          { name: 'Hummus', storage: 'fridge', note: 'angebrochen' },
+        ],
+      },
+      pantry
+    )
+
+    expect(structured.summary).toContain('Kühlschrank')
+    expect(structured.items.map((i) => i.name)).not.toContain('Tupperdose')
+    expect(structured.items.map((i) => i.name)).not.toContain('Kühlschrank')
+    // Karotten normalized to Möhren and deduplicated
+    expect(structured.items.filter((i) => i.name === 'Möhren')).toHaveLength(1)
+    expect(structured.items.find((i) => i.name === 'Möhren')?.note).toBe('Bund')
+    expect(structured.items.find((i) => i.name === 'Möhren')?.alreadyInPantry).toBe(false)
+    // Lachsfilet recognized as already in pantry via 'lachs' synonym
+    expect(structured.items.find((i) => i.name === 'Lachsfilet')?.alreadyInPantry).toBe(true)
+    // Olivenöl & Oregano cleanly classified as 'dry'
+    expect(structured.items.find((i) => i.name === 'Olivenöl')?.storage).toBe('dry')
+    expect(structured.items.find((i) => i.name === 'Olivenöl')?.alreadyInPantry).toBe(true)
+    expect(structured.items.find((i) => i.name === 'Oregano')?.storage).toBe('dry')
+    // Custom food not in catalog still preserved cleanly
+    expect(structured.items.find((i) => i.name === 'Hummus')?.note).toBe('angebrochen')
+
+    // 2. Fallback wrapped object shape (previously silently returned []!)
+    const wrapped = sanitizeKitchenPhotoExtraction(
+      { lebensmittel: ['Paprika', 'Eier', 'Frischkäse'] },
+      pantry
+    )
+    expect(wrapped.items.map((i) => i.name)).toEqual(['Paprika', 'Eier', 'Frischkäse'])
+
+    // 3. Fallback flat string array shape
+    const flat = sanitizeKitchenPhotoExtraction(['Tomaten', 'Sojasauce'], pantry)
+    expect(flat.items.find((i) => i.name === 'Tomaten')?.storage).toBe('fridge')
+    expect(flat.items.find((i) => i.name === 'Sojasauce')?.storage).toBe('dry')
+  })
 })
+
 

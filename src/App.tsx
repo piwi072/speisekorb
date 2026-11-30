@@ -52,6 +52,7 @@ export function App() {
   const store = useSpeisekorbStore()
 
   const [activeTab, setActiveTab] = useState<TabId>(resolveInitialTab)
+  const [openAdminOnHousehold, setOpenAdminOnHousehold] = useState(false)
 
   const [lastMainTab, setLastMainTab] = useState<MainTabId>(() => {
     const initial = resolveInitialTab()
@@ -63,16 +64,23 @@ export function App() {
   }, [activeTab])
 
   const switchMainTab = (tab: MainTabId) => {
+    setOpenAdminOnHousehold(false)
     setLastMainTab(tab)
     setActiveTab(tab)
   }
 
   const toggleProfileView = () => {
+    setOpenAdminOnHousehold(false)
     if (activeTab === 'household') {
       setActiveTab(lastMainTab)
     } else {
       setActiveTab('household')
     }
+  }
+
+  const openGeminiSetup = () => {
+    setOpenAdminOnHousehold(true)
+    setActiveTab('household')
   }
 
   const [detailTarget, setDetailTarget] = useState<{ recipe: Recipe; meal?: PlannedMeal } | null>(
@@ -331,11 +339,12 @@ export function App() {
               geminiApiKey={store.effectiveGeminiKey}
               onToggleDryStaple={store.toggleDryStaple}
               onToggleFridgeItem={store.toggleFridgeItem}
-              onAddFridgeItemsBulk={store.addFridgeItemsBulk}
+              onAddPantryItemsBulk={store.addPantryItemsBulk}
               onMarkEmptyAndBuy={store.markEmptyAndBuy}
               onAddMissingToShopping={(names) => store.addShoppingItemsBulk(names, 'recipe')}
               onOpenRecipeDetail={(recipe) => setDetailTarget({ recipe })}
               onSaveDynamicRecipe={(recipe) => store.saveRecipe(recipe)}
+              onOpenGeminiSetup={openGeminiSetup}
               onNotifyToast={(msg) => store.showToast(msg)}
             />
           </Suspense>
@@ -393,7 +402,11 @@ export function App() {
               syncStatus={store.syncStatus}
               syncError={store.syncError}
               theme={store.theme}
-              onBack={() => setActiveTab(lastMainTab)}
+              defaultOpenAdmin={openAdminOnHousehold}
+              onBack={() => {
+                setOpenAdminOnHousehold(false)
+                setActiveTab(lastMainTab)
+              }}
               onSelectMember={store.selectMember}
               onUpdateHouseholdName={store.updateHouseholdName}
               onUpdateGeminiKey={store.updateHouseholdGeminiKey}

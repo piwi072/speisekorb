@@ -3,7 +3,10 @@ import {
   Camera,
   Check,
   ChefHat,
+  Image as ImageIcon,
   Plus,
+  RefreshCw,
+  Settings2,
   ShoppingBasket,
   Sparkles,
   Wand2,
@@ -11,16 +14,22 @@ import {
 } from 'lucide-react'
 import { DRY_DRAWER_STAPLES, GROCERY_CATALOG } from '../data/catalog'
 import type { CookingGoal, PantryInventory, PurchaseRecord, Recipe, ShoppingItem } from '../types'
+import { createId } from '../utils/id'
+import { compressImageFile } from '../utils/image'
 import {
+  buildCanonicalKeySet,
   getCatalogItemByNormKey,
   inferItemMeta,
+  isExactCatalogMatch,
+  isLongLastingIngredient,
   normalizeKey,
+  resolveCanonicalCatalogKey,
 } from '../utils/ingredients'
 import {
+  analyzeKitchenPhotoWithGemini,
   buildDynamicFridgeRecipe,
-  compressImageFile,
-  detectFridgeItemsWithGemini,
   matchRecipesToKitchen,
+  type DetectedKitchenItem,
 } from '../utils/kitchenMatcher'
 import { loadGeminiApiKey } from '../utils/sync'
 import { getRecentlyBoughtItems } from '../utils/tracker'
@@ -36,11 +45,12 @@ interface KitchenHubProps {
   geminiApiKey?: string
   onToggleDryStaple: (name: string) => void
   onToggleFridgeItem: (name: string) => void
-  onAddFridgeItemsBulk: (names: string[]) => void
+  onAddPantryItemsBulk: (payload: { fridge?: string[]; dry?: string[] }) => void
   onMarkEmptyAndBuy: (name: string, from: 'dry' | 'fridge') => void
   onAddMissingToShopping: (names: string[]) => void
   onOpenRecipeDetail: (recipe: Recipe) => void
   onSaveDynamicRecipe: (recipe: Recipe) => void
+  onOpenGeminiSetup: () => void
   onNotifyToast: (msg: string) => void
 }
 
@@ -54,7 +64,7 @@ const GOALS: Array<{ id: CookingGoal; label: string; emoji: string }> = [
 const DRY_DRAWER_BY_KEY = new Map(DRY_DRAWER_STAPLES.map((d) => [normalizeKey(d.name), d]))
 
 function prettyLabelForKey(key: string): { name: string; icon: string } {
-  const catMatch = getCatalogItemByNormKey(key)
+  const catMatch = getCatalogItemByNormKey(key) ?? getCatalogItemByNormKey(resolveCanonicalCatalogKey(key))
   if (catMatch) return { name: catMatch.name, icon: catMatch.icon }
   const dryMatch = DRY_DRAWER_BY_KEY.get(key)
   if (dryMatch) return { name: dryMatch.name, icon: dryMatch.icon }
@@ -78,27 +88,41 @@ export function KitchenHub({
   geminiApiKey,
   onToggleDryStaple,
   onToggleFridgeItem,
-  onAddFridgeItemsBulk,
+  onAddPantryItemsBulk,
   onMarkEmptyAndBuy,
   onAddMissingToShopping,
   onOpenRecipeDetail,
   onSaveDynamicRecipe,
+  onOpenGeminiSetup,
   onNotifyToast,
 }: KitchenHubProps) {
   const [subTab, setSubTab] = useState<'cook' | 'fridge' | 'drawer'>('cook')
   const [goals, setGoals] = useState<CookingGoal[]>(['leftovers'])
   const [customFridgeInput, setCustomFridgeInput] = useState('')
   const [customDryInput, setCustomDryInput] = useState('')
-  const [fridgePhoto, setFridgePhoto] = useState<string | null>(null)
+
+  // Structured AI Kitchen Photo Scanner state
+  const [scanPhotos, setScanPhotos] = useState<string[]>([])
   const [scanningPhoto, setScanningPhoto] = useState(false)
-  const [scanResultNote, setScanResultNote] = useState<string | null>(null)
+  const [scanSummary, setScanSummary] = useState<string | null>(null)
+  const [scannedItems, setScannedItems] = useState<DetectedKitchenItem[]>([])
+  const [scanError, setScanError] = useState<string | null>(null)
+  const [scanMissedInput, setScanMissedInput] = useState('')
+  const [showKeyNeededHint, setShowKeyNeededHint] = useState(false)
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const cameraInputRef = useRef<HTMLInputElement | null>(null)
+  const galleryInputRef = useRef<HTMLInputElement | null>(null)
 
-  const fridgeSet = useMemo(() => new Set(pantry.fridgeKeys), [pantry.fridgeKeys])
-  const drySet = useMemo(() => new Set(pantry.dryStapleKeys), [pantry.dryStapleKeys])
+  const effectiveKey = (geminiApiKey !== undefined ? geminiApiKey : loadGeminiApiKey()).trim()
+  const hasGemini = Boolean(effectiveKey)
+
+  const fridgeSet = useMemo(() => buildCanonicalKeySet(pantry.fridgeKeys), [pantry.fridgeKeys])
+  const drySet = useMemo(() => buildCanonicalKeySet(pantry.dryStapleKeys), [pantry.dryStapleKeys])
   const onListSet = useMemo(
-    () => new Set(openShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)),
+    () =>
+      buildCanonicalKeySet(
+        openShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)
+      ),
     [openShoppingItems]
   )
 
@@ -118,11 +142,11 @@ export function KitchenHub({
   }, [])
 
   const extraFridgeItems = useMemo(() => {
-    const presetKeys = new Set(
+    const presetKeys = buildCanonicalKeySet(
       GROCERY_CATALOG.filter((c) => c.isFresh).map((c) => normalizeKey(c.name))
     )
     return pantry.fridgeKeys
-      .filter((k) => !presetKeys.has(k))
+      .filter((k) => !presetKeys.has(k) && !presetKeys.has(resolveCanonicalCatalogKey(k)))
       .map((k) => ({ key: k, ...prettyLabelForKey(k) }))
   }, [pantry.fridgeKeys])
 
@@ -136,9 +160,9 @@ export function KitchenHub({
   )
 
   const extraDryItems = useMemo(() => {
-    const presetKeys = new Set(DRY_DRAWER_STAPLES.map((d) => normalizeKey(d.name)))
+    const presetKeys = buildCanonicalKeySet(DRY_DRAWER_STAPLES.map((d) => normalizeKey(d.name)))
     return pantry.dryStapleKeys
-      .filter((k) => !presetKeys.has(k))
+      .filter((k) => !presetKeys.has(k) && !presetKeys.has(resolveCanonicalCatalogKey(k)))
       .map((k) => ({ key: k, ...prettyLabelForKey(k) }))
   }, [pantry.dryStapleKeys])
 
@@ -166,48 +190,229 @@ export function KitchenHub({
     )
   }
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setScanResultNote(null)
-    try {
-      const dataUrl = await compressImageFile(file, 720, 0.72)
-      setFridgePhoto(dataUrl)
-
-      const effectiveKey = geminiApiKey !== undefined ? geminiApiKey : loadGeminiApiKey()
-      if (effectiveKey) {
-        setScanningPhoto(true)
-        try {
-          const detected = await detectFridgeItemsWithGemini(dataUrl, effectiveKey)
-          if (detected.length > 0) {
-            onAddFridgeItemsBulk(detected)
-            setScanResultNote(`KI hat erkannt & abgehakt: ${detected.join(', ')}`)
-            onNotifyToast(`${detected.length} Kühlschrank-Zutaten erkannt!`)
-          } else {
-            setScanResultNote('Keine eindeutigen Zutaten erkannt — tippe sie unten einfach fix an.')
-          }
-        } catch (err) {
-          setScanResultNote(err instanceof Error ? err.message : 'Erkennung nicht möglich.')
-        } finally {
-          setScanningPhoto(false)
-        }
-      } else {
-        setScanResultNote(
-          'Foto gespeichert! Schau kurz drauf und tippe unten an, was da ist (optional: kostenlose KI-Fotoerkennung unter Haushalt → Admin aktivierbar).'
-        )
-      }
-    } catch {
-      onNotifyToast('Foto konnte nicht geladen werden.')
-    }
-    e.target.value = ''
+  const resetPhotoScan = () => {
+    setScanPhotos([])
+    setScanSummary(null)
+    setScannedItems([])
+    setScanError(null)
+    setScanMissedInput('')
+    setShowKeyNeededHint(false)
   }
+
+  const runAnalysisOnDataUrls = async (dataUrls: string[], appendToExisting: boolean) => {
+    if (!effectiveKey) {
+      setShowKeyNeededHint(true)
+      setScanError(null)
+      return
+    }
+
+    setScanningPhoto(true)
+    setScanError(null)
+    setShowKeyNeededHint(false)
+
+    try {
+      const mergedMap = new Map<string, DetectedKitchenItem>()
+      if (appendToExisting) {
+        for (const existing of scannedItems) {
+          mergedMap.set(resolveCanonicalCatalogKey(existing.normalizedKey), existing)
+        }
+      }
+
+      let latestSummary: string | null = appendToExisting ? scanSummary : null
+      let newlyFoundCount = 0
+
+      for (const dataUrl of dataUrls) {
+        const res = await analyzeKitchenPhotoWithGemini(dataUrl, effectiveKey, pantry)
+        if (res.summary) latestSummary = res.summary
+        for (const item of res.items) {
+          const canon = resolveCanonicalCatalogKey(item.normalizedKey)
+          if (!mergedMap.has(canon)) {
+            mergedMap.set(canon, item)
+            newlyFoundCount++
+          }
+        }
+      }
+
+      const mergedList = Array.from(mergedMap.values()).sort(
+        (a, b) => Number(a.alreadyInPantry) - Number(b.alreadyInPantry)
+      )
+      setScanSummary(latestSummary)
+      setScannedItems(mergedList)
+
+      if (mergedList.length === 0) {
+        setScanError(
+          'Die KI konnte auf diesem Bild keine eindeutigen Lebensmittel erkennen. Mach ein etwas näher aufgenommenes, gut beleuchtetes Foto oder ergänze sie kurz unten.'
+        )
+      } else if (newlyFoundCount > 0) {
+        onNotifyToast(`${mergedList.length} Lebensmittel auf dem Foto erkannt!`)
+      }
+    } catch (err) {
+      setScanError(
+        err instanceof Error
+          ? err.message
+          : 'Fotoanalyse fehlgeschlagen — prüfe Internetverbindung oder Gemini-Key.'
+      )
+    } finally {
+      setScanningPhoto(false)
+    }
+  }
+
+  const handlePhotoFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? [])
+    e.target.value = ''
+    if (files.length === 0) return
+
+    if (!effectiveKey) {
+      setShowKeyNeededHint(true)
+      return
+    }
+
+    try {
+      const compressedList: string[] = []
+      for (const file of files.slice(0, 3)) {
+        const compressed = await compressImageFile(file, 1280, 0.82)
+        compressedList.push(compressed)
+      }
+      const append = scanPhotos.length > 0 && scannedItems.length > 0
+      setScanPhotos((prev) => (append ? [...prev, ...compressedList].slice(0, 4) : compressedList))
+      await runAnalysisOnDataUrls(compressedList, append)
+    } catch {
+      onNotifyToast('Foto konnte nicht verarbeitet werden.')
+    }
+  }
+
+  const handleRetryAnalysis = async () => {
+    if (scanPhotos.length === 0) return
+    await runAnalysisOnDataUrls(scanPhotos, false)
+  }
+
+  const toggleScannedItem = (id: string) => {
+    setScannedItems((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, selected: !item.selected } : item))
+    )
+  }
+
+  const handleAddMissedScanItem = (e: React.FormEvent) => {
+    e.preventDefault()
+    const clean = scanMissedInput.trim()
+    if (!clean) return
+    const meta = inferItemMeta(clean)
+    const displayName =
+      meta.catalog && isExactCatalogMatch(clean, meta.catalog)
+        ? meta.catalog.name
+        : clean.charAt(0).toUpperCase() + clean.slice(1)
+    const normKey = normalizeKey(displayName)
+    if (!normKey) return
+    const canon = resolveCanonicalCatalogKey(normKey)
+
+    const storage: 'fridge' | 'dry' = isLongLastingIngredient(displayName, meta.category)
+      ? 'dry'
+      : 'fridge'
+    const alreadyInPantry =
+      storage === 'dry'
+        ? drySet.has(normKey) || drySet.has(canon)
+        : fridgeSet.has(normKey) || fridgeSet.has(canon)
+
+    setScannedItems((prev) => {
+      if (prev.some((p) => resolveCanonicalCatalogKey(p.normalizedKey) === canon)) return prev
+      return [
+        {
+          id: createId('kscan-manual'),
+          name: displayName,
+          normalizedKey: normKey,
+          storage,
+          category: meta.category,
+          icon: meta.icon,
+          alreadyInPantry,
+          selected: true,
+        },
+        ...prev,
+      ]
+    })
+    setScanMissedInput('')
+  }
+
+  const selectedScanItems = scannedItems.filter((i) => i.selected)
+  const newSelectedCount = selectedScanItems.filter((i) => !i.alreadyInPantry).length
+
+  const handleApplyScanResults = (jumpToIdeas: boolean) => {
+    const fridge = selectedScanItems.filter((i) => i.storage === 'fridge').map((i) => i.name)
+    const dry = selectedScanItems.filter((i) => i.storage === 'dry').map((i) => i.name)
+    if (fridge.length > 0 || dry.length > 0) {
+      onAddPantryItemsBulk({ fridge, dry })
+    }
+    resetPhotoScan()
+    if (jumpToIdeas) {
+      setSubTab('cook')
+    }
+  }
+
+  const triggerCamera = () => {
+    if (!hasGemini) {
+      setShowKeyNeededHint(true)
+      return
+    }
+    cameraInputRef.current?.click()
+  }
+
+  const triggerGallery = () => {
+    if (!hasGemini) {
+      setShowKeyNeededHint(true)
+      return
+    }
+    galleryInputRef.current?.click()
+  }
+
+  const hasActiveScanWorkspace =
+    scanningPhoto || scanPhotos.length > 0 || scannedItems.length > 0 || Boolean(scanError)
 
   return (
     <section aria-labelledby="kitchen-heading">
+      {/* Shared hidden camera & gallery inputs for both Ideen and Vorrat tabs */}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        style={{ display: 'none' }}
+        onChange={handlePhotoFiles}
+      />
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        style={{ display: 'none' }}
+        onChange={handlePhotoFiles}
+      />
+
       <div className="page-head">
         <h1 id="kitchen-heading" className="page-title">
           Küche
         </h1>
+        <div className="page-head-actions">
+          <button
+            type="button"
+            id="btn-kitchen-photo-scan"
+            className="btn btn-primary btn-sm"
+            disabled={scanningPhoto}
+            onClick={triggerCamera}
+            title="Kühlschrank oder Vorrat fotografieren — KI erkennt alle Zutaten"
+          >
+            <Camera size={15} />
+            <span>{scanningPhoto ? 'Analysiere…' : 'KI-Foto'}</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            disabled={scanningPhoto}
+            onClick={triggerGallery}
+            aria-label="Foto aus Galerie analysieren"
+            title="Foto aus Galerie auswählen"
+          >
+            <ImageIcon size={16} />
+          </button>
+        </div>
       </div>
 
       <div className="segment-group" style={{ marginBottom: 14 }}>
@@ -233,6 +438,216 @@ export function KitchenHub({
           🧂 Gewürze ({pantry.dryStapleKeys.length})
         </button>
       </div>
+
+      {/* Clear, actionable setup prompt if user taps KI-Foto before adding a Gemini Key */}
+      {showKeyNeededHint && !hasGemini && (
+        <div className="kitchen-scan-card kitchen-scan-setup" role="status" style={{ marginBottom: 14 }}>
+          <div className="kitchen-scan-header">
+            <span className="kitchen-scan-title">
+              <Sparkles size={15} color="var(--terracotta)" />
+              <span>KI-Fotoerkennung einmal aktivieren</span>
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              style={{ width: 28, height: 28 }}
+              aria-label="Hinweis schließen"
+              onClick={() => setShowKeyNeededHint(false)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <p className="muted-note" style={{ margin: 0 }}>
+            Damit die KI deinen Kühlschrank &amp; Vorrat direkt per Foto erkennen kann, hinterlege
+            einmal euren kostenlosen <strong>Gemini API-Key</strong> — gilt danach automatisch für
+            die ganze Familie.
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onOpenGeminiSetup}
+            >
+              <Settings2 size={14} />
+              <span>KI jetzt einrichten</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Active AI Kitchen Photo Analysis & Review Workspace */}
+      {hasActiveScanWorkspace && (
+        <div className="kitchen-scan-card" role="region" aria-label="KI-Kühlschrank-Analyse" style={{ marginBottom: 16 }}>
+          <div className="kitchen-scan-header">
+            <span className="kitchen-scan-title">
+              {scanningPhoto ? (
+                <RefreshCw size={15} className="spin-icon" color="var(--sage)" />
+              ) : (
+                <Sparkles size={15} color="var(--sage)" />
+              )}
+              <span>
+                {scanningPhoto
+                  ? 'KI analysiert dein Foto…'
+                  : scannedItems.length > 0
+                    ? `${scannedItems.length} Lebensmittel erkannt`
+                    : 'KI-Fotoanalyse'}
+              </span>
+            </span>
+
+            {!scanningPhoto && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                style={{ width: 28, height: 28 }}
+                aria-label="Scan verwerfen"
+                onClick={resetPhotoScan}
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
+
+          {/* Compact Thumbnails Strip with live scanning shimmer overlay */}
+          {scanPhotos.length > 0 && (
+            <div className="kitchen-scan-thumbs">
+              {scanPhotos.map((src, idx) => (
+                <div key={idx} className="kitchen-scan-thumb-wrap">
+                  <img
+                    src={src}
+                    alt={`Küchenfoto ${idx + 1}`}
+                    className="kitchen-scan-thumb"
+                  />
+                  {scanningPhoto && (
+                    <div className="kitchen-scan-overlay" aria-hidden="true">
+                      <RefreshCw size={18} className="spin-icon" color="#fff" />
+                    </div>
+                  )}
+                </div>
+              ))}
+              <div className="kitchen-scan-meta">
+                {scanningPhoto ? (
+                  <p className="muted-note" style={{ margin: 0, fontWeight: 600 }}>
+                    Erkenne Obst, Gemüse, Verpackungen &amp; Etiketten…
+                  </p>
+                ) : (
+                  <>
+                    {scanSummary && (
+                      <p className="kitchen-scan-summary">{scanSummary}</p>
+                    )}
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                        onClick={triggerCamera}
+                      >
+                        <Camera size={13} /> + Weiteres Foto
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '4px 9px', fontSize: '0.76rem' }}
+                        onClick={handleRetryAnalysis}
+                      >
+                        <RefreshCw size={12} /> Neu prüfen
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {scanError && !scanningPhoto && (
+            <div className="kitchen-scan-error">
+              <span>{scanError}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ alignSelf: 'flex-start', padding: '5px 10px', fontSize: '0.78rem' }}
+                onClick={handleRetryAnalysis}
+              >
+                <RefreshCw size={13} /> Erneut analysieren
+              </button>
+            </div>
+          )}
+
+          {!scanningPhoto && scannedItems.length > 0 && (
+            <>
+              <div className="kitchen-scan-chips">
+                {scannedItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`kitchen-scan-chip ${item.selected ? 'selected' : 'unselected'}`}
+                    onClick={() => toggleScannedItem(item.id)}
+                  >
+                    <span className="kitchen-scan-check">
+                      {item.selected && <Check size={11} />}
+                    </span>
+                    <ItemIcon name={item.name} fallback={item.icon} size={18} />
+                    <span className="kitchen-scan-chip-name">{item.name}</span>
+                    {item.note && <span className="kitchen-scan-chip-note">({item.note})</span>}
+                    <span
+                      className={`kitchen-scan-tag ${
+                        item.alreadyInPantry ? 'already' : item.storage
+                      }`}
+                    >
+                      {item.alreadyInPantry
+                        ? 'Schon da'
+                        : item.storage === 'dry'
+                          ? 'Gewürz/Öl'
+                          : 'Vorrat'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <form onSubmit={handleAddMissedScanItem} style={{ display: 'flex', gap: 6 }}>
+                <input
+                  type="text"
+                  className="text-input"
+                  style={{ padding: '7px 10px', fontSize: '0.84rem' }}
+                  placeholder="Etwas verdeckt? Schnell ergänzen…"
+                  value={scanMissedInput}
+                  onChange={(e) => setScanMissedInput(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-secondary btn-sm"
+                  disabled={!scanMissedInput.trim()}
+                  aria-label="Zutat ergänzen"
+                >
+                  <Plus size={14} />
+                </button>
+              </form>
+
+              <div className="kitchen-scan-actions">
+                <button
+                  type="button"
+                  className="btn btn-sage btn-sm"
+                  disabled={selectedScanItems.length === 0}
+                  onClick={() => handleApplyScanResults(true)}
+                >
+                  <Check size={15} />
+                  <span>
+                    {newSelectedCount > 0
+                      ? `${newSelectedCount} neue übernehmen & Ideen zeigen`
+                      : `${selectedScanItems.length} bestätigen & Ideen zeigen`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={resetPhotoScan}
+                >
+                  Verwerfen
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {subTab === 'cook' && (
         <div>
@@ -441,73 +856,63 @@ export function KitchenHub({
 
       {subTab === 'fridge' && (
         <div>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-            <form
-              style={{ display: 'flex', gap: 8, flex: 1, minWidth: 0 }}
-              onSubmit={(e) => {
-                e.preventDefault()
-                const clean = customFridgeInput.trim()
-                if (!clean) return
-                if (!fridgeSet.has(normalizeKey(clean))) {
-                  onToggleFridgeItem(clean)
-                }
-                setCustomFridgeInput('')
-              }}
-            >
-              <input
-                type="text"
-                className="text-input"
-                placeholder="Vorrat ergänzen (z. B. Paprika)…"
-                value={customFridgeInput}
-                onChange={(e) => setCustomFridgeInput(e.target.value)}
-              />
-              <button type="submit" className="btn btn-secondary btn-icon" aria-label="Ergänzen">
-                <Plus size={18} />
-              </button>
-            </form>
-
+          <form
+            style={{ display: 'flex', gap: 8, marginBottom: 12 }}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const clean = customFridgeInput.trim()
+              if (!clean) return
+              const key = normalizeKey(clean)
+              if (!fridgeSet.has(key) && !fridgeSet.has(resolveCanonicalCatalogKey(key))) {
+                onToggleFridgeItem(clean)
+              }
+              setCustomFridgeInput('')
+            }}
+          >
             <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              style={{ display: 'none' }}
-              onChange={handlePhotoUpload}
+              type="text"
+              className="text-input"
+              placeholder="Vorrat ergänzen (z. B. Paprika)…"
+              value={customFridgeInput}
+              onChange={(e) => setCustomFridgeInput(e.target.value)}
             />
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ padding: '0 14px', flexShrink: 0 }}
-              disabled={scanningPhoto}
-              onClick={() => fileInputRef.current?.click()}
-              title="Kühlschrank fotografieren"
-            >
-              <Camera size={16} />
-              <span className="hide-xs">{scanningPhoto ? 'Prüfe…' : 'Foto'}</span>
+            <button type="submit" className="btn btn-secondary btn-icon" aria-label="Ergänzen">
+              <Plus size={18} />
             </button>
-          </div>
+          </form>
 
-          {fridgePhoto && (
-            <div className="fridge-photo-box" style={{ marginBottom: 14 }}>
-              <div style={{ width: '100%', position: 'relative' }}>
-                <img src={fridgePhoto} alt="Kühlschrank Foto" className="fridge-photo-preview" />
+          {!hasActiveScanWorkspace && (
+            <div className="kitchen-scan-banner" style={{ marginBottom: 14 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Sparkles size={14} color="var(--sage)" />
+                  <span>Kühlschrank oder Fach per KI scannen</span>
+                </div>
+                <p className="muted-note" style={{ margin: '2px 0 0', fontSize: '0.78rem' }}>
+                  {hasGemini
+                    ? 'Fotografiere deinen Kühlschrank — die KI erkennt alle Zutaten zum Antippen.'
+                    : 'Kostenlosen Gemini-Key einmal hinterlegen, dann erkennt die KI alle Zutaten automatisch.'}
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-icon"
-                  style={{ position: 'absolute', top: 8, right: 8, width: 30, height: 30 }}
-                  aria-label="Foto entfernen"
-                  onClick={() => {
-                    setFridgePhoto(null)
-                    setScanResultNote(null)
-                  }}
+                  className="btn btn-primary btn-sm"
+                  disabled={scanningPhoto}
+                  onClick={triggerCamera}
                 >
-                  <X size={15} />
+                  <Camera size={14} />
+                  <span>Foto</span>
                 </button>
-                {scanResultNote && (
-                  <p className="muted-note" style={{ marginTop: 8, fontWeight: 600 }}>
-                    {scanResultNote}
-                  </p>
-                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={scanningPhoto}
+                  onClick={triggerGallery}
+                >
+                  <ImageIcon size={14} />
+                  <span>Galerie</span>
+                </button>
               </div>
             </div>
           )}
@@ -551,8 +956,9 @@ export function KitchenHub({
                 <div className="pantry-grid">
                   {grp.items.map((item) => {
                     const key = normalizeKey(item.name)
-                    const active = fridgeSet.has(key)
-                    const onList = onListSet.has(key)
+                    const canon = resolveCanonicalCatalogKey(key)
+                    const active = fridgeSet.has(key) || fridgeSet.has(canon)
+                    const onList = onListSet.has(key) || onListSet.has(canon)
                     if (!active) {
                       return (
                         <button
@@ -605,7 +1011,8 @@ export function KitchenHub({
               e.preventDefault()
               const clean = customDryInput.trim()
               if (!clean) return
-              if (!drySet.has(normalizeKey(clean))) {
+              const key = normalizeKey(clean)
+              if (!drySet.has(key) && !drySet.has(resolveCanonicalCatalogKey(key))) {
                 onToggleDryStaple(clean)
               }
               setCustomDryInput('')
@@ -661,7 +1068,8 @@ export function KitchenHub({
                 <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>{grp.title}</h2>
                 <div className="pantry-grid">
                   {grp.items.map((item) => {
-                    const active = drySet.has(normalizeKey(item.name))
+                    const key = normalizeKey(item.name)
+                    const active = drySet.has(key) || drySet.has(resolveCanonicalCatalogKey(key))
                     if (!active) {
                       return (
                         <button

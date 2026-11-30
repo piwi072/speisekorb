@@ -12,7 +12,11 @@ import type {
 import { callGeminiJson } from './gemini'
 import { createId } from './id'
 import {
+  buildCanonicalKeySet,
   getCatalogItemByNormKey,
+  inferItemMeta,
+  isExactCatalogMatch,
+  isLongLastingIngredient,
   normalizeKey,
   resolveCanonicalCatalogKey,
 } from './ingredients'
@@ -364,22 +368,181 @@ export function buildDynamicFridgeRecipe(
 
 export { compressImageFile } from './image'
 
-export async function detectFridgeItemsWithGemini(
+export interface DetectedKitchenItem {
+  id: string
+  name: string
+  normalizedKey: string
+  storage: 'fridge' | 'dry'
+  category: CategoryId
+  icon: string
+  note?: string
+  alreadyInPantry: boolean
+  selected: boolean
+}
+
+export interface KitchenPhotoAnalysisResult {
+  summary?: string
+  items: DetectedKitchenItem[]
+}
+
+const KITCHEN_NOISE_RE =
+  /^(kühlschrank|kuehlschrank|regal|fach|schrank|schublade|tupperdose|tupperware|dose|schüssel|schuessel|teller|topf|pfanne|flasche|glas|becher|beutel|tüte|tuete|folie|plastikbox|verpackung|etikett|behälter|behaelter|karton|netz|korb|tisch|arbeitsplatte|hand|unbekannt|sonstiges)$/i
+
+function extractRawKitchenEntries(raw: unknown): { summary?: string; entries: unknown[] } {
+  if (Array.isArray(raw)) {
+    return { entries: raw }
+  }
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>
+    const summary =
+      typeof obj.summary === 'string' && obj.summary.trim()
+        ? obj.summary.trim().slice(0, 140)
+        : undefined
+    const arrayCandidate =
+      obj.items ??
+      obj.ingredients ??
+      obj.lebensmittel ??
+      obj.zutaten ??
+      obj.detected ??
+      obj.foods ??
+      obj.results
+    if (Array.isArray(arrayCandidate)) {
+      return { summary, entries: arrayCandidate }
+    }
+    // Fallback: pick first array property if Gemini invented another German key name
+    for (const val of Object.values(obj)) {
+      if (Array.isArray(val)) {
+        return { summary, entries: val }
+      }
+    }
+  }
+  return { entries: [] }
+}
+
+/**
+ * Sanitizes Gemini Vision responses for fridge/pantry photos into clean German ingredients,
+ * normalizing catalog synonyms (e.g. Karotten -> Möhren, Lachs -> Lachsfilet), splitting
+ * fresh/fridge items vs dry/spice staples, and marking items already tracked in pantry.
+ */
+export function sanitizeKitchenPhotoExtraction(
+  raw: unknown,
+  pantry?: PantryInventory
+): KitchenPhotoAnalysisResult {
+  const { summary, entries } = extractRawKitchenEntries(raw)
+  const existingFridge = buildCanonicalKeySet(pantry?.fridgeKeys ?? [])
+  const existingDry = buildCanonicalKeySet(pantry?.dryStapleKeys ?? [])
+
+  const seenCanonical = new Set<string>()
+  const items: DetectedKitchenItem[] = []
+
+  for (const entry of entries) {
+    let rawName = ''
+    let rawStorage = ''
+    let rawNote = ''
+
+    if (typeof entry === 'string') {
+      rawName = entry.trim()
+    } else if (entry && typeof entry === 'object') {
+      const o = entry as Record<string, unknown>
+      rawName = String(o.name ?? o.item ?? o.label ?? o.zutat ?? '').trim()
+      rawStorage = String(o.storage ?? o.location ?? o.ort ?? '').trim().toLowerCase()
+      rawNote = String(o.note ?? o.amount ?? o.menge ?? o.hint ?? '').trim()
+    }
+
+    if (!rawName || rawName.length < 2) continue
+    // Strip leading bullets/numbers if Gemini returned formatted list entries
+    const cleanRaw = rawName.replace(/^[-•*\d.)\s]+/, '').trim()
+    if (!cleanRaw || cleanRaw.length < 2 || KITCHEN_NOISE_RE.test(cleanRaw)) continue
+
+    const meta = inferItemMeta(cleanRaw)
+    const displayName =
+      meta.catalog && isExactCatalogMatch(cleanRaw, meta.catalog)
+        ? meta.catalog.name
+        : cleanRaw.charAt(0).toUpperCase() + cleanRaw.slice(1)
+
+    const normKey = normalizeKey(displayName)
+    if (!normKey) continue
+    const canonKey = resolveCanonicalCatalogKey(normKey)
+    if (seenCanonical.has(canonKey)) continue
+    seenCanonical.add(canonKey)
+
+    const isDryByRule = isLongLastingIngredient(displayName, meta.category)
+    const storage: 'fridge' | 'dry' =
+      isDryByRule || rawStorage === 'dry' || rawStorage === 'spices' || rawStorage === 'gewuerze'
+        ? 'dry'
+        : 'fridge'
+
+    const alreadyInPantry =
+      storage === 'dry'
+        ? existingDry.has(normKey) || existingDry.has(canonKey)
+        : existingFridge.has(normKey) || existingFridge.has(canonKey)
+
+    items.push({
+      id: createId('kscan'),
+      name: displayName,
+      normalizedKey: normKey,
+      storage,
+      category: meta.category,
+      icon: meta.icon,
+      note: rawNote && rawNote.length <= 42 ? rawNote : undefined,
+      alreadyInPantry,
+      selected: true,
+    })
+  }
+
+  // Sort newly detected items first so user immediately sees what will be added
+  items.sort((a, b) => Number(a.alreadyInPantry) - Number(b.alreadyInPantry))
+
+  return { summary, items }
+}
+
+const KITCHEN_PHOTO_PROMPT = `Du bist ein präziser deutscher Küchen- & Vorrats-Assistent für eine Familien-Koch-App.
+Analysiere dieses Foto (Kühlschrank, Gemüseschublade, Arbeitsplatte, Obstkorb oder Vorratsschrank) sehr sorgfältig.
+Lies auch Verpackungen, Becher, Gläser, Flaschen und Etiketten, sofern sie erkennbar sind.
+Antworte AUSSCHLIESSLICH als JSON-Objekt mit genau diesem Schema:
+{
+  "summary": "1 kurzer Satz auf Deutsch, was zu sehen ist (z. B. Kühlschrank-Fach mit Milchprodukten, Gemüse & Eiern)",
+  "items": [
+    {
+      "name": "Sauberer deutscher Lebensmittelname (z. B. Milch, Eier, Paprika, Frischkäse, Olivenöl)",
+      "storage": "fridge" oder "dry",
+      "note": "optional sehr kurzer Hinweis z. B. 3 Stk, Glas, angebrochen"
+    }
+  ]
+}
+Regeln:
+- Nenne NUR echte Lebensmittel, Zutaten oder Gewürze — KEINE Tupperdosen, Teller, Regale oder Verpackungsmaterial.
+- Markiere frische & gekühlte Sachen (Obst, Gemüse, Milchprodukte, Fleisch, Fisch, Eier, Aufschnitt, Brot, Getränke, Vorräte wie Nudeln/Reis/Dosen) als "fridge" und reine Gewürze, Öle, Essig, Backzutaten oder Saucen (z. B. Olivenöl, Sojasauce, Salz, Curry, Senf) als "dry".
+- Bevorzuge wenn passend exakt diese deutschen Namen: `
+
+export async function analyzeKitchenPhotoWithGemini(
   imageDataUrl: string,
-  apiKey: string
-): Promise<string[]> {
+  apiKey: string,
+  pantry?: PantryInventory
+): Promise<KitchenPhotoAnalysisResult> {
   const base64 = imageDataUrl.split(',')[1]
-  if (!base64) return []
+  if (!base64) {
+    throw new Error('Ungültiges Bildformat.')
+  }
   const mimeMatch = imageDataUrl.match(/^data:([^;]+);base64,/)
   const mimeType = mimeMatch?.[1] ?? 'image/jpeg'
 
-  const knownNames = GROCERY_CATALOG.filter((c) => c.isFresh).map((c) => c.name)
-  const prompt = `Erkenne sichtbare Lebensmittel (Obst, Gemüse, Milchprodukte, Fleisch, Eier, Vorräte) auf diesem Foto. Antworte NUR als JSON-Array mit kurzen deutschen Namen (bevorzugt aus dieser Liste): ${knownNames.join(', ')}`
+  const knownNames = GROCERY_CATALOG.filter((c) => c.category !== 'household').map((c) => c.name)
+  const prompt = `${KITCHEN_PHOTO_PROMPT}${knownNames.join(', ')}`
 
   const { data } = await callGeminiJson<unknown>(apiKey, [
     { text: prompt },
     { inline_data: { mime_type: mimeType, data: base64 } },
   ])
-  if (!Array.isArray(data)) return []
-  return data.map((x) => String(x).trim()).filter(Boolean)
+
+  return sanitizeKitchenPhotoExtraction(data, pantry)
 }
+
+export async function detectFridgeItemsWithGemini(
+  imageDataUrl: string,
+  apiKey: string
+): Promise<string[]> {
+  const result = await analyzeKitchenPhotoWithGemini(imageDataUrl, apiKey)
+  return result.items.map((item) => item.name)
+}
+

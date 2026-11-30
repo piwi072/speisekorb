@@ -54,6 +54,24 @@ function stripJsonFence(raw: string): string {
     .trim()
 }
 
+function parseGeminiJson<T>(raw: string): T {
+  const cleaned = stripJsonFence(raw)
+  try {
+    return JSON.parse(cleaned) as T
+  } catch {
+    // Fallback: extract outermost JSON object or array if model wrapped JSON in prose
+    const objStart = cleaned.indexOf('{')
+    const arrStart = cleaned.indexOf('[')
+    const isArrayFirst = arrStart !== -1 && (objStart === -1 || arrStart < objStart)
+    const start = isArrayFirst ? arrStart : objStart
+    const end = isArrayFirst ? cleaned.lastIndexOf(']') : cleaned.lastIndexOf('}')
+    if (start !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1)) as T
+    }
+    throw new Error('Antwort der KI war kein gültiges JSON.')
+  }
+}
+
 function isInvalidApiKeyError(status: number, errStatus: string, apiMsg: string): boolean {
   if (status === 401 || errStatus === 'UNAUTHENTICATED') return true
   return /api[_ ]?key.*(invalid|not valid|expired|missing|not found)|API_KEY_INVALID|invalid api key/i.test(
@@ -100,7 +118,7 @@ async function requestGeminiModel<T>(
   parts: GeminiPart[]
 ): Promise<{ ok: true; data: T } | { ok: false; fatalAuth: boolean; error: string }> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 24_000)
+  const timer = setTimeout(() => controller.abort(), 30_000)
 
   try {
     const res = await fetch(
@@ -166,8 +184,7 @@ async function requestGeminiModel<T>(
       return { ok: false, fatalAuth: false, error: 'Leere Antwort von Gemini.' }
     }
 
-    const cleaned = stripJsonFence(rawText)
-    const parsed = JSON.parse(cleaned) as T
+    const parsed = parseGeminiJson<T>(rawText)
     return { ok: true, data: parsed }
   } catch (err) {
     clearTimeout(timer)

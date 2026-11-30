@@ -558,6 +558,35 @@ export function useSpeisekorbStore() {
     [commit]
   )
 
+  const addPantryItemsBulk = useCallback(
+    (payload: { fridge?: string[]; dry?: string[] }) => {
+      const now = new Date().toISOString()
+      const addFridge = (payload.fridge ?? []).map(normalizeKey).filter(Boolean)
+      const addDry = (payload.dry ?? []).map(normalizeKey).filter(Boolean)
+      if (addFridge.length === 0 && addDry.length === 0) return
+      commit(
+        (prev) => {
+          const pantry = updatePantryWithTimestamps(prev.pantry, { addFridge, addDry }, now)
+          const shoppingItems = buildSyncedShoppingList(
+            prev.plannedMeals,
+            prev.recipes,
+            pantry,
+            prev.shoppingItems,
+            prev.dismissedAutoKeys
+          )
+          return { ...prev, pantry, shoppingItems }
+        },
+        { undoable: true }
+      )
+      const total = addFridge.length + addDry.length
+      showToast(
+        `${total} ${total === 1 ? 'Zutat' : 'Zutaten'} in den Vorrat übernommen`,
+        true
+      )
+    },
+    [commit, showToast]
+  )
+
   // --- Shopping List Actions ---
   const addShoppingItem = useCallback(
     (payload: {
@@ -1092,6 +1121,7 @@ export function useSpeisekorbStore() {
     toggleDryStaple,
     toggleFridgeItem,
     addFridgeItemsBulk,
+    addPantryItemsBulk,
     markEmptyAndBuy,
     addShoppingItem,
     addShoppingItemsBulk,
