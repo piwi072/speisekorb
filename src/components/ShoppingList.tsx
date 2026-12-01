@@ -64,7 +64,14 @@ import {
 } from '../utils/ingredients'
 import { dismissPingId, loadDismissedPingIds } from '../utils/notifications'
 import { parseQuickAddEntries } from '../utils/smartItemMeta'
-import { loadShoppingUiPrefs, saveShoppingUiPrefs, type SyncStatus } from '../utils/sync'
+import {
+  isStoreModeActive,
+  loadShoppingUiPrefs,
+  nextStoreModeAfterToggle,
+  saveShoppingUiPrefs,
+  type StoreModeState,
+  type SyncStatus,
+} from '../utils/sync'
 import { ItemIcon } from './ItemIcon'
 import { ModalSheet } from './ModalSheet'
 
@@ -263,7 +270,9 @@ export function ShoppingList({
   const [quickInput, setQuickInput] = useState('')
   const [activeListId, setActiveListId] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<'tiles' | 'list'>(initialPrefs.viewMode)
-  const [storeMode, setStoreMode] = useState<boolean>(initialPrefs.storeMode)
+  const [storeModeState, setStoreModeState] = useState<StoreModeState>(() =>
+    initialPrefs.storeMode && items.some((i) => i.checked) ? 'auto' : 'off'
+  )
   const [showQuickAddInStore, setShowQuickAddInStore] = useState(false)
   const [showPlanningInStore, setShowPlanningInStore] = useState(false)
   const [wakeLockActive, setWakeLockActive] = useState(false)
@@ -293,8 +302,7 @@ export function ShoppingList({
   const speechRef = useRef<BrowserSpeechRecognition | null>(null)
   const longPressTimerRef = useRef<number | null>(null)
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null)
-  const suppressNextClickRef = useRef(false)
-  const manuallyExitedStoreModeRef = useRef(false)
+  const suppressClickUntilRef = useRef(0)
 
   const speechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), [])
 
@@ -306,58 +314,12 @@ export function ShoppingList({
     : null
 
   useEffect(() => {
-    saveShoppingUiPrefs({ viewMode, storeMode })
-  }, [viewMode, storeMode])
-
-  useEffect(() => {
     return () => {
       if (justAddedTimerRef.current) window.clearTimeout(justAddedTimerRef.current)
       if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current)
       speechRef.current?.stop()
     }
   }, [])
-
-  // Keep phone screen awake in Laden-Modus (automatically re-acquires when unlocking in the aisle)
-  useEffect(() => {
-    if (!storeMode || typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
-      return
-    }
-    let sentinel: WakeLockSentinel | null = null
-    let cancelled = false
-
-    const requestLock = () => {
-      if (cancelled || document.visibilityState === 'hidden') return
-      navigator.wakeLock
-        .request('screen')
-        .then((lock) => {
-          if (cancelled) {
-            void lock.release()
-            return
-          }
-          sentinel = lock
-          setWakeLockActive(true)
-          lock.addEventListener('release', () => {
-            if (!cancelled) setWakeLockActive(false)
-          })
-        })
-        .catch(() => {
-          if (!cancelled) setWakeLockActive(false)
-        })
-    }
-
-    requestLock()
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') requestLock()
-    }
-    document.addEventListener('visibilitychange', onVisibility)
-
-    return () => {
-      cancelled = true
-      setWakeLockActive(false)
-      document.removeEventListener('visibilitychange', onVisibility)
-      if (sentinel) void sentinel.release()
-    }
-  }, [storeMode])
 
   const armQuickAdjust = (key: string) => {
     if (!key) return
@@ -381,17 +343,18 @@ export function ShoppingList({
     cancelLongPress()
     longPressOriginRef.current = { x: e.clientX, y: e.clientY }
     longPressTimerRef.current = window.setTimeout(() => {
-      suppressNextClickRef.current = true
+      // Short 650ms window avoids iOS bug where an uncaught click after modal open swallows a later tap forever
+      suppressClickUntilRef.current = Date.now() + 650
       triggerHapticTap(22)
       setEditingItem(item)
       longPressTimerRef.current = null
-    }, 450)
+    }, 520)
   }
 
   const moveLongPress = (e: React.PointerEvent) => {
     const origin = longPressOriginRef.current
     if (!origin) return
-    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 10) {
+    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 8) {
       cancelLongPress()
     }
   }
@@ -617,12 +580,58 @@ export function ShoppingList({
 
   const openItems = useMemo(() => filteredItems.filter((i) => !i.checked), [filteredItems])
   const checkedItems = useMemo(() => filteredItems.filter((i) => i.checked), [filteredItems])
+  const checkedInListCount = useMemo(
+    () => listScopedItems.filter((i) => i.checked).length,
+    [listScopedItems]
+  )
+
+  const storeMode = isStoreModeActive(storeModeState, checkedInListCount)
 
   useEffect(() => {
-    if (checkedItems.length === 0) {
-      manuallyExitedStoreModeRef.current = false
+    saveShoppingUiPrefs({ viewMode, storeMode })
+  }, [viewMode, storeMode])
+
+  // Keep phone screen awake in Laden-Modus (automatically re-acquires when unlocking in the aisle)
+  useEffect(() => {
+    if (!storeMode || typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+      return
     }
-  }, [checkedItems.length])
+    let sentinel: WakeLockSentinel | null = null
+    let cancelled = false
+
+    const requestLock = () => {
+      if (cancelled || document.visibilityState === 'hidden') return
+      navigator.wakeLock
+        .request('screen')
+        .then((lock) => {
+          if (cancelled) {
+            void lock.release()
+            return
+          }
+          sentinel = lock
+          setWakeLockActive(true)
+          lock.addEventListener('release', () => {
+            if (!cancelled) setWakeLockActive(false)
+          })
+        })
+        .catch(() => {
+          if (!cancelled) setWakeLockActive(false)
+        })
+    }
+
+    requestLock()
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') requestLock()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      cancelled = true
+      setWakeLockActive(false)
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (sentinel) void sentinel.release()
+    }
+  }, [storeMode])
 
   const groupedOpen = useMemo(() => {
     const groups = new Map<CategoryId, ShoppingItem[]>()
@@ -728,13 +737,22 @@ export function ShoppingList({
   }, [justAddedItem])
 
   const handleToggleWithHaptics = (itemId: string) => {
-    if (suppressNextClickRef.current) {
-      suppressNextClickRef.current = false
+    if (Date.now() < suppressClickUntilRef.current) {
+      suppressClickUntilRef.current = 0
       return
     }
     const target = listScopedItems.find((i) => i.id === itemId)
-    if (target && !target.checked && !storeMode && !manuallyExitedStoreModeRef.current) {
-      setStoreMode(true)
+    if (target) {
+      const nextMode = nextStoreModeAfterToggle(
+        storeModeState,
+        target.checked,
+        checkedInListCount
+      )
+      setStoreModeState(nextMode)
+      if (nextMode === 'off') {
+        setShowQuickAddInStore(false)
+        setShowPlanningInStore(false)
+      }
     }
     triggerHapticTap()
     onToggleItem(itemId)
@@ -930,14 +948,14 @@ export function ShoppingList({
               aria-pressed="true"
               title="Laden-Modus beenden"
               onClick={() => {
-                manuallyExitedStoreModeRef.current = true
-                setStoreMode(false)
+                setStoreModeState('off')
                 setShowQuickAddInStore(false)
                 setShowPlanningInStore(false)
               }}
             >
               <ShoppingBag size={14} />
-              <span>Im Laden ✓</span>
+              <span>Im Laden</span>
+              <X size={13} />
             </button>
           )}
 
@@ -1121,21 +1139,17 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* Focused In-Store Progress & Quick Aisle-Jump Bar */}
+      {/* Focused In-Store Progress & Quick Aisle-Jump Bar (zero duplicate store labels) */}
       {storeMode && totalTripItems > 0 && (
         <div className="store-mode-bar">
           <div className="store-mode-bar-top">
             <div className="store-progress-meta">
-              <strong>
-                {checkedItems.length} / {totalTripItems} im Wagen
-              </strong>
               {openItems.length === 0 ? (
-                <span className="store-progress-badge done">Alles abgehakt!</span>
+                <span className="store-progress-badge done">Alles im Wagen ✓</span>
               ) : (
-                <span className="store-progress-badge">
-                  {openItems.length} offen ·{' '}
-                  {activeCustomList ? activeCustomList.name : SUPERMARKETS[supermarket].label}
-                </span>
+                <strong>
+                  {checkedItems.length} von {totalTripItems} im Wagen
+                </strong>
               )}
             </div>
             <div className="store-mode-pills">
@@ -1837,7 +1851,7 @@ export function ShoppingList({
               className="btn btn-ghost btn-sm"
               onClick={() => setShowPlanningInStore(true)}
             >
-              Basics, Meine Sachen &amp; Ausgaben einblenden
+              Wochen-Basics einblenden
             </button>
           </div>
         ) : (
@@ -1961,12 +1975,12 @@ export function ShoppingList({
               type="button"
               className="more-menu-row"
               onClick={() => {
-                const next = !storeMode
-                manuallyExitedStoreModeRef.current = !next
-                setStoreMode(next)
-                if (!next) {
+                if (storeMode) {
+                  setStoreModeState('off')
                   setShowQuickAddInStore(false)
                   setShowPlanningInStore(false)
+                } else {
+                  setStoreModeState(checkedInListCount > 0 ? 'auto' : 'manual')
                 }
                 setMoreMenuOpen(false)
               }}
@@ -2096,12 +2110,17 @@ export function ShoppingList({
               specification: editingItem.specification?.trim() || undefined,
             })
           }}
-          onClose={() => setEditingItem(null)}
+          onClose={() => {
+            suppressClickUntilRef.current = 0
+            setEditingItem(null)
+          }}
           onDelete={() => {
+            suppressClickUntilRef.current = 0
             onDeleteItem(editingItem.id)
             setEditingItem(null)
           }}
           onSave={() => {
+            suppressClickUntilRef.current = 0
             onUpdateItem(editingItem.id, {
               amount: editingItem.amount,
               unit: editingItem.unit,
@@ -2150,9 +2169,8 @@ export function ShoppingList({
             openCount={openItems.length}
             isShoppingActive={Boolean(activeShopper)}
             onStartShopping={() => {
-              manuallyExitedStoreModeRef.current = false
               onToggleShoppingNow()
-              setStoreMode(true)
+              setStoreModeState(checkedInListCount > 0 ? 'auto' : 'manual')
             }}
             onSendPing={onSendHouseholdPing}
             onClose={() => setPingOpen(false)}
@@ -2198,18 +2216,16 @@ export function ShoppingList({
           onConfirm={(spend) => {
             onCompleteShopping(spend, resolvedActiveListId ?? undefined)
             setCheckoutOpen(false)
-            setStoreMode(false)
+            setStoreModeState('off')
             setShowQuickAddInStore(false)
             setShowPlanningInStore(false)
-            manuallyExitedStoreModeRef.current = false
           }}
           onApplyReceiptScan={(payload) => {
             onApplyReceiptScan(payload)
             setCheckoutOpen(false)
-            setStoreMode(false)
+            setStoreModeState('off')
             setShowQuickAddInStore(false)
             setShowPlanningInStore(false)
-            manuallyExitedStoreModeRef.current = false
           }}
         />
       )}

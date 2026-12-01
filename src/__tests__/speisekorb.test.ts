@@ -65,8 +65,10 @@ import {
   computeReconnectDelayMs,
   createTimedFetch,
   generateHouseholdCode,
+  isStoreModeActive,
   loadActiveTab,
   loadShoppingUiPrefs,
+  nextStoreModeAfterToggle,
   saveActiveTab,
   saveShoppingUiPrefs,
 } from '../utils/sync'
@@ -1837,6 +1839,35 @@ describe('Speisekorb v3.4 — Resilient Offline Sync, Auto-Reconnect & Zero Dupl
 
     const filtered = getRecentUniquePurchases(history, [], 10, ['milch', 'eier'])
     expect(filtered.map((r) => r.normalizedKey)).toEqual(['pesto'])
+  })
+
+  it('activates Laden-Modus reliably on checking an item and auto-closes when the cart becomes empty', () => {
+    // 1. Fresh app with 0 items in cart: auto mode stays inactive
+    expect(isStoreModeActive('off', 0)).toBe(false)
+    expect(isStoreModeActive('auto', 0)).toBe(false)
+
+    // 2. Checking off an open item always enters 'auto' Laden-Modus
+    const afterFirstCheck = nextStoreModeAfterToggle('off', false, 0)
+    expect(afterFirstCheck).toBe('auto')
+    expect(isStoreModeActive(afterFirstCheck, 1)).toBe(true)
+
+    // 3. Unchecking one item when another is still in cart keeps Laden-Modus open
+    const afterPartialUncheck = nextStoreModeAfterToggle('auto', true, 2)
+    expect(afterPartialUncheck).toBe('auto')
+    expect(isStoreModeActive(afterPartialUncheck, 1)).toBe(true)
+
+    // 4. Unchecking the LAST item (accidental tap) automatically closes Laden-Modus
+    const afterLastUncheck = nextStoreModeAfterToggle('auto', true, 1)
+    expect(afterLastUncheck).toBe('off')
+    expect(isStoreModeActive(afterLastUncheck, 0)).toBe(false)
+
+    // 5. Manually starting Laden-Modus with 0 items stays active until first check & later empty
+    expect(isStoreModeActive('manual', 0)).toBe(true)
+    const promoted = nextStoreModeAfterToggle('manual', false, 0)
+    expect(promoted).toBe('auto')
+    expect(nextStoreModeAfterToggle(promoted, true, 1)).toBe('off')
+    // Even unchecking last item directly from 'manual' closes cleanly
+    expect(nextStoreModeAfterToggle('manual', true, 1)).toBe('off')
   })
 })
 

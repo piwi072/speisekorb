@@ -17,6 +17,29 @@ export interface ShoppingUiPrefs {
   storeMode: boolean
 }
 
+export type StoreModeState = 'off' | 'auto' | 'manual'
+
+export function isStoreModeActive(mode: StoreModeState, checkedCount: number): boolean {
+  return mode === 'manual' || (mode === 'auto' && checkedCount > 0)
+}
+
+export function nextStoreModeAfterToggle(
+  mode: StoreModeState,
+  wasChecked: boolean,
+  currentCheckedCount: number
+): StoreModeState {
+  if (!wasChecked) {
+    // Putting any item into the cart always activates Laden-Modus predictably
+    return 'auto'
+  }
+  const remainingChecked = Math.max(0, currentCheckedCount - 1)
+  if (remainingChecked === 0) {
+    // Putting the last item back out of the cart automatically exits Laden-Modus
+    return 'off'
+  }
+  return mode
+}
+
 let memoryShoppingPrefs: ShoppingUiPrefs = { viewMode: 'tiles', storeMode: false }
 
 export function loadShoppingUiPrefs(): ShoppingUiPrefs {
