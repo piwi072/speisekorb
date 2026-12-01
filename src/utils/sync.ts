@@ -286,11 +286,60 @@ function isNetworkFailure(msg: string): boolean {
   return /fetch|network|offline|timeout|aborted|load failed|connection/i.test(msg)
 }
 
+export const SYNC_FETCH_TIMEOUT_MS = 6000
+
+/**
+ * Exponential backoff schedule for automatic background reconnect attempts when reception
+ * is weak or flaky (4s -> 8s -> 15s -> 30s cap).
+ */
+export function computeReconnectDelayMs(attempt: number): number {
+  const schedule = [4000, 8000, 15000, 30000]
+  const idx = Math.max(0, Math.min(schedule.length - 1, Math.floor(attempt)))
+  return schedule[idx]
+}
+
+/**
+ * Wraps fetch with an AbortController timeout so flaky 1-bar supermarket LTE drops cleanly
+ * into offline mode within <= 6s instead of hanging for 30-60s.
+ */
+export function createTimedFetch(
+  timeoutMs = SYNC_FETCH_TIMEOUT_MS,
+  baseFetch: typeof fetch = (...args) => globalThis.fetch(...args)
+): typeof fetch {
+  return async (input, init) => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new Error('Sync timeout')), timeoutMs)
+    const callerSignal = init?.signal
+    const onCallerAbort = () => controller.abort(callerSignal?.reason)
+
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        clearTimeout(timer)
+        controller.abort(callerSignal.reason)
+      } else {
+        callerSignal.addEventListener('abort', onCallerAbort, { once: true })
+      }
+    }
+
+    try {
+      return await baseFetch(input, { ...init, signal: controller.signal })
+    } finally {
+      clearTimeout(timer)
+      if (callerSignal) {
+        callerSignal.removeEventListener('abort', onCallerAbort)
+      }
+    }
+  }
+}
+
 export class HouseholdSyncClient {
   private client: SupabaseClient | null = null
   private channel: RealtimeChannel | null = null
   private activeCode: string | null = null
   private pushTimer: number | null = null
+  private reconnectTimer: number | null = null
+  private reconnectAttempt = 0
+  private syncInFlight = false
   private lastPushedTimestamp = ''
   private cleanupListeners: (() => void) | null = null
   private disposed = false
@@ -301,6 +350,29 @@ export class HouseholdSyncClient {
 
   private notifyStatus(status: SyncStatus, error?: string): void {
     this.onStatusRef?.(status, error, this.pendingPush)
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.disposed || !this.activeCode) return
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    if (this.reconnectTimer !== null) return
+
+    const delay = computeReconnectDelayMs(this.reconnectAttempt)
+    this.reconnectAttempt = Math.min(this.reconnectAttempt + 1, 6)
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null
+      if (this.disposed) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void this.syncNow()
+    }, delay)
   }
 
   private ensureChannelSubscribed(): void {
@@ -321,9 +393,16 @@ export class HouseholdSyncClient {
       .subscribe((status) => {
         if (this.disposed) return
         if (status === 'SUBSCRIBED') {
+          this.reconnectAttempt = 0
+          this.clearReconnectTimer()
           this.notifyStatus(this.pendingPush ? 'connecting' : 'synced')
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          if (this.channel && this.client) {
+            void this.client.removeChannel(this.channel)
+          }
+          this.channel = null
           this.notifyStatus('offline')
+          this.scheduleReconnect()
         }
       })
   }
@@ -366,11 +445,15 @@ export class HouseholdSyncClient {
     if (pullError) {
       if (isNetworkFailure(pullError)) {
         this.notifyStatus('offline')
+        this.scheduleReconnect()
       } else {
         this.notifyStatus('error', pullError)
       }
       return false
     }
+
+    this.reconnectAttempt = 0
+    this.clearReconnectTimer()
 
     const remoteData = remoteRaw ? migrateAppState(remoteRaw) : null
     const localState = getLocalState()
@@ -410,6 +493,7 @@ export class HouseholdSyncClient {
   async syncNow(): Promise<boolean> {
     if (
       this.disposed ||
+      this.syncInFlight ||
       !this.client ||
       !this.activeCode ||
       !this.getLocalStateRef ||
@@ -421,19 +505,26 @@ export class HouseholdSyncClient {
       this.notifyStatus('offline')
       return false
     }
-    const ok = await this.pullAndMerge(
-      this.client,
-      this.activeCode,
-      this.getLocalStateRef,
-      this.onMergedUpdateRef
-    )
-    if (ok && !this.disposed) {
-      this.ensureChannelSubscribed()
-      if (!this.pendingPush) {
-        this.notifyStatus('synced')
+
+    this.syncInFlight = true
+    this.clearReconnectTimer()
+    try {
+      const ok = await this.pullAndMerge(
+        this.client,
+        this.activeCode,
+        this.getLocalStateRef,
+        this.onMergedUpdateRef
+      )
+      if (ok && !this.disposed) {
+        this.ensureChannelSubscribed()
+        if (!this.pendingPush) {
+          this.notifyStatus('synced')
+        }
       }
+      return ok
+    } finally {
+      this.syncInFlight = false
     }
-    return ok
   }
 
   connect(
@@ -444,6 +535,7 @@ export class HouseholdSyncClient {
   ): void {
     this.disconnect()
     this.disposed = false
+    this.reconnectAttempt = 0
     this.getLocalStateRef = getLocalState
     this.onMergedUpdateRef = onMergedUpdate
     this.onStatusRef = onStatus
@@ -470,6 +562,7 @@ export class HouseholdSyncClient {
         if (this.disposed) return
         const client = createClient(cfg.url, cfg.anonKey, {
           auth: { persistSession: false },
+          global: { fetch: createTimedFetch(SYNC_FETCH_TIMEOUT_MS) },
         })
         this.client = client
 
@@ -477,10 +570,13 @@ export class HouseholdSyncClient {
         // automatically recovers & flushes offline check-offs the moment reception returns!
         const handleWake = () => {
           if (this.disposed || document.visibilityState === 'hidden') return
+          this.reconnectAttempt = 0
+          this.clearReconnectTimer()
           void this.syncNow()
         }
         const handleOffline = () => {
           if (this.disposed) return
+          this.clearReconnectTimer()
           this.notifyStatus('offline')
         }
         window.addEventListener('online', handleWake)
@@ -492,7 +588,7 @@ export class HouseholdSyncClient {
           document.removeEventListener('visibilitychange', handleWake)
         }
 
-        // Initial pull + convergence write-back (if offline right now, stays ready for `online` event)
+        // Initial pull + convergence write-back (if offline right now, stays ready for reconnect)
         const ok = await this.pullAndMerge(client, cleanCode, getLocalState, onMergedUpdate)
         if (!ok || this.disposed) return
 
@@ -504,7 +600,12 @@ export class HouseholdSyncClient {
       .catch((err) => {
         if (this.disposed) return
         const msg = err instanceof Error ? err.message : 'Verbindungsfehler'
-        this.notifyStatus(isNetworkFailure(msg) ? 'offline' : 'error', msg)
+        if (isNetworkFailure(msg)) {
+          this.notifyStatus('offline', msg)
+          this.scheduleReconnect()
+        } else {
+          this.notifyStatus('error', msg)
+        }
       })
   }
 
@@ -521,6 +622,7 @@ export class HouseholdSyncClient {
 
     if (!this.client || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       this.notifyStatus('offline')
+      this.scheduleReconnect()
       return
     }
 
@@ -570,6 +672,8 @@ export class HouseholdSyncClient {
 
       if (!pushFailed) {
         this.pendingPush = false
+        this.reconnectAttempt = 0
+        this.clearReconnectTimer()
         this.lastPushedTimestamp = state.updatedAt
         this.ensureChannelSubscribed()
         void this.channel?.send({
@@ -581,6 +685,7 @@ export class HouseholdSyncClient {
       } else {
         this.pendingPush = true
         this.notifyStatus('offline')
+        this.scheduleReconnect()
       }
     }, 320)
   }
@@ -588,6 +693,9 @@ export class HouseholdSyncClient {
   disconnect(): void {
     this.disposed = true
     this.pendingPush = false
+    this.syncInFlight = false
+    this.reconnectAttempt = 0
+    this.clearReconnectTimer()
     if (this.cleanupListeners) {
       this.cleanupListeners()
       this.cleanupListeners = null

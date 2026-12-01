@@ -158,17 +158,25 @@ export interface RecentQuickItem {
 export function getRecentUniquePurchases(
   history: PurchaseRecord[],
   currentShoppingItems: ShoppingItem[],
-  limit = 10
+  limit = 10,
+  excludeKeys?: Iterable<string>
 ): RecentQuickItem[] {
   const openKeys = new Set(
     currentShoppingItems.filter((i) => !i.deletedAt && !i.checked).map((i) => i.normalizedKey)
   )
+  const excluded = excludeKeys ? new Set(excludeKeys) : null
   const sorted = [...history].sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt))
   const seen = new Set<string>()
   const result: RecentQuickItem[] = []
 
   for (const rec of sorted) {
-    if (seen.has(rec.normalizedKey) || openKeys.has(rec.normalizedKey)) continue
+    if (
+      seen.has(rec.normalizedKey) ||
+      openKeys.has(rec.normalizedKey) ||
+      excluded?.has(rec.normalizedKey)
+    ) {
+      continue
+    }
     seen.add(rec.normalizedKey)
     result.push({
       normalizedKey: rec.normalizedKey,

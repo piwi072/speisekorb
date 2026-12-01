@@ -11,11 +11,11 @@ import {
   List,
   Mic,
   MicOff,
+  MoreHorizontal,
   Pencil,
   Plus,
   Receipt,
   RefreshCw,
-  Send,
   Share2,
   ShoppingBag,
   ShoppingCart,
@@ -62,14 +62,11 @@ import {
   keepUnitsTogether,
   normalizeKey,
 } from '../utils/ingredients'
-import {
-  dismissPingId,
-  loadDismissedPingIds,
-  shareTextOrCopy,
-} from '../utils/notifications'
+import { dismissPingId, loadDismissedPingIds } from '../utils/notifications'
 import { parseQuickAddEntries } from '../utils/smartItemMeta'
 import { loadShoppingUiPrefs, saveShoppingUiPrefs, type SyncStatus } from '../utils/sync'
 import { ItemIcon } from './ItemIcon'
+import { ModalSheet } from './ModalSheet'
 
 const CatalogBrowserModal = lazy(() =>
   import('./BringExtrasModals').then((m) => ({ default: m.CatalogBrowserModal }))
@@ -279,6 +276,7 @@ export function ShoppingList({
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [loyaltyOpen, setLoyaltyOpen] = useState(false)
   const [pingOpen, setPingOpen] = useState(false)
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const [dismissedPingIds, setDismissedPingIds] = useState<string[]>(() => loadDismissedPingIds())
   const [listModalState, setListModalState] = useState<{
     open: boolean
@@ -409,6 +407,7 @@ export function ShoppingList({
       catalogOpen ||
       loyaltyOpen ||
       pingOpen ||
+      moreMenuOpen ||
       listModalState.open
   )
   const closeTopModal = () => {
@@ -420,6 +419,7 @@ export function ShoppingList({
     else if (catalogOpen) setCatalogOpen(false)
     else if (loyaltyOpen) setLoyaltyOpen(false)
     else if (pingOpen) setPingOpen(false)
+    else if (moreMenuOpen) setMoreMenuOpen(false)
     else if (shareOpen) setShareOpen(false)
     else if (aisleModalOpen) setAisleModalOpen(false)
     else if (checkoutOpen) setCheckoutOpen(false)
@@ -664,13 +664,23 @@ export function ShoppingList({
     totalTripItems > 0 ? Math.round((checkedItems.length / totalTripItems) * 100) : 0
 
   const showOfflineBanner =
-    !isOnline || syncStatus === 'offline' || syncStatus === 'error' || hasPendingSync
+    !isOnline ||
+    syncStatus === 'offline' ||
+    syncStatus === 'error' ||
+    (hasPendingSync && syncStatus === 'connecting')
 
   const showRecentPing = useMemo(() => {
     if (!latestPing || dismissedPingIds.includes(latestPing.id)) return false
-    const ageMs = mountNowMs - new Date(latestPing.sentAt).getTime()
-    return ageMs < 90 * 60 * 1000
-  }, [latestPing, dismissedPingIds, mountNowMs])
+    const pingMs = new Date(latestPing.sentAt).getTime()
+    const ageMs = mountNowMs - pingMs
+    if (ageMs >= 90 * 60 * 1000) return false
+    // Avoid stacking two nearly identical banners when the active shopper just started shopping
+    if (activeShopper && activeShopper.memberName === latestPing.memberName) {
+      const shopperMs = new Date(activeShopper.startedAt).getTime()
+      if (Math.abs(pingMs - shopperMs) < 10 * 60 * 1000) return false
+    }
+    return true
+  }, [latestPing, dismissedPingIds, mountNowMs, activeShopper])
 
   const justAddedItem = useMemo(() => {
     if (!justAddedKey) return null
@@ -818,13 +828,6 @@ export function ShoppingList({
     setQuickInput('')
   }
 
-  const handlePingHousehold = async () => {
-    const storeName = SUPERMARKETS[supermarket].label
-    const msg = `🛒 ${currentMemberName} geht jetzt einkaufen (${storeName}, ${storeCounts.all} Artikel auf der Liste). Braucht noch jemand etwas? Einfach schnell in Speisekorb ergänzen!`
-    const res = await shareTextOrCopy('Ich gehe jetzt einkaufen', msg)
-    onNotifyToast(res === 'shared' ? 'Nachricht geteilt' : 'Nachricht kopiert')
-  }
-
   const handleSaveBasicModal = () => {
     if (!basicModal || !basicModal.name.trim()) return
     const cleanName = basicModal.name.trim()
@@ -893,7 +896,7 @@ export function ShoppingList({
       aria-labelledby="shopping-heading"
       className={storeMode ? 'shopping-store-mode' : undefined}
     >
-      {/* Calm 1-Line Header */}
+      {/* Calm 1-Line Header — ONLY Supermarket selector, active Laden-Modus pill & Mehr menu */}
       <div className="page-head">
         <h1 id="shopping-heading" className="page-title">
           Einkaufen
@@ -919,179 +922,130 @@ export function ShoppingList({
             </select>
           )}
 
-          {!resolvedActiveListId && supermarket === 'custom' && (
+          {storeMode && (
             <button
               type="button"
-              className="btn btn-secondary btn-icon"
-              title="Eigene Abteilungs-Reihenfolge bearbeiten"
-              aria-label="Abteilungs-Reihenfolge bearbeiten"
-              onClick={() => setAisleModalOpen(true)}
-            >
-              <ArrowUpDown size={15} />
-            </button>
-          )}
-
-          <button
-            type="button"
-            id="btn-store-mode"
-            className={`btn btn-sm ${storeMode ? 'btn-sage' : 'btn-secondary'}`}
-            aria-pressed={storeMode}
-            title="Ein-Daumen-Laden-Modus mit großen Abhak-Zonen, Gang-Navigation & aktivem Display"
-            onClick={() => {
-              const next = !storeMode
-              manuallyExitedStoreModeRef.current = !next
-              setStoreMode(next)
-              if (!next) {
+              id="btn-store-mode"
+              className="btn btn-sm btn-sage"
+              aria-pressed="true"
+              title="Laden-Modus beenden"
+              onClick={() => {
+                manuallyExitedStoreModeRef.current = true
+                setStoreMode(false)
                 setShowQuickAddInStore(false)
                 setShowPlanningInStore(false)
-              }
-            }}
-          >
-            <ShoppingBag size={14} />
-            <span>{storeMode ? 'Im Laden ✓' : 'Im Laden'}</span>
-          </button>
+              }}
+            >
+              <ShoppingBag size={14} />
+              <span>Im Laden ✓</span>
+            </button>
+          )}
 
           <button
             type="button"
+            id="btn-shopping-more"
             className="btn btn-secondary btn-icon"
-            aria-label={viewMode === 'tiles' ? 'Als Liste anzeigen' : 'Als Kacheln anzeigen'}
-            title={viewMode === 'tiles' ? 'Listenansicht' : 'Kachelansicht'}
-            onClick={() => setViewMode((m) => (m === 'tiles' ? 'list' : 'tiles'))}
+            aria-label="Weitere Einkaufs-Optionen"
+            title="Ansicht, Katalog, Teilen & Listen"
+            onClick={() => setMoreMenuOpen(true)}
           >
-            {viewMode === 'tiles' ? <List size={16} /> : <LayoutGrid size={16} />}
+            <MoreHorizontal size={18} />
           </button>
-
-          {!storeMode && (
-            <button
-              type="button"
-              id="btn-loyalty-cards"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setLoyaltyOpen(true)}
-              aria-label="Kundenkarten öffnen"
-              title={
-                loyaltyCards.length > 0
-                  ? `Kundenkarten (${loyaltyCards.length})`
-                  : 'Kundenkarten (Kaufland, REWE, PAYBACK, Lidl Plus…) speichern'
-              }
-            >
-              <CreditCard size={14} />
-              <span>Kundenkarte</span>
-            </button>
-          )}
-
-          {!storeMode && (
-            <button
-              type="button"
-              id="btn-family-ping"
-              className="btn btn-secondary btn-icon"
-              onClick={() => setPingOpen(true)}
-              aria-label="Familie kurz anpingen"
-              title="Schnellnachricht an die Familie senden"
-            >
-              <Bell size={15} />
-            </button>
-          )}
-
-          {openItems.length > 0 && !storeMode && (
-            <button
-              type="button"
-              id="btn-share-list"
-              className="btn btn-secondary btn-icon"
-              onClick={() => setShareOpen(true)}
-              aria-label="Liste teilen"
-              title="Liste teilen oder kopieren"
-            >
-              <Share2 size={15} />
-            </button>
-          )}
-
-          {!storeMode && (
-            <button
-              type="button"
-              id="btn-scan-receipt"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setCheckoutOpen(true)}
-              title="Kassenbon fotografieren oder Screenshot hochladen"
-            >
-              <Receipt size={14} />
-              <span>Bon</span>
-            </button>
-          )}
-
-          {!activeShopper && !storeMode && (
-            <button
-              type="button"
-              id="btn-going-shopping"
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                manuallyExitedStoreModeRef.current = false
-                onToggleShoppingNow()
-                setStoreMode(true)
-              }}
-              title="Familie informieren und Laden-Modus starten"
-            >
-              <ShoppingCart size={14} />
-              <span className="hide-xs">Losgehen</span>
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Multi-List Switcher Strip (Hauptliste + eigene Listen wie Baumarkt, Urlaub, Party) */}
-      <div className="list-switcher-strip" role="tablist" aria-label="Einkaufslisten">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={resolvedActiveListId === null}
-          className={`list-tab-pill ${resolvedActiveListId === null ? 'active' : ''}`}
-          onClick={() => setActiveListId(null)}
-        >
-          <span>🛒</span>
-          <span>Einkauf</span>
-          <span className="list-tab-count">{listOpenCounts.main}</span>
-        </button>
+      {/* 3 Crystal-Clear Labeled Action Pills (hidden in Laden-Modus, where the bottom dock takes over) */}
+      {!storeMode && (
+        <div className="shopping-action-bar" role="toolbar" aria-label="Schnellaktionen">
+          <button
+            type="button"
+            id="btn-loyalty-cards"
+            className="shopping-action-pill"
+            onClick={() => setLoyaltyOpen(true)}
+          >
+            <CreditCard size={15} />
+            <span>Kundenkarte</span>
+          </button>
 
-        {customLists.map((list) => {
-          const isActive = resolvedActiveListId === list.id
-          const count = listOpenCounts.byId.get(list.id) ?? 0
-          return (
+          <button
+            type="button"
+            id="btn-scan-receipt"
+            className="shopping-action-pill"
+            onClick={() => setCheckoutOpen(true)}
+          >
+            <Receipt size={15} />
+            <span>Kassenbon</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-family-ping"
+            className="shopping-action-pill"
+            onClick={() => setPingOpen(true)}
+          >
+            <Bell size={15} />
+            <span>Nachricht</span>
+          </button>
+        </div>
+      )}
+
+      {/* Multi-List Switcher Strip — only visible once the family creates a second list */}
+      {customLists.length > 0 && (
+        <div className="list-switcher-strip" role="tablist" aria-label="Einkaufslisten">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={resolvedActiveListId === null}
+            className={`list-tab-pill ${resolvedActiveListId === null ? 'active' : ''}`}
+            onClick={() => setActiveListId(null)}
+          >
+            <span>🛒</span>
+            <span>Einkauf</span>
+            <span className="list-tab-count">{listOpenCounts.main}</span>
+          </button>
+
+          {customLists.map((list) => {
+            const isActive = resolvedActiveListId === list.id
+            const count = listOpenCounts.byId.get(list.id) ?? 0
+            return (
+              <button
+                key={list.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                className={`list-tab-pill ${isActive ? 'active' : ''}`}
+                onClick={() => setActiveListId(list.id)}
+              >
+                <span>{list.emoji}</span>
+                <span>{list.name}</span>
+                <span className="list-tab-count">{count}</span>
+              </button>
+            )
+          })}
+
+          {activeCustomList && (
             <button
-              key={list.id}
               type="button"
-              role="tab"
-              aria-selected={isActive}
-              className={`list-tab-pill ${isActive ? 'active' : ''}`}
-              onClick={() => setActiveListId(list.id)}
+              className="list-tab-pill add-list"
+              title={`Liste „${activeCustomList.name}“ bearbeiten oder löschen`}
+              onClick={() => setListModalState({ open: true, editing: activeCustomList })}
             >
-              <span>{list.emoji}</span>
-              <span>{list.name}</span>
-              <span className="list-tab-count">{count}</span>
+              <Pencil size={12} />
             </button>
-          )
-        })}
+          )}
 
-        {activeCustomList && (
           <button
             type="button"
             className="list-tab-pill add-list"
-            title={`Liste „${activeCustomList.name}“ bearbeiten oder löschen`}
-            onClick={() => setListModalState({ open: true, editing: activeCustomList })}
+            onClick={() => setListModalState({ open: true, editing: null })}
           >
-            <Pencil size={12} />
+            <Plus size={13} />
+            <span>Liste</span>
           </button>
-        )}
+        </div>
+      )}
 
-        <button
-          type="button"
-          className="list-tab-pill add-list"
-          onClick={() => setListModalState({ open: true, editing: null })}
-        >
-          <Plus size={13} />
-          <span>Liste</span>
-        </button>
-      </div>
-
-      {/* Clear Offline & Pending Cloud Sync Feedback Banner */}
+      {/* Calm Offline & Auto-Reconnect Status Banner */}
       {showOfflineBanner && (
         <div
           className={`offline-status-banner ${!isOnline || syncStatus === 'offline' ? 'offline' : syncStatus === 'error' ? 'error' : 'syncing'}`}
@@ -1108,11 +1062,11 @@ export function ShoppingList({
             )}
             <span>
               {!isOnline
-                ? 'Offline — alles wird lokal sicher gespeichert'
+                ? 'Offline — lokal gespeichert, verbindet sobald Netz da ist'
                 : syncStatus === 'offline'
                   ? hasPendingSync
-                    ? 'Cloud gerade nicht erreichbar — Änderungen warten lokal'
-                    : 'Offline-Modus aktiv — lokal gespeichert'
+                    ? 'Schwacher Empfang · lokal gespeichert — verbindet automatisch…'
+                    : 'Offline-Modus · verbindet automatisch bei Empfang…'
                   : syncStatus === 'error'
                     ? 'Sync pausiert — Änderungen lokal gespeichert'
                     : 'Synchronisiere Änderungen…'}
@@ -1161,14 +1115,9 @@ export function ShoppingList({
               {SUPERMARKETS[activeShopper.store]?.label ?? 'Supermarkt'})
             </span>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={handlePingHousehold}>
-              <Send size={14} /> Teilen
-            </button>
-            <button type="button" className="btn btn-sage btn-sm" onClick={onToggleShoppingNow}>
-              Fertig
-            </button>
-          </div>
+          <button type="button" className="btn btn-sage btn-sm" onClick={onToggleShoppingNow}>
+            Fertig
+          </button>
         </div>
       )}
 
@@ -1221,7 +1170,7 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* Bring!-Style Universal Search, Voice Dictation & Catalog Browser Bar */}
+      {/* Clean Universal Search & Voice Dictation Bar */}
       {(!storeMode || showQuickAddInStore || quickInput.length > 0) && (
         <form className="quick-add-box" onSubmit={handleQuickSubmit}>
           <div className="quick-add-row">
@@ -1237,7 +1186,7 @@ export function ShoppingList({
                     ? 'Höre zu… (z. B. „2 Liter Milch und Erdbeeren“)'
                     : activeCustomList
                       ? `Auf „${activeCustomList.name}“ setzen…`
-                      : 'Alles suchen oder frei eintippen (z. B. Deo, 500g Erdbeeren)…'
+                      : 'Artikel hinzufügen (z. B. Milch, 500g Erdbeeren)…'
                 }
                 value={quickInput}
                 onChange={(e) => setQuickInput(e.target.value)}
@@ -1271,15 +1220,6 @@ export function ShoppingList({
                 </button>
               )}
             </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-icon-lg"
-              aria-label="Katalog nach Kategorien durchstöbern"
-              title="Katalog durchstöbern"
-              onClick={() => setCatalogOpen(true)}
-            >
-              <BookOpen size={18} />
-            </button>
             <button type="submit" className="btn btn-primary btn-icon-lg" aria-label="Hinzufügen">
               <Plus size={19} />
             </button>
@@ -1781,14 +1721,16 @@ export function ShoppingList({
               <CheckCircle2 size={17} color="var(--sage)" />
               Im Wagen ({checkedItems.length})
             </h2>
-            <button
-              type="button"
-              id="btn-finish-shopping"
-              className="btn btn-sage btn-sm"
-              onClick={() => setCheckoutOpen(true)}
-            >
-              Einkauf abschließen
-            </button>
+            {!storeMode && (
+              <button
+                type="button"
+                id="btn-finish-shopping"
+                className="btn btn-sage btn-sm"
+                onClick={() => setCheckoutOpen(true)}
+              >
+                Einkauf abschließen
+              </button>
+            )}
           </div>
 
           {viewMode === 'tiles' ? (
@@ -1925,7 +1867,7 @@ export function ShoppingList({
           </div>
         ))}
 
-      {/* One-Thumb Sticky Bottom Dock in Laden-Modus */}
+      {/* One-Thumb Sticky Bottom Dock in Laden-Modus (3 crystal-clear non-duplicate buttons) */}
       {storeMode && (
         <div className="store-thumb-dock" role="region" aria-label="Schnellaktionen im Laden">
           <div className="store-thumb-dock-inner">
@@ -1954,35 +1896,183 @@ export function ShoppingList({
                 title="Kundenkarte an der Kasse zeigen"
               >
                 <CreditCard size={15} />
-                <span>Karte</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setCheckoutOpen(true)}
-                title="Kassenbon scannen"
-              >
-                <Receipt size={15} />
-                <span>Bon</span>
+                <span>Kundenkarte</span>
               </button>
             </div>
 
             {checkedItems.length > 0 ? (
               <button
                 type="button"
+                id="btn-finish-shopping"
                 className="btn btn-sage btn-sm store-dock-cta"
                 onClick={() => setCheckoutOpen(true)}
               >
                 <Check size={15} />
-                <span>Abschließen ({checkedItems.length})</span>
+                <span>Fertig ({checkedItems.length})</span>
               </button>
             ) : (
-              <span className="store-dock-counter">
-                {openItems.length === 0 ? 'Liste leer' : `${openItems.length} offen`}
-              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setCheckoutOpen(true)}
+                title="Kassenbon fotografieren oder scannen"
+              >
+                <Receipt size={15} />
+                <span>Kassenbon</span>
+              </button>
             )}
           </div>
         </div>
+      )}
+
+      {/* Clean Einkaufs-Optionen Sheet (⋯ Mehr) */}
+      {moreMenuOpen && (
+        <ModalSheet onClose={() => setMoreMenuOpen(false)}>
+          <div className="modal-header">
+            <h2 className="modal-title">Einkaufs-Optionen</h2>
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon"
+              onClick={() => setMoreMenuOpen(false)}
+              aria-label="Schließen"
+            >
+              <X size={18} />
+            </button>
+          </div>
+          <div className="modal-body" style={{ gap: 8 }}>
+            <button
+              type="button"
+              className="more-menu-row"
+              onClick={() => {
+                setViewMode((m) => (m === 'tiles' ? 'list' : 'tiles'))
+                setMoreMenuOpen(false)
+              }}
+            >
+              <span className="more-menu-icon">
+                {viewMode === 'tiles' ? <List size={18} /> : <LayoutGrid size={18} />}
+              </span>
+              <span className="more-menu-text">
+                <strong>{viewMode === 'tiles' ? 'Als Liste anzeigen' : 'Als Kacheln anzeigen'}</strong>
+                <span>Aktuell: {viewMode === 'tiles' ? 'Kachelansicht' : 'Listenansicht'}</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="more-menu-row"
+              onClick={() => {
+                const next = !storeMode
+                manuallyExitedStoreModeRef.current = !next
+                setStoreMode(next)
+                if (!next) {
+                  setShowQuickAddInStore(false)
+                  setShowPlanningInStore(false)
+                }
+                setMoreMenuOpen(false)
+              }}
+            >
+              <span className="more-menu-icon">
+                <ShoppingBag size={18} />
+              </span>
+              <span className="more-menu-text">
+                <strong>{storeMode ? 'Laden-Modus beenden' : 'Laden-Modus starten'}</strong>
+                <span>Große Abhak-Zonen, Gang-Sprungleiste &amp; Display bleibt an</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="more-menu-row"
+              onClick={() => {
+                setMoreMenuOpen(false)
+                setCatalogOpen(true)
+              }}
+            >
+              <span className="more-menu-icon">
+                <BookOpen size={18} />
+              </span>
+              <span className="more-menu-text">
+                <strong>Katalog durchstöbern</strong>
+                <span>Artikel nach Supermarkt-Abteilungen antippen</span>
+              </span>
+            </button>
+
+            {openItems.length > 0 && (
+              <button
+                type="button"
+                id="btn-share-list"
+                className="more-menu-row"
+                onClick={() => {
+                  setMoreMenuOpen(false)
+                  setShareOpen(true)
+                }}
+              >
+                <span className="more-menu-icon">
+                  <Share2 size={18} />
+                </span>
+                <span className="more-menu-text">
+                  <strong>Liste teilen oder kopieren</strong>
+                  <span>{openItems.length} offene Artikel als Text versenden</span>
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="more-menu-row"
+              onClick={() => {
+                setMoreMenuOpen(false)
+                setListModalState({ open: true, editing: null })
+              }}
+            >
+              <span className="more-menu-icon">
+                <Plus size={18} />
+              </span>
+              <span className="more-menu-text">
+                <strong>Neue Einkaufsliste anlegen</strong>
+                <span>z. B. Baumarkt, Urlaub, Party oder IKEA</span>
+              </span>
+            </button>
+
+            {!resolvedActiveListId && (
+              <button
+                type="button"
+                className="more-menu-row"
+                onClick={() => {
+                  setMoreMenuOpen(false)
+                  setAisleModalOpen(true)
+                }}
+              >
+                <span className="more-menu-icon">
+                  <ArrowUpDown size={18} />
+                </span>
+                <span className="more-menu-text">
+                  <strong>Abteilungs-Reihenfolge anpassen</strong>
+                  <span>Deinen persönlichen Laufweg im Supermarkt festlegen</span>
+                </span>
+              </button>
+            )}
+
+            {storeMode && (
+              <button
+                type="button"
+                className="more-menu-row"
+                onClick={() => {
+                  setMoreMenuOpen(false)
+                  setPingOpen(true)
+                }}
+              >
+                <span className="more-menu-icon">
+                  <Bell size={18} />
+                </span>
+                <span className="more-menu-text">
+                  <strong>Familie benachrichtigen</strong>
+                  <span>Push-Nachricht senden („Bin im Laden…“)</span>
+                </span>
+              </button>
+            )}
+          </div>
+        </ModalSheet>
       )}
 
       {/* Extracted Modals */}
@@ -2058,6 +2148,12 @@ export function ShoppingList({
           <HouseholdPingModal
             currentMemberName={currentMemberName}
             openCount={openItems.length}
+            isShoppingActive={Boolean(activeShopper)}
+            onStartShopping={() => {
+              manuallyExitedStoreModeRef.current = false
+              onToggleShoppingNow()
+              setStoreMode(true)
+            }}
             onSendPing={onSendHouseholdPing}
             onClose={() => setPingOpen(false)}
           />

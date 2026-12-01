@@ -62,6 +62,8 @@ import {
 } from '../../supabase/functions/household-push/webpush'
 import { parseQuickAddEntries } from '../utils/smartItemMeta'
 import {
+  computeReconnectDelayMs,
+  createTimedFetch,
   generateHouseholdCode,
   loadActiveTab,
   loadShoppingUiPrefs,
@@ -1766,6 +1768,75 @@ describe('Speisekorb v3.3 — Bring!-Parity (Barcode Wallet, Companions, Custom 
     expect(decryptedPadded[decryptedPadded.length - 1]).toBe(0x02)
     const decodedText = new TextDecoder().decode(decryptedPadded.slice(0, -1))
     expect(decodedText).toBe(originalJson)
+  })
+})
+
+describe('Speisekorb v3.4 — Resilient Offline Sync, Auto-Reconnect & Zero Duplicate Suggestions', () => {
+  it('computes capped exponential reconnect backoff delays (4s -> 8s -> 15s -> 30s)', () => {
+    expect(computeReconnectDelayMs(-1)).toBe(4000)
+    expect(computeReconnectDelayMs(0)).toBe(4000)
+    expect(computeReconnectDelayMs(1)).toBe(8000)
+    expect(computeReconnectDelayMs(2)).toBe(15000)
+    expect(computeReconnectDelayMs(3)).toBe(30000)
+    expect(computeReconnectDelayMs(10)).toBe(30000)
+  })
+
+  it('aborts hanging network requests cleanly via createTimedFetch and passes fast responses through', async () => {
+    const fastFetch = createTimedFetch(200, async () => new Response('ok', { status: 200 }))
+    const okRes = await fastFetch('https://example.test/fast')
+    expect(okRes.status).toBe(200)
+
+    const hangingFetch = createTimedFetch(
+      35,
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new Error('Request aborted on timeout'))
+          })
+        })
+    )
+    await expect(hangingFetch('https://example.test/hang')).rejects.toThrow(/aborted/i)
+  })
+
+  it('deduplicates Zuletzt items against Wochen-Basics, Meine Sachen & Fällig keys', () => {
+    const history = [
+      {
+        id: 'p1',
+        itemName: 'Milch',
+        normalizedKey: 'milch',
+        category: 'dairy' as const,
+        icon: '🥛',
+        quantity: 1,
+        unit: 'l' as const,
+        sourceType: 'staple' as const,
+        purchasedAt: '2026-11-30T12:00:00.000Z',
+      },
+      {
+        id: 'p2',
+        itemName: 'Eier',
+        normalizedKey: 'eier',
+        category: 'dairy' as const,
+        icon: '🥚',
+        quantity: 6,
+        unit: 'Stk' as const,
+        sourceType: 'staple' as const,
+        purchasedAt: '2026-11-30T11:00:00.000Z',
+      },
+      {
+        id: 'p3',
+        itemName: 'Pesto',
+        normalizedKey: 'pesto',
+        category: 'pantry' as const,
+        icon: '🫙',
+        quantity: 1,
+        unit: 'Stk' as const,
+        sourceType: 'staple' as const,
+        purchasedAt: '2026-11-30T10:00:00.000Z',
+      },
+    ]
+
+    const filtered = getRecentUniquePurchases(history, [], 10, ['milch', 'eier'])
+    expect(filtered.map((r) => r.normalizedKey)).toEqual(['pesto'])
   })
 })
 

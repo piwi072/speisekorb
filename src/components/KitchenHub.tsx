@@ -3,7 +3,6 @@ import {
   Camera,
   Check,
   ChefHat,
-  Image as ImageIcon,
   Plus,
   RefreshCw,
   Settings2,
@@ -110,8 +109,7 @@ export function KitchenHub({
   const [scanMissedInput, setScanMissedInput] = useState('')
   const [showKeyNeededHint, setShowKeyNeededHint] = useState(false)
 
-  const cameraInputRef = useRef<HTMLInputElement | null>(null)
-  const galleryInputRef = useRef<HTMLInputElement | null>(null)
+  const photoInputRef = useRef<HTMLInputElement | null>(null)
 
   const effectiveKey = (geminiApiKey !== undefined ? geminiApiKey : loadGeminiApiKey()).trim()
   const hasGemini = Boolean(effectiveKey)
@@ -347,20 +345,12 @@ export function KitchenHub({
     }
   }
 
-  const triggerCamera = () => {
+  const triggerPhotoPicker = () => {
     if (!hasGemini) {
       setShowKeyNeededHint(true)
       return
     }
-    cameraInputRef.current?.click()
-  }
-
-  const triggerGallery = () => {
-    if (!hasGemini) {
-      setShowKeyNeededHint(true)
-      return
-    }
-    galleryInputRef.current?.click()
+    photoInputRef.current?.click()
   }
 
   const hasActiveScanWorkspace =
@@ -368,17 +358,9 @@ export function KitchenHub({
 
   return (
     <section aria-labelledby="kitchen-heading">
-      {/* Shared hidden camera & gallery inputs for both Ideen and Vorrat tabs */}
+      {/* Unified photo input: on iOS & Android natively offers Camera + Photo Library in 1 tap */}
       <input
-        ref={cameraInputRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        style={{ display: 'none' }}
-        onChange={handlePhotoFiles}
-      />
-      <input
-        ref={galleryInputRef}
+        ref={photoInputRef}
         type="file"
         accept="image/*"
         multiple
@@ -396,21 +378,11 @@ export function KitchenHub({
             id="btn-kitchen-photo-scan"
             className="btn btn-primary btn-sm"
             disabled={scanningPhoto}
-            onClick={triggerCamera}
-            title="Kühlschrank oder Vorrat fotografieren — KI erkennt alle Zutaten"
+            onClick={triggerPhotoPicker}
+            title="Kühlschrank oder Vorrat fotografieren bzw. aus Galerie wählen — KI erkennt Zutaten"
           >
             <Camera size={15} />
-            <span>{scanningPhoto ? 'Analysiere…' : 'KI-Foto'}</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-icon"
-            disabled={scanningPhoto}
-            onClick={triggerGallery}
-            aria-label="Foto aus Galerie analysieren"
-            title="Foto aus Galerie auswählen"
-          >
-            <ImageIcon size={16} />
+            <span>{scanningPhoto ? 'Analysiere…' : 'Foto scannen'}</span>
           </button>
         </div>
       </div>
@@ -539,7 +511,7 @@ export function KitchenHub({
                         type="button"
                         className="btn btn-secondary btn-sm"
                         style={{ padding: '4px 10px', fontSize: '0.76rem' }}
-                        onClick={triggerCamera}
+                        onClick={triggerPhotoPicker}
                       >
                         <Camera size={13} /> + Weiteres Foto
                       </button>
@@ -880,42 +852,6 @@ export function KitchenHub({
               <Plus size={18} />
             </button>
           </form>
-
-          {!hasActiveScanWorkspace && (
-            <div className="kitchen-scan-banner" style={{ marginBottom: 14 }}>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <Sparkles size={14} color="var(--sage)" />
-                  <span>Kühlschrank oder Fach per KI scannen</span>
-                </div>
-                <p className="muted-note" style={{ margin: '2px 0 0', fontSize: '0.78rem' }}>
-                  {hasGemini
-                    ? 'Fotografiere deinen Kühlschrank — die KI erkennt alle Zutaten zum Antippen.'
-                    : 'Kostenlosen Gemini-Key einmal hinterlegen, dann erkennt die KI alle Zutaten automatisch.'}
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={scanningPhoto}
-                  onClick={triggerCamera}
-                >
-                  <Camera size={14} />
-                  <span>Foto</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={scanningPhoto}
-                  onClick={triggerGallery}
-                >
-                  <ImageIcon size={14} />
-                  <span>Galerie</span>
-                </button>
-              </div>
-            </div>
-          )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {extraFridgeItems.length > 0 && (

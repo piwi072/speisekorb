@@ -12,7 +12,6 @@ import {
   Minus,
   Plus,
   Share2,
-  ShoppingBasket,
   Trash2,
   Users,
   Wand2,
@@ -37,7 +36,6 @@ interface WeekPlannerProps {
   recipes: Recipe[]
   plannedMeals: PlannedMeal[]
   weekTemplates: WeekTemplate[]
-  openShoppingCount: number
   onUpdateSettings: (patch: Partial<PlannerSettings>) => void
   onApplyPeopleToAll: (count: number) => void
   onOpenDishDetail: (recipe: Recipe, meal?: PlannedMeal) => void
@@ -52,7 +50,6 @@ interface WeekPlannerProps {
   onSaveWeekTemplate: (name: string, emoji?: string) => void
   onLoadWeekTemplate: (templateId: string) => void
   onDeleteWeekTemplate: (templateId: string) => void
-  onJumpToShopping: () => void
   onNotifyToast: (msg: string) => void
 }
 
@@ -68,7 +65,6 @@ export function WeekPlanner({
   recipes,
   plannedMeals,
   weekTemplates,
-  openShoppingCount,
   onUpdateSettings,
   onApplyPeopleToAll,
   onOpenDishDetail,
@@ -83,7 +79,6 @@ export function WeekPlanner({
   onSaveWeekTemplate,
   onLoadWeekTemplate,
   onDeleteWeekTemplate,
-  onJumpToShopping,
   onNotifyToast,
 }: WeekPlannerProps) {
   const [peoplePanelOpen, setPeoplePanelOpen] = useState(false)
@@ -319,28 +314,9 @@ export function WeekPlanner({
               <p style={{ margin: '0 0 12px', fontWeight: 600 }}>
                 Noch keine Gerichte für diese Woche geplant.
               </p>
-              <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-primary btn-sm" onClick={onAutoFillWeek}>
-                  <Wand2 size={14} /> Woche vorschlagen
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setTemplatesOpen(true)}
-                >
-                  <Bookmark size={14} /> Vorlage laden
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setPickerSearch('')
-                    setPickerTarget({ dayIndex: 0, slot: 'main' })
-                  }}
-                >
-                  <Plus size={14} /> Gericht wählen
-                </button>
-              </div>
+              <button type="button" className="btn btn-primary btn-sm" onClick={onAutoFillWeek}>
+                <Wand2 size={14} /> Woche automatisch vorschlagen
+              </button>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
@@ -715,7 +691,7 @@ export function WeekPlanner({
       )}
 
       {/* Quiet Bottom Actions Row */}
-      {(plannedMeals.length > 0 || openShoppingCount > 0) && (
+      {plannedMeals.length > 0 && (
         <div className="plan-footer-actions">
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {openMeals.length > 0 && (
@@ -723,19 +699,10 @@ export function WeekPlanner({
                 <Share2 size={14} /> Plan teilen
               </button>
             )}
-            {plannedMeals.length > 0 && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onClearWeek}>
-                <Trash2 size={14} /> Woche leeren
-              </button>
-            )}
-          </div>
-
-          {openShoppingCount > 0 && (
-            <button type="button" className="btn btn-sage btn-sm" onClick={onJumpToShopping}>
-              <ShoppingBasket size={14} />
-              Zur Einkaufsliste ({openShoppingCount})
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClearWeek}>
+              <Trash2 size={14} /> Woche leeren
             </button>
-          )}
+          </div>
         </div>
       )}
 

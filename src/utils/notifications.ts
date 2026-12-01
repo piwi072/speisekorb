@@ -5,6 +5,8 @@ const DISMISSED_PINGS_KEY = 'speisekorb_dismissed_pings_v1'
 const DISMISSED_REMINDERS_KEY = 'speisekorb_dismissed_reminders_v1'
 const MAX_STORED_DISMISSED = 30
 
+let cachedSwReg: ServiceWorkerRegistration | null = null
+let cachedSub: PushSubscription | null = null
 let cachedPushEndpoint: string | null = null
 
 export function notificationsSupported(): boolean {
@@ -18,6 +20,7 @@ export function getNotificationPermission(): NotificationPermission | 'unsupport
 
 export interface PushDiagnostics {
   supported: boolean
+  pushApiSupported: boolean
   permission: NotificationPermission | 'unsupported'
   isIos: boolean
   isStandalonePwa: boolean
@@ -51,9 +54,22 @@ export interface PushDispatchResult {
 }
 
 let lastSubscribeResult: PushSubscribeResult | null = null
+let lastDispatchResult: PushDispatchResult | null = null
 
 export function getLastPushSubscribeResult(): PushSubscribeResult | null {
   return lastSubscribeResult
+}
+
+export function getLastPushDispatchResult(): PushDispatchResult | null {
+  return lastDispatchResult
+}
+
+function getCleanVapidPublicKey(): string {
+  return (
+    (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)
+      ?.trim()
+      .replace(/^["']|["']$/g, '') ?? ''
+  )
 }
 
 export function getPushDiagnostics(): PushDiagnostics {
@@ -65,31 +81,16 @@ export function getPushDiagnostics(): PushDiagnostics {
     typeof window !== 'undefined' &&
     (window.matchMedia?.('(display-mode: standalone)')?.matches === true ||
       (navigator as Navigator & { standalone?: boolean }).standalone === true)
-  const vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim()
+  const pushApiSupported =
+    typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window
 
   return {
     supported: notificationsSupported(),
+    pushApiSupported,
     permission: getNotificationPermission(),
     isIos,
     isStandalonePwa,
-    vapidConfigured: Boolean(vapidPublicKey),
-  }
-}
-
-export async function checkActiveWebPushSubscription(): Promise<boolean> {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-    return false
-  }
-  try {
-    const reg = await navigator.serviceWorker.ready
-    const sub = await reg.pushManager.getSubscription()
-    if (sub?.endpoint) {
-      cachedPushEndpoint = sub.endpoint
-      return true
-    }
-    return false
-  } catch {
-    return false
+    vapidConfigured: Boolean(getCleanVapidPublicKey()),
   }
 }
 
@@ -113,6 +114,12 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return true
 }
 
+function subscriptionMatchesVapidKey(sub: PushSubscription, expectedKey: Uint8Array): boolean {
+  const existingKeyBuf = sub.options?.applicationServerKey
+  if (!existingKeyBuf) return true
+  return bytesEqual(new Uint8Array(existingKeyBuf), expectedKey)
+}
+
 function endpointHost(endpoint?: string): string | undefined {
   if (!endpoint) return undefined
   try {
@@ -122,99 +129,107 @@ function endpointHost(endpoint?: string): string | undefined {
   }
 }
 
+async function inspectAndCacheSubscription(reg: ServiceWorkerRegistration): Promise<boolean> {
+  cachedSwReg = reg
+  if (!reg.pushManager) return false
+  try {
+    const sub = await reg.pushManager.getSubscription()
+    if (!sub) {
+      cachedSub = null
+      cachedPushEndpoint = null
+      return false
+    }
+
+    // If subscribed with an older/different VAPID key, unsubscribe in the background now
+    // (unsubscribe needs no user gesture on iOS, leaving pushManager ready for a clean 1-tap subscribe!)
+    const vapidKey = getCleanVapidPublicKey()
+    if (vapidKey) {
+      try {
+        const expected = urlBase64ToUint8Array(vapidKey)
+        if (!subscriptionMatchesVapidKey(sub, expected)) {
+          await sub.unsubscribe().catch(() => {})
+          cachedSub = null
+          cachedPushEndpoint = null
+          return false
+        }
+      } catch {
+        // ignore invalid key parse during preload
+      }
+    }
+
+    cachedSub = sub
+    cachedPushEndpoint = sub.endpoint
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function setCachedSwRegistration(reg: ServiceWorkerRegistration | null): void {
+  cachedSwReg = reg
+  if (reg) {
+    void inspectAndCacheSubscription(reg)
+  }
+}
+
 /**
- * Subscribes the current browser/PWA to Web Push (auto-renewing if the VAPID key changed!)
- * and persists the subscription via the `upsert_push_subscription` Supabase RPC.
+ * Eagerly caches the active ServiceWorkerRegistration & current PushSubscription in memory
+ * so clicking "Push aktivieren" on iOS Safari can invoke `pushManager.subscribe()` SYNCHRONOUSLY
+ * on line 1 with zero preceding `await`s (required by iOS WebKit's user-gesture guard).
  */
-export async function subscribeDeviceForWebPush(
+export async function preloadPushState(): Promise<boolean> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+    return false
+  }
+  try {
+    const existing = await navigator.serviceWorker.getRegistration()
+    if (existing?.active) {
+      return await inspectAndCacheSubscription(existing)
+    }
+    const ready = await navigator.serviceWorker.ready
+    return await inspectAndCacheSubscription(ready)
+  } catch {
+    return false
+  }
+}
+
+export async function checkActiveWebPushSubscription(): Promise<boolean> {
+  return preloadPushState()
+}
+
+// Preload SW registration immediately when running in a browser
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  void preloadPushState()
+}
+
+async function persistSubscriptionToSupabase(
+  sub: PushSubscription,
   householdCode: string,
   memberName: string
 ): Promise<PushSubscribeResult> {
-  const vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)
-    ?.trim()
-    .replace(/^["']|["']$/g, '')
   const cfg = getSupabaseConfig()
-
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    lastSubscribeResult = {
-      ok: false,
-      step: 'unsupported',
-      detail: 'Dieser Browser unterstützt kein Web Push (auf iPhone bitte über Home-Bildschirm öffnen).',
-    }
-    return lastSubscribeResult
-  }
-  if (!vapidPublicKey) {
-    lastSubscribeResult = {
-      ok: false,
-      step: 'no_vapid',
-      detail: 'VITE_VAPID_PUBLIC_KEY fehlt im App-Build (GitHub Actions neu bauen & App aktualisieren).',
-    }
-    return lastSubscribeResult
-  }
+  const host = endpointHost(sub.endpoint)
   if (!cfg) {
     lastSubscribeResult = {
       ok: false,
       step: 'no_supabase',
       detail: 'Cloud-Sync (Supabase) ist nicht verbunden.',
-    }
-    return lastSubscribeResult
-  }
-  if (notificationsSupported() && Notification.permission !== 'granted') {
-    lastSubscribeResult = {
-      ok: false,
-      step: 'permission',
-      detail: 'Mitteilungen sind im Browser noch nicht erlaubt.',
+      host,
+      endpoint: sub.endpoint,
     }
     return lastSubscribeResult
   }
 
-  let sub: PushSubscription | null = null
-  try {
-    const reg = await navigator.serviceWorker.ready
-    const expectedKey = urlBase64ToUint8Array(vapidPublicKey)
-    sub = await reg.pushManager.getSubscription()
-
-    // If the device was subscribed with an older/different VAPID key, unsubscribe and re-subscribe!
-    if (sub) {
-      const existingKeyBuf = sub.options?.applicationServerKey
-      const keyMismatch =
-        existingKeyBuf !== null &&
-        existingKeyBuf !== undefined &&
-        !bytesEqual(new Uint8Array(existingKeyBuf), expectedKey)
-      if (keyMismatch) {
-        try {
-          await sub.unsubscribe()
-        } catch {
-          // ignore
-        }
-        sub = null
-      }
-    }
-
-    if (!sub) {
-      const keyCopy = new Uint8Array(expectedKey.byteLength)
-      keyCopy.set(expectedKey)
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: keyCopy.buffer,
-      })
-    }
-  } catch (err) {
-    lastSubscribeResult = {
-      ok: false,
-      step: 'sw_subscribe',
-      detail: `Push-Abo im Browser fehlgeschlagen: ${err instanceof Error ? err.message : 'Unbekannter Fehler'}`,
-    }
-    return lastSubscribeResult
-  }
-
+  cachedSub = sub
   cachedPushEndpoint = sub.endpoint
-  const host = endpointHost(sub.endpoint)
 
   try {
     const baseUrl = cfg.url.replace(/\/+$/, '')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 8000)
     const res = await fetch(`${baseUrl}/rest/v1/rpc/upsert_push_subscription`, {
       method: 'POST',
+      signal: controller.signal,
       headers: {
         apikey: cfg.anonKey,
         Authorization: `Bearer ${cfg.anonKey}`,
@@ -227,6 +242,7 @@ export async function subscribeDeviceForWebPush(
         p_member_name: memberName,
       }),
     })
+    clearTimeout(timer)
 
     if (!res.ok) {
       let errMsg = `HTTP ${res.status}`
@@ -254,7 +270,7 @@ export async function subscribeDeviceForWebPush(
     lastSubscribeResult = {
       ok: true,
       step: 'ok',
-      detail: `Gerät aktiv registriert (${host ?? 'Push-Server'})`,
+      detail: `Hintergrund-Push aktiv (${host ?? 'Push-Server'})`,
       host,
       endpoint: sub.endpoint,
     }
@@ -271,6 +287,196 @@ export async function subscribeDeviceForWebPush(
   }
 }
 
+/**
+ * MUST be invoked directly from an onClick handler (ZERO preceding awaits!).
+ * On iOS Safari Home-Screen PWAs, calling `pushManager.subscribe()` synchronously inside the
+ * click handler preserves WebKit's transient user-activation token, prompts for notification
+ * permission if needed, and creates a valid Apple APNs (`web.push.apple.com`) subscription.
+ */
+export function subscribeFromUserGesture(
+  householdCode: string,
+  memberName: string
+): Promise<PushSubscribeResult> {
+  const vapidPublicKey = getCleanVapidPublicKey()
+  const cfg = getSupabaseConfig()
+  const diag = getPushDiagnostics()
+
+  if (!diag.pushApiSupported) {
+    const detail = diag.isIos && !diag.isStandalonePwa
+      ? 'Auf dem iPhone zuerst in Safari auf „Teilen → Zum Home-Bildschirm“ tippen und Speisekorb über das App-Icon öffnen!'
+      : 'Dieser Browser unterstützt kein Hintergrund-Push.'
+    lastSubscribeResult = { ok: false, step: 'unsupported', detail }
+    return Promise.resolve(lastSubscribeResult)
+  }
+
+  if (!vapidPublicKey) {
+    lastSubscribeResult = {
+      ok: false,
+      step: 'no_vapid',
+      detail: 'VITE_VAPID_PUBLIC_KEY fehlt im App-Build (GitHub Actions neu bauen & App aktualisieren).',
+    }
+    return Promise.resolve(lastSubscribeResult)
+  }
+
+  if (!cfg) {
+    lastSubscribeResult = {
+      ok: false,
+      step: 'no_supabase',
+      detail: 'Cloud-Sync (Supabase) ist nicht verbunden.',
+    }
+    return Promise.resolve(lastSubscribeResult)
+  }
+
+  if (notificationsSupported() && Notification.permission === 'denied') {
+    lastSubscribeResult = {
+      ok: false,
+      step: 'permission',
+      detail:
+        'Mitteilungen sind für Speisekorb gesperrt — bitte in den Handy-Einstellungen → Mitteilungen → Speisekorb erlauben.',
+    }
+    return Promise.resolve(lastSubscribeResult)
+  }
+
+  let expectedKey: Uint8Array
+  try {
+    expectedKey = urlBase64ToUint8Array(vapidPublicKey)
+  } catch {
+    lastSubscribeResult = {
+      ok: false,
+      step: 'no_vapid',
+      detail: 'VITE_VAPID_PUBLIC_KEY hat ein ungültiges Base64-Format.',
+    }
+    return Promise.resolve(lastSubscribeResult)
+  }
+
+  // Case 1: Already have a valid matching subscription cached -> just sync to Supabase
+  if (cachedSub && subscriptionMatchesVapidKey(cachedSub, expectedKey)) {
+    return persistSubscriptionToSupabase(cachedSub, householdCode, memberName)
+  }
+
+  // Case 2 (CRITICAL iOS PATH): SW registration is already cached -> call pushManager.subscribe()
+  // SYNCHRONOUSLY right here before ANY await!
+  if (cachedSwReg?.pushManager) {
+    const keyCopy = new Uint8Array(expectedKey.byteLength)
+    keyCopy.set(expectedKey)
+    let subscribePromise: Promise<PushSubscription>
+    try {
+      subscribePromise = cachedSwReg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: keyCopy.buffer,
+      })
+    } catch (err) {
+      lastSubscribeResult = {
+        ok: false,
+        step: 'sw_subscribe',
+        detail: `Push-Abo fehlgeschlagen: ${err instanceof Error ? err.message : 'Unbekannter Fehler'}`,
+      }
+      return Promise.resolve(lastSubscribeResult)
+    }
+
+    return subscribePromise
+      .then((sub) => persistSubscriptionToSupabase(sub, householdCode, memberName))
+      .catch(async (err) => {
+        // Fallback: if Safari already had an existing subscription we hadn't finished preloading
+        try {
+          const existing = await cachedSwReg?.pushManager?.getSubscription()
+          if (existing && subscriptionMatchesVapidKey(existing, expectedKey)) {
+            return await persistSubscriptionToSupabase(existing, householdCode, memberName)
+          }
+          if (existing) {
+            await existing.unsubscribe().catch(() => {})
+            cachedSub = null
+            cachedPushEndpoint = null
+          }
+        } catch {
+          // ignore
+        }
+        const msg = err instanceof Error ? err.message : 'Unbekannter Fehler'
+        lastSubscribeResult = {
+          ok: false,
+          step: 'sw_subscribe',
+          detail: /NotAllowedError|denied|gesture/i.test(msg)
+            ? 'Push wurde noch nicht erlaubt — bitte noch einmal auf „Push aktivieren“ tippen und Mitteilungen zulassen.'
+            : `Push-Abo fehlgeschlagen: ${msg}`,
+        }
+        return lastSubscribeResult
+      })
+  }
+
+  // Case 3 (Rare first-load race where SW registration wasn't cached yet)
+  return (async () => {
+    try {
+      const reg = await navigator.serviceWorker.ready
+      cachedSwReg = reg
+      const existing = await reg.pushManager.getSubscription()
+      if (existing && subscriptionMatchesVapidKey(existing, expectedKey)) {
+        return await persistSubscriptionToSupabase(existing, householdCode, memberName)
+      }
+      if (existing) {
+        await existing.unsubscribe().catch(() => {})
+      }
+      const keyCopy = new Uint8Array(expectedKey.byteLength)
+      keyCopy.set(expectedKey)
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: keyCopy.buffer,
+      })
+      return await persistSubscriptionToSupabase(sub, householdCode, memberName)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unbekannter Fehler'
+      lastSubscribeResult = {
+        ok: false,
+        step: 'sw_subscribe',
+        detail: /NotAllowedError|gesture/i.test(msg)
+          ? 'App-Dienst ist jetzt bereit — bitte einmal kurz erneut auf „Push aktivieren“ tippen!'
+          : `Push-Abo fehlgeschlagen: ${msg}`,
+      }
+      return lastSubscribeResult
+    }
+  })()
+}
+
+/**
+ * Safe background sync (e.g. inside React useEffect after renaming member or switching household).
+ * ONLY re-syncs an ALREADY-EXISTING valid PushSubscription — NEVER calls `pushManager.subscribe()`
+ * outside a user gesture (which breaks on iOS Safari WebKit).
+ */
+export async function syncExistingWebPushSubscription(
+  householdCode: string,
+  memberName: string
+): Promise<PushSubscribeResult | null> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+    return null
+  }
+  const vapidPublicKey = getCleanVapidPublicKey()
+  if (!vapidPublicKey || !getSupabaseConfig()) return null
+  if (notificationsSupported() && Notification.permission !== 'granted') return null
+
+  try {
+    const reg = cachedSwReg ?? (await navigator.serviceWorker.ready)
+    cachedSwReg = reg
+    const sub = await reg.pushManager.getSubscription()
+    if (!sub) {
+      cachedSub = null
+      cachedPushEndpoint = null
+      return null
+    }
+
+    const expectedKey = urlBase64ToUint8Array(vapidPublicKey)
+    if (!subscriptionMatchesVapidKey(sub, expectedKey)) {
+      // Clean up stale subscription in background so next tap subscribes cleanly on line 1
+      await sub.unsubscribe().catch(() => {})
+      cachedSub = null
+      cachedPushEndpoint = null
+      return null
+    }
+
+    return await persistSubscriptionToSupabase(sub, householdCode, memberName)
+  } catch {
+    return null
+  }
+}
+
 export async function triggerHouseholdWebPush(payload: {
   householdCode: string
   senderName: string
@@ -283,17 +489,26 @@ export async function triggerHouseholdWebPush(payload: {
 }): Promise<PushDispatchResult> {
   const cfg = getSupabaseConfig()
   if (!cfg) {
-    return { ok: false, status: 0, sent: 0, total: 0, reason: 'Supabase nicht konfiguriert.' }
+    const res: PushDispatchResult = {
+      ok: false,
+      status: 0,
+      sent: 0,
+      total: 0,
+      reason: 'Supabase nicht konfiguriert.',
+    }
+    lastDispatchResult = res
+    return res
   }
   try {
     let senderEndpoint = cachedPushEndpoint
     if (!senderEndpoint && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       try {
-        const reg = await navigator.serviceWorker.getRegistration()
+        const reg = cachedSwReg ?? (await navigator.serviceWorker.getRegistration())
         const sub = await reg?.pushManager?.getSubscription()
         if (sub?.endpoint) {
           senderEndpoint = sub.endpoint
           cachedPushEndpoint = sub.endpoint
+          cachedSub = sub
         }
       } catch {
         // ignore
@@ -332,11 +547,13 @@ export async function triggerHouseholdWebPush(payload: {
           : res.status === 404
             ? 'Edge Function `household-push` nicht gefunden (HTTP 404).'
             : errText || `HTTP ${res.status}`
-      return { ok: false, status: res.status, sent: 0, total: 0, reason: hint }
+      const out: PushDispatchResult = { ok: false, status: res.status, sent: 0, total: 0, reason: hint }
+      lastDispatchResult = out
+      return out
     }
 
     const data = (await res.json()) as Partial<PushDispatchResult>
-    return {
+    const out: PushDispatchResult = {
       ok: Boolean(data.ok),
       status: res.status,
       sent: Number(data.sent) || 0,
@@ -346,28 +563,19 @@ export async function triggerHouseholdWebPush(payload: {
       reason: data.reason,
       errors: Array.isArray(data.errors) ? data.errors : undefined,
     }
+    lastDispatchResult = out
+    return out
   } catch (err) {
-    return {
+    const out: PushDispatchResult = {
       ok: false,
       status: 0,
       sent: 0,
       total: 0,
       reason: err instanceof Error ? err.message : 'Verbindung zu household-push fehlgeschlagen.',
     }
+    lastDispatchResult = out
+    return out
   }
-}
-
-export async function requestNotificationPermission(
-  householdCode?: string,
-  memberName?: string
-): Promise<NotificationPermission | 'unsupported'> {
-  if (!notificationsSupported()) return 'unsupported'
-  const perm =
-    Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
-  if (perm === 'granted' && householdCode && memberName) {
-    await subscribeDeviceForWebPush(householdCode, memberName)
-  }
-  return perm
 }
 
 /**

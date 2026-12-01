@@ -1,5 +1,6 @@
-const CACHE_NAME = 'speisekorb-v3.3';
+const CACHE_NAME = 'speisekorb-v3.4';
 const MAX_CACHE_ENTRIES = 80;
+const NAVIGATE_TIMEOUT_MS = 800;
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -18,7 +19,12 @@ async function trimCache(cacheName, maxItems) {
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS)));
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(CORE_ASSETS))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('message', (event) => {
@@ -111,6 +117,52 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+/**
+ * Fast offline-first navigation race:
+ * - On good WiFi/4G/5G: network wins in ~150ms -> always fresh app shell.
+ * - On flaky supermarket reception (>800ms) or offline: serves cached index.html IMMEDIATELY
+ *   while continuing to refresh the cache in the background if the network eventually responds.
+ */
+async function handleNavigationRequest(event, request) {
+  const cached = await caches.match('./index.html');
+  const networkPromise = fetch(request)
+    .then(async (response) => {
+      if (response && response.ok) {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put('./index.html', response.clone());
+      }
+      return response;
+    })
+    .catch(() => null);
+
+  if (!cached) {
+    const fresh = await networkPromise;
+    if (fresh) return fresh;
+    return new Response('Offline', { status: 503, statusText: 'Offline' });
+  }
+
+  // Keep SW alive so background cache update completes even if cached shell won the race
+  event.waitUntil(networkPromise);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(cached);
+      }
+    }, NAVIGATE_TIMEOUT_MS);
+
+    networkPromise.then((fresh) => {
+      clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        resolve(fresh || cached);
+      }
+    });
+  });
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -118,21 +170,35 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for HTML navigation so phones always get fresh app shells when online
   if (request.mode === 'navigate') {
+    event.respondWith(handleNavigationRequest(event, request));
+    return;
+  }
+
+  // Strictly Cache-First for immutable Vite hashed bundles (/assets/*) & app icons:
+  // eliminates ~10 redundant network requests per startup on weak 1-bar cellular connections.
+  const isImmutableAsset =
+    url.pathname.includes('/assets/') || /\.(?:png|svg|ico|woff2?)$/i.test(url.pathname);
+
+  if (isImmutableAsset) {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
-          return response;
-        })
-        .catch(() => caches.match('./index.html'))
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const copy = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(request, copy).then(() => trimCache(CACHE_NAME, MAX_CACHE_ENTRIES));
+            });
+          }
+          return networkResponse;
+        });
+      })
     );
     return;
   }
 
-  // Stale-while-revalidate with bounded cache pruning for static assets & images
+  // Stale-while-revalidate for lightweight mutable root files (e.g. manifest.webmanifest)
   event.respondWith(
     caches.match(request).then((cached) => {
       const fetchPromise = fetch(request)

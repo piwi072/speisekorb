@@ -103,10 +103,14 @@ export function ShoppingPlanningPanels({
     [purchaseHistory, items, pantry]
   )
 
-  const recentQuickItems = useMemo(
-    () => getRecentUniquePurchases(purchaseHistory, items, 10),
-    [purchaseHistory, items]
-  )
+  const recentQuickItems = useMemo(() => {
+    const excluded = new Set<string>([
+      ...smartSuggestions.slice(0, 6).map((s) => s.normalizedKey),
+      ...customItems.map((c) => c.id),
+      ...weeklyBasics.map((b) => normalizeKey(b.name)),
+    ])
+    return getRecentUniquePurchases(purchaseHistory, items, 10, excluded)
+  }, [purchaseHistory, items, smartSuggestions, customItems, weeklyBasics])
 
   const stapleInsights = useMemo(
     () => computeConsumptionInsights(purchaseHistory, { onlyStaples: true }).slice(0, 8),

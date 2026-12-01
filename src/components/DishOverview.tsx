@@ -9,7 +9,6 @@ import {
   Plus,
   Search,
   Shuffle,
-  Sparkles,
   ThumbsUp,
   Users,
   X,
@@ -67,7 +66,6 @@ interface DishOverviewProps {
   onToggleFavorite: (recipeId: string) => void
   onOpenNewRecipe: () => void
   onOpenInstagramRecipe?: () => void
-  onJumpToShopping: () => void
 }
 
 type FilterId =
@@ -111,7 +109,6 @@ export function DishOverview({
   onToggleFavorite,
   onOpenNewRecipe,
   onOpenInstagramRecipe,
-  onJumpToShopping,
 }: DishOverviewProps) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<FilterId>('all')
@@ -232,15 +229,6 @@ export function DishOverview({
           )}
           <button
             type="button"
-            id="btn-surprise-dish"
-            className="btn btn-secondary btn-sm"
-            onClick={handleSurprise}
-          >
-            <Shuffle size={15} />
-            Zufall
-          </button>
-          <button
-            type="button"
             id="btn-new-recipe"
             className="btn btn-primary btn-sm"
             onClick={onOpenNewRecipe}
@@ -250,28 +238,6 @@ export function DishOverview({
           </button>
         </div>
       </div>
-
-      {openPlannedCount > 0 && (
-        <div className="surface-card planned-banner-card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem' }}>
-            <Sparkles size={16} color="var(--sage)" />
-            <span>
-              <strong>
-                {openPlannedCount} {openPlannedCount === 1 ? 'Gericht' : 'Gerichte'}
-              </strong>{' '}
-              für diese Woche geplant
-            </span>
-          </div>
-          <button
-            type="button"
-            id="btn-jump-shopping"
-            className="btn btn-sage btn-sm"
-            onClick={onJumpToShopping}
-          >
-            Einkaufsliste →
-          </button>
-        </div>
-      )}
 
       <div className="search-bar">
         <div className="search-input-wrap">
@@ -314,6 +280,16 @@ export function DishOverview({
             {f.id === 'voted' && totalVotesCount > 0 ? ` (${totalVotesCount})` : ''}
           </button>
         ))}
+        <button
+          type="button"
+          id="btn-surprise-dish"
+          className="chip"
+          onClick={handleSurprise}
+          title="Zufälliges Gericht vorschlagen"
+        >
+          <Shuffle size={13} />
+          Zufall
+        </button>
       </div>
 
       {filteredRecipes.length === 0 ? (

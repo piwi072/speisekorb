@@ -20,7 +20,7 @@ import { buildSyncedShoppingList, formatAmount, normalizeKey } from '../utils/in
 import { parseBackupJson } from '../utils/migrate'
 import {
   sendLocalNotification,
-  subscribeDeviceForWebPush,
+  syncExistingWebPushSubscription,
   triggerHouseholdWebPush,
 } from '../utils/notifications'
 import { parseQuickAddEntries } from '../utils/smartItemMeta'
@@ -222,11 +222,12 @@ export function useSpeisekorbStore() {
     currentMemberNameRef.current = currentMember.name
   }, [currentMember.name])
 
-  // Keep Web Push subscription linked to the active household & member name whenever permission is granted
+  // Keep an already-existing Web Push subscription linked to the active household & member name
+  // (never calls pushManager.subscribe outside a click gesture, which iOS Safari blocks)
   useEffect(() => {
     if (typeof window === 'undefined' || !('Notification' in window)) return
     if (Notification.permission !== 'granted') return
-    void subscribeDeviceForWebPush(state.household.code, currentMember.name)
+    void syncExistingWebPushSubscription(state.household.code, currentMember.name)
   }, [state.household.code, currentMember.name])
 
   const showToast = useCallback((message: string, canUndo = false) => {

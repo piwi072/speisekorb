@@ -928,11 +928,15 @@ const QUICK_PING_PRESETS = [
 export function HouseholdPingModal({
   currentMemberName,
   openCount,
+  isShoppingActive = false,
+  onStartShopping,
   onSendPing,
   onClose,
 }: {
   currentMemberName: string
   openCount: number
+  isShoppingActive?: boolean
+  onStartShopping?: () => void
   onSendPing: (message: string) => void
   onClose: () => void
 }) {
@@ -958,7 +962,7 @@ export function HouseholdPingModal({
       <div className="modal-header">
         <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Bell size={18} color="var(--terracotta)" />
-          <span>Familie kurz anpingen</span>
+          <span>Familie benachrichtigen</span>
         </h2>
         <button type="button" className="btn btn-secondary btn-icon" onClick={onClose} aria-label="Schließen">
           <X size={18} />
@@ -968,9 +972,30 @@ export function HouseholdPingModal({
       <div className="modal-body" style={{ gap: 10 }}>
         <p className="muted-note" style={{ margin: 0 }}>
           {getPushDiagnostics().vapidConfigured
-            ? 'Sendet direkt eine Live-Nachricht + Push-Mitteilung an alle verbundenen Handys im Haushalt.'
-            : 'Erscheint sofort live in der App auf allen verbundenen Handys. Für geschlossene iPhones zusätzlich unten per WhatsApp teilen (Hintergrund-Push benötigt VAPID).'}
+            ? 'Sendet direkt eine Push-Nachricht an alle verbundenen Handys im Haushalt.'
+            : 'Erscheint sofort live in der App auf allen verbundenen Handys.'}
         </p>
+
+        {!isShoppingActive && onStartShopping && (
+          <button
+            type="button"
+            id="btn-going-shopping"
+            className="ping-preset-btn ping-preset-primary"
+            onClick={() => {
+              onStartShopping()
+              onClose()
+            }}
+          >
+            <span style={{ fontSize: '1.2rem' }}>🛒</span>
+            <span style={{ flex: 1, textAlign: 'left' }}>
+              <span style={{ display: 'block', fontWeight: 800 }}>Ich gehe jetzt einkaufen</span>
+              <span style={{ display: 'block', fontSize: '0.75rem', opacity: 0.85, fontWeight: 500 }}>
+                Familie anpingen &amp; Laden-Modus starten
+              </span>
+            </span>
+            <Send size={15} />
+          </button>
+        )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
           {QUICK_PING_PRESETS.map((preset) => (
@@ -1012,7 +1037,7 @@ export function HouseholdPingModal({
           style={{ alignSelf: 'flex-start' }}
           onClick={handleExternalShare}
         >
-          <Share2 size={14} /> Zusätzlich per WhatsApp / Teilen senden
+          <Share2 size={14} /> Per WhatsApp / Teilen senden
         </button>
       </div>
     </ModalSheet>

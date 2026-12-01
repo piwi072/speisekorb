@@ -27,14 +27,13 @@ import { testGeminiApiKey } from '../utils/gemini'
 import { createId } from '../utils/id'
 import {
   checkActiveWebPushSubscription,
+  getLastPushDispatchResult,
   getLastPushSubscribeResult,
   getNotificationPermission,
   getPushDiagnostics,
-  notificationsSupported,
-  requestNotificationPermission,
   sendLocalNotification,
   shareTextOrCopy,
-  subscribeDeviceForWebPush,
+  subscribeFromUserGesture,
   triggerHouseholdWebPush,
 } from '../utils/notifications'
 import { usePwaInstallPrompt } from '../utils/pwaInstall'
@@ -115,10 +114,16 @@ export function HouseholdHub({
   } | null>(null)
   const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission())
   const [hasWebPushSub, setHasWebPushSub] = useState(false)
+  const [pushBusy, setPushBusy] = useState(false)
   const [pushTesting, setPushTesting] = useState(false)
   const [pushDiagMsg, setPushDiagMsg] = useState<{ ok: boolean; text: string } | null>(() => {
-    const last = getLastPushSubscribeResult()
-    return last && !last.ok ? { ok: false, text: last.detail } : null
+    const lastSub = getLastPushSubscribeResult()
+    if (lastSub && !lastSub.ok) return { ok: false, text: lastSub.detail }
+    const lastDisp = getLastPushDispatchResult()
+    if (lastDisp && !lastDisp.ok && lastDisp.reason) {
+      return { ok: false, text: `Letzter Push-Versand: ${lastDisp.reason}` }
+    }
+    return null
   })
   const pushDiag = getPushDiagnostics()
   const backupFileRef = useRef<HTMLInputElement | null>(null)
@@ -127,83 +132,99 @@ export function HouseholdHub({
     state.household.members.find((m) => m.id === currentMemberId)?.name ?? 'Mitglied'
 
   useEffect(() => {
-    if (notifPerm !== 'granted') return
-    void checkActiveWebPushSubscription().then(setHasWebPushSub)
-  }, [notifPerm])
+    void checkActiveWebPushSubscription().then((active) => {
+      setHasWebPushSub(active)
+      setNotifPerm(getNotificationPermission())
+    })
+  }, [state.household.code])
 
-  const handleEnableNotifications = async () => {
-    const res = await requestNotificationPermission(state.household.code, currentMemberName)
-    setNotifPerm(res)
-    if (res === 'granted') {
-      const subRes = await subscribeDeviceForWebPush(state.household.code, currentMemberName)
-      setHasWebPushSub(subRes.ok)
-      setPushDiagMsg({ ok: subRes.ok, text: subRes.detail })
-      sendLocalNotification(
-        '🔔 Speisekorb Mitteilungen aktiv',
-        subRes.ok
-          ? 'Hintergrund-Push ist aktiv — du erhältst Familien-Nachrichten auch bei geschlossener App.'
-          : 'App-Mitteilungen aktiv (Hintergrund-Push siehe Hinweis in Haushalt).',
-        { tag: 'speisekorb-welcome' }
-      )
-      onNotifyToast(subRes.ok ? 'Push-Mitteilungen aktiv ✓' : 'App-Mitteilungen aktiviert')
-    } else if (res === 'denied') {
-      onNotifyToast('Mitteilungen in den Browser-/Handy-Einstellungen gesperrt')
-    }
+  const handleEnableNotifications = () => {
+    // CRITICAL FOR iOS SAFARI PWA: invoke pushManager.subscribe() synchronously on line 1
+    // with ZERO preceding awaits so WebKit's transient user-gesture token stays valid!
+    const subPromise = subscribeFromUserGesture(state.household.code, currentMemberName)
+    setPushBusy(true)
+    void subPromise
+      .then((subRes) => {
+        setNotifPerm(getNotificationPermission())
+        setHasWebPushSub(subRes.ok)
+        setPushDiagMsg({ ok: subRes.ok, text: subRes.detail })
+        if (subRes.ok) {
+          sendLocalNotification(
+            '🔔 Speisekorb Push aktiv',
+            'Du erhältst Familien-Nachrichten jetzt auch bei geschlossener App.',
+            { tag: 'speisekorb-welcome' }
+          )
+          onNotifyToast('Hintergrund-Push aktiviert ✓')
+        } else {
+          onNotifyToast('Push noch nicht aktiv — siehe Hinweis')
+        }
+      })
+      .finally(() => {
+        setPushBusy(false)
+      })
   }
 
-  const handleServerPushTest = async () => {
+  const handleServerPushTest = () => {
+    // CRITICAL FOR iOS SAFARI PWA: keep gesture intact on line 1 before any await!
+    const subPromise = subscribeFromUserGesture(state.household.code, currentMemberName)
     setPushTesting(true)
     setPushDiagMsg({
       ok: true,
-      text: 'Registriere Gerät & sende echten Server-Push (in 4 Sek. — du kannst die App jetzt schließen / Handy sperren)…',
+      text: 'Sende echten Server-Push (kommt in 4 Sek. — App jetzt kurz schließen oder Handy sperren)…',
     })
-    try {
-      const subRes = await subscribeDeviceForWebPush(state.household.code, currentMemberName)
-      setHasWebPushSub(subRes.ok)
-      if (!subRes.ok) {
-        setPushDiagMsg({ ok: false, text: `Abo-Fehler: ${subRes.detail}` })
-        onNotifyToast('Push-Abo fehlgeschlagen')
-        return
-      }
+    void subPromise
+      .then(async (subRes) => {
+        setNotifPerm(getNotificationPermission())
+        setHasWebPushSub(subRes.ok)
+        if (!subRes.ok) {
+          setPushDiagMsg({ ok: false, text: `Abo-Fehler: ${subRes.detail}` })
+          onNotifyToast('Push-Abo fehlgeschlagen')
+          return
+        }
 
-      const res = await triggerHouseholdWebPush({
-        householdCode: state.household.code,
-        senderName: currentMemberName,
-        title: `🛒 ${currentMemberName} (Push-Test)`,
-        body: 'Hintergrund-Push funktioniert auch bei geschlossener App!',
-        tag: `speisekorb-server-test-${Date.now()}`,
-        url: './?tab=shopping',
-        includeSelf: true,
-        delayMs: 4000,
+        const res = await triggerHouseholdWebPush({
+          householdCode: state.household.code,
+          senderName: currentMemberName,
+          title: `🛒 ${currentMemberName} (Push-Test)`,
+          body: 'Hintergrund-Push funktioniert auch bei geschlossener App!',
+          tag: `speisekorb-server-test-${Date.now()}`,
+          url: './?tab=shopping',
+          includeSelf: true,
+          delayMs: 4000,
+        })
+
+        if (res.ok && res.sent > 0) {
+          const hosts = res.deliveredHosts?.length ? ` (${res.deliveredHosts.join(', ')})` : ''
+          const multiHint =
+            res.total === 1
+              ? ' Bisher ist nur dieses 1 Handy registriert — auf weiteren Familien-Handys auch einmal „Push aktivieren“ tippen!'
+              : ''
+          setPushDiagMsg({
+            ok: true,
+            text: `✓ Server-Push an ${res.sent}/${res.total} Gerät(e) gesendet${hosts}!${multiHint}`,
+          })
+          onNotifyToast(`Server-Push gesendet (${res.sent}/${res.total})`)
+        } else if (res.reason) {
+          setPushDiagMsg({ ok: false, text: `Server-Fehler: ${res.reason}` })
+          onNotifyToast('Server-Push fehlgeschlagen')
+        } else if (res.errors && res.errors.length > 0) {
+          const first = res.errors[0]
+          setPushDiagMsg({
+            ok: false,
+            text: `Push-Server (${first.host}) meldet HTTP ${first.status}: ${first.message}`,
+          })
+          onNotifyToast(`Push-Fehler HTTP ${first.status}`)
+        } else {
+          setPushDiagMsg({
+            ok: false,
+            text: `0 von ${res.total} Geräten erreicht — bitte auf allen Handys einmal auf „Push aktivieren“ tippen.`,
+          })
+          onNotifyToast('Keine Push-Geräte erreicht')
+        }
       })
-
-      if (res.ok && res.sent > 0) {
-        const hosts = res.deliveredHosts?.length ? ` (${res.deliveredHosts.join(', ')})` : ''
-        setPushDiagMsg({
-          ok: true,
-          text: `✓ Echter Server-Push an ${res.sent}/${res.total} Gerät(e) im Haushalt gesendet${hosts}!`,
-        })
-        onNotifyToast(`Server-Push gesendet (${res.sent}/${res.total})`)
-      } else if (res.reason) {
-        setPushDiagMsg({ ok: false, text: `Server-Fehler: ${res.reason}` })
-        onNotifyToast('Server-Push fehlgeschlagen')
-      } else if (res.errors && res.errors.length > 0) {
-        const first = res.errors[0]
-        setPushDiagMsg({
-          ok: false,
-          text: `Push-Server (${first.host}) meldet HTTP ${first.status}: ${first.message}`,
-        })
-        onNotifyToast(`Push-Fehler HTTP ${first.status}`)
-      } else {
-        setPushDiagMsg({
-          ok: false,
-          text: `0 von ${res.total} Geräten erreicht — prüfe ob auf dem anderen Handy „Mitteilungen aktivieren“ nach dem Update angetippt wurde.`,
-        })
-        onNotifyToast('Keine Push-Geräte erreicht')
-      }
-    } finally {
-      setPushTesting(false)
-    }
+      .finally(() => {
+        setPushTesting(false)
+      })
   }
 
   const handleShareInvite = async () => {
@@ -292,7 +313,7 @@ export function HouseholdHub({
         </div>
 
         <div className="page-head-actions">
-          <span className="tier-tag">v3.3</span>
+          <span className="tier-tag">v3.4</span>
           <button
             type="button"
             id="btn-theme-toggle"
@@ -486,13 +507,19 @@ export function HouseholdHub({
           )}
         </div>
 
-        {/* Card 3: Install & Backup */}
+        {/* Card 3: Dedicated, Crystal-Clear Push Notifications Card */}
         <div className="surface-card hub-card-stack" style={{ gridColumn: '1 / -1' }}>
           <div className="hub-card-head">
             <h2>
-              <Smartphone size={18} color="var(--sage)" />
-              Home-Bildschirm &amp; Backup
+              <Bell size={18} color="var(--terracotta)" />
+              Push-Mitteilungen
             </h2>
+            <span className="sync-pill">
+              <span
+                className={`sync-dot ${hasWebPushSub && notifPerm === 'granted' ? 'synced' : 'offline'}`}
+              />
+              {hasWebPushSub && notifPerm === 'granted' ? 'Aktiv ✓' : 'Nicht aktiv'}
+            </span>
           </div>
 
           <div
@@ -505,7 +532,21 @@ export function HouseholdHub({
             }}
           >
             <span className="muted-note">
-              iPhone: <em>Teilen → Zum Home-Bildschirm</em> · Android: <em>App installieren</em>
+              {pushDiag.isIos && !pushDiag.isStandalonePwa ? (
+                <>
+                  Für Push auf dem iPhone zuerst in Safari auf{' '}
+                  <strong>Teilen → Zum Home-Bildschirm</strong> tippen und über das App-Icon öffnen.
+                </>
+              ) : hasWebPushSub && notifPerm === 'granted' ? (
+                <>
+                  Dieses Handy empfängt Familien-Nachrichten auch bei geschlossener App.
+                </>
+              ) : (
+                <>
+                  Auf jedem Familien-Handy einmal aktivieren, damit „Bin im Laden“-Nachrichten als
+                  Push ankommen.
+                </>
+              )}
             </span>
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -513,7 +554,7 @@ export function HouseholdHub({
                 <button
                   type="button"
                   id="btn-install-pwa"
-                  className="btn btn-primary btn-sm"
+                  className="btn btn-secondary btn-sm"
                   onClick={async () => {
                     const ok = await triggerInstall()
                     if (ok) onNotifyToast('App wird installiert')
@@ -522,75 +563,31 @@ export function HouseholdHub({
                   <Smartphone size={14} /> App installieren
                 </button>
               )}
-              {notificationsSupported() && (
-                <>
-                  <button
-                    type="button"
-                    className={`btn ${notifPerm === 'granted' ? 'btn-sage' : 'btn-secondary'} btn-sm`}
-                    onClick={handleEnableNotifications}
-                  >
-                    <Bell size={14} />
-                    {notifPerm === 'granted'
-                      ? hasWebPushSub
-                        ? 'Push aktiv ✓'
-                        : 'Mitteilungen aktiv ✓'
-                      : 'Mitteilungen aktivieren'}
-                  </button>
-                  {notifPerm === 'granted' && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={pushTesting}
-                      onClick={handleServerPushTest}
-                      title="Sendet in 4 Sekunden einen echten Hintergrund-Push über Supabase an dieses Gerät"
-                    >
-                      {pushTesting ? 'Sende Push (4s)…' : 'Push testen (4s)'}
-                    </button>
-                  )}
-                </>
+
+              {!(hasWebPushSub && notifPerm === 'granted') ? (
+                <button
+                  type="button"
+                  id="btn-enable-push"
+                  className="btn btn-primary btn-sm"
+                  disabled={pushBusy}
+                  onClick={handleEnableNotifications}
+                >
+                  <Bell size={14} />
+                  {pushBusy ? 'Aktiviere…' : 'Push aktivieren'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  id="btn-test-push"
+                  className="btn btn-sage btn-sm"
+                  disabled={pushTesting}
+                  onClick={handleServerPushTest}
+                  title="Sendet in 4 Sekunden einen echten Hintergrund-Push über Supabase an dieses Gerät"
+                >
+                  <Bell size={14} />
+                  {pushTesting ? 'Kommt in 4 Sek.…' : 'Push testen (4s)'}
+                </button>
               )}
-              <button
-                type="button"
-                id="btn-export-backup"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  downloadBackupFile(state)
-                  onNotifyToast('Backup gespeichert')
-                }}
-              >
-                <Download size={14} /> Backup sichern
-              </button>
-              <input
-                ref={backupFileRef}
-                type="file"
-                accept="application/json,.json"
-                style={{ display: 'none' }}
-                onChange={handleBackupImportFile}
-              />
-              <button
-                type="button"
-                id="btn-import-backup"
-                className="btn btn-ghost btn-sm"
-                onClick={() => backupFileRef.current?.click()}
-              >
-                <Upload size={14} /> Wiederherstellen
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                title="URL für iOS Kurzbefehle („Hey Siri, auf Speisekorb setzen“) kopieren"
-                onClick={async () => {
-                  const base = `${window.location.origin}${window.location.pathname}?add=`
-                  try {
-                    await navigator.clipboard.writeText(base)
-                    onNotifyToast('Siri-Kurzbefehl-URL kopiert (?add=Artikel)')
-                  } catch {
-                    onNotifyToast(`URL: ${base}`)
-                  }
-                }}
-              >
-                <Copy size={14} /> Siri-URL (?add=)
-              </button>
             </div>
           </div>
 
@@ -608,21 +605,11 @@ export function HouseholdHub({
             </p>
           )}
 
-          {notifPerm === 'granted' && (!hasWebPushSub || pushDiag.isIos) && (
+          {pushDiag.isIos && hasWebPushSub && (
             <p className="muted-note" style={{ margin: 0, lineHeight: 1.45 }}>
-              {!hasWebPushSub && !pushDiagMsg && (
-                <>
-                  <strong>Hinweis Push:</strong> Tippe einmal auf <strong>Push testen (4s)</strong>,
-                  um dieses Handy für Hintergrund-Pushs zu registrieren und die Verbindung zu prüfen.{' '}
-                </>
-              )}
-              {pushDiag.isIos && (
-                <>
-                  <strong>iPhone-Tipp:</strong> Wenn auf dem Sperrbildschirm nur „Mitteilung“ steht,
-                  unter <em>Einstellungen → Mitteilungen → Speisekorb → Vorschauen zeigen</em> auf{' '}
-                  <strong>Immer</strong> stellen.
-                </>
-              )}
+              <strong>iPhone-Tipp:</strong> Falls auf dem Sperrbildschirm nur „Mitteilung“ statt
+              Text steht: <em>Einstellungen → Mitteilungen → Speisekorb → Vorschauen zeigen</em>{' '}
+              auf <strong>Immer</strong> stellen.
             </p>
           )}
         </div>
@@ -638,7 +625,7 @@ export function HouseholdHub({
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <Settings2 size={18} color="var(--ink-secondary)" />
-            <span>Einrichtung &amp; Admin (KI, Reminder, Cloud)</span>
+            <span>Einrichtung &amp; Admin (KI, Reminder, Backup, Cloud)</span>
           </span>
           {adminOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
         </button>
@@ -782,6 +769,60 @@ export function HouseholdHub({
                   </div>
                 </div>
               ))}
+            </div>
+
+            <div className="admin-box">
+              <strong style={{ fontSize: '0.9rem' }}>
+                💾 Backup &amp; Siri-Kurzbefehl
+              </strong>
+              <p className="muted-note">
+                Sichere alle Rezepte &amp; Listen als JSON-Datei oder kopiere die URL für iOS
+                Kurzbefehle („Hey Siri, auf Speisekorb setzen“).
+              </p>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  id="btn-export-backup"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    downloadBackupFile(state)
+                    onNotifyToast('Backup gespeichert')
+                  }}
+                >
+                  <Download size={14} /> Backup sichern
+                </button>
+                <input
+                  ref={backupFileRef}
+                  type="file"
+                  accept="application/json,.json"
+                  style={{ display: 'none' }}
+                  onChange={handleBackupImportFile}
+                />
+                <button
+                  type="button"
+                  id="btn-import-backup"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => backupFileRef.current?.click()}
+                >
+                  <Upload size={14} /> Wiederherstellen
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  title="URL für iOS Kurzbefehle („Hey Siri, auf Speisekorb setzen“) kopieren"
+                  onClick={async () => {
+                    const base = `${window.location.origin}${window.location.pathname}?add=`
+                    try {
+                      await navigator.clipboard.writeText(base)
+                      onNotifyToast('Siri-Kurzbefehl-URL kopiert (?add=Artikel)')
+                    } catch {
+                      onNotifyToast(`URL: ${base}`)
+                    }
+                  }}
+                >
+                  <Copy size={14} /> Siri-URL (?add=)
+                </button>
+              </div>
             </div>
 
             <div className="admin-box">

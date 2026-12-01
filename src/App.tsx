@@ -318,7 +318,6 @@ export function App() {
                 initialTab: 'instagram',
               })
             }
-            onJumpToShopping={() => switchMainTab('shopping')}
           />
         )}
 
@@ -329,7 +328,6 @@ export function App() {
             recipes={store.liveRecipes}
             plannedMeals={store.livePlannedMeals}
             weekTemplates={store.liveWeekTemplates}
-            openShoppingCount={openShoppingCount}
             onUpdateSettings={store.updateSettings}
             onApplyPeopleToAll={store.applyPeopleToAll}
             onOpenDishDetail={(recipe, meal) => setDetailTarget({ recipe, meal })}
@@ -346,7 +344,6 @@ export function App() {
             onSaveWeekTemplate={store.saveWeekTemplate}
             onLoadWeekTemplate={store.loadWeekTemplate}
             onDeleteWeekTemplate={store.deleteWeekTemplate}
-            onJumpToShopping={() => switchMainTab('shopping')}
             onNotifyToast={(msg) => store.showToast(msg)}
           />
         )}
