@@ -12,6 +12,7 @@ import {
   Search,
   Send,
   Share2,
+  Sparkles,
   Sun,
   Trash2,
   X,
@@ -28,7 +29,13 @@ import type {
 } from '../types'
 import { encodeCode128Bars, formatCardNumberGroups } from '../utils/barcode'
 import { createId } from '../utils/id'
-import { compressImageFile, cropImageDataUrl } from '../utils/image'
+import {
+  compressImageFile,
+  computeAutoCropFraming,
+  cropImageDataUrl,
+  detectCodeInImageDataUrl,
+  type DetectedCodeBox,
+} from '../utils/image'
 import { normalizeKey } from '../utils/ingredients'
 import { getPushDiagnostics, shareTextOrCopy } from '../utils/notifications'
 import { ItemIcon } from './ItemIcon'
@@ -221,12 +228,13 @@ function LoyaltyPhotoCropper({
 }: {
   sourceDataUrl: string
   onCancel: () => void
-  onApply: (croppedDataUrl: string) => void
+  onApply: (croppedDataUrl: string, detectedBarcodeDigits?: string) => void
 }) {
   const [aspect, setAspect] = useState<'qr' | 'barcode'>('qr')
   const [zoom, setZoom] = useState(2.2)
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [natSize, setNatSize] = useState({ w: 1, h: 1 })
+  const [detectedBox, setDetectedBox] = useState<DetectedCodeBox | null>(null)
   const [saving, setSaving] = useState(false)
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -248,6 +256,35 @@ function LoyaltyPhotoCropper({
   const imgLeft = (viewW - dispW) / 2 + pan.x
   const imgTop = (viewH - dispH) / 2 + pan.y
 
+  // Prevent iOS Safari & Android Chrome from scrolling the modal while panning/pinching the crop box
+  useEffect(() => {
+    const el = viewportRef.current
+    if (!el) return
+    const blockScroll = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault()
+    }
+    el.addEventListener('touchmove', blockScroll, { passive: false })
+    return () => {
+      el.removeEventListener('touchmove', blockScroll)
+    }
+  }, [])
+
+  const applyDetectedFraming = (box: DetectedCodeBox, nw: number, nh: number) => {
+    const targetW = box.kind === 'qr' ? 250 : 284
+    const targetH = box.kind === 'qr' ? 250 : 128
+    const framing = computeAutoCropFraming({
+      naturalWidth: nw,
+      naturalHeight: nh,
+      box,
+      viewWidth: targetW,
+      viewHeight: targetH,
+      maxZoom: 8,
+    })
+    setAspect(framing.aspect)
+    setZoom(framing.zoom)
+    setPan({ x: framing.panX, y: framing.panY })
+  }
+
   const clampPan = (nx: number, ny: number, z: number) => {
     const w = natSize.w * baseScale * z
     const h = natSize.h * baseScale * z
@@ -260,7 +297,7 @@ function LoyaltyPhotoCropper({
   }
 
   const updateZoom = (nextZoom: number) => {
-    const clamped = Math.max(1, Math.min(6, Math.round(nextZoom * 20) / 20))
+    const clamped = Math.max(1, Math.min(8, Math.round(nextZoom * 20) / 20))
     const ratio = clamped / Math.max(1, zoom)
     setZoom(clamped)
     setPan((p) => clampPan(p.x * ratio, p.y * ratio, clamped))
@@ -274,8 +311,8 @@ function LoyaltyPhotoCropper({
         e.touches[0].clientY - e.touches[1].clientY
       )
       dragRef.current = {
-        startX: 0,
-        startY: 0,
+        startX: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+        startY: (e.touches[0].clientY + e.touches[1].clientY) / 2,
         origPanX: pan.x,
         origPanY: pan.y,
         pinchDist: dist,
@@ -302,14 +339,40 @@ function LoyaltyPhotoCropper({
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
       )
-      const nextZoom = Math.max(1, Math.min(6, drag.origZoom * (dist / drag.pinchDist)))
-      setZoom(Math.round(nextZoom * 20) / 20)
+      const nextZoom = Math.max(1, Math.min(8, drag.origZoom * (dist / drag.pinchDist)))
+      const rounded = Math.round(nextZoom * 20) / 20
+      const ratio = rounded / Math.max(1, drag.origZoom)
+      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2
+      const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2
+      setZoom(rounded)
+      setPan(
+        clampPan(
+          drag.origPanX * ratio + (midX - drag.startX),
+          drag.origPanY * ratio + (midY - drag.startY),
+          rounded
+        )
+      )
       return
     }
-    if (e.touches.length === 1) {
+    if (e.touches.length === 1 && !drag.pinchDist) {
       const dx = e.touches[0].clientX - drag.startX
       const dy = e.touches[0].clientY - drag.startY
       setPan(clampPan(drag.origPanX + dx, drag.origPanY + dy, zoom))
+    }
+  }
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    e.stopPropagation()
+    // Re-anchor cleanly if one finger stays on screen after pinch-zoom (prevents sudden pan jump!)
+    if (e.touches.length === 1) {
+      dragRef.current = {
+        startX: e.touches[0].clientX,
+        startY: e.touches[0].clientY,
+        origPanX: pan.x,
+        origPanY: pan.y,
+      }
+    } else {
+      dragRef.current = null
     }
   }
 
@@ -348,9 +411,16 @@ function LoyaltyPhotoCropper({
         panY: pan.y,
         outWidth,
         outHeight,
-        quality: 0.92,
+        quality: 0.94,
+        quietZoneRatio: 0.06,
       })
-      onApply(cropped)
+      const barcodeDigits =
+        detectedBox?.kind === 'barcode' &&
+        detectedBox.rawValue &&
+        /^[0-9\s-]{6,26}$/.test(detectedBox.rawValue)
+          ? detectedBox.rawValue
+          : undefined
+      onApply(cropped, barcodeDigits)
     } catch {
       onApply(sourceDataUrl)
     } finally {
@@ -391,9 +461,27 @@ function LoyaltyPhotoCropper({
         </div>
       </div>
 
-      <p className="muted-note" style={{ margin: 0, fontSize: '0.76rem' }}>
-        Ziehe den Screenshot mit dem Finger in die Mitte und zoome den Code groß in den Rahmen.
-      </p>
+      {detectedBox ? (
+        <div className="loyalty-autodetect-pill">
+          <Sparkles size={13} />
+          <span>
+            {detectedBox.kind === 'qr' ? 'QR-Code' : 'Barcode'} automatisch zentriert — bei Bedarf
+            feinjustieren
+          </span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ padding: '2px 7px', fontSize: '0.72rem', marginLeft: 'auto' }}
+            onClick={() => applyDetectedFraming(detectedBox, natSize.w, natSize.h)}
+          >
+            Zentrieren
+          </button>
+        </div>
+      ) : (
+        <p className="muted-note" style={{ margin: 0, fontSize: '0.76rem' }}>
+          Ziehe den Screenshot mit dem Finger in die Mitte und zoome den Code groß in den Rahmen.
+        </p>
+      )}
 
       <div
         ref={viewportRef}
@@ -402,7 +490,7 @@ function LoyaltyPhotoCropper({
         style={{ width: viewW, height: viewH }}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
-        onTouchEnd={handleEnd}
+        onTouchEnd={handleTouchEnd}
         onTouchCancel={handleEnd}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
@@ -418,14 +506,15 @@ function LoyaltyPhotoCropper({
             const nw = img.naturalWidth || 1
             const nh = img.naturalHeight || 1
             setNatSize({ w: nw, h: nh })
-            // Smart initial zoom for tall phone screenshots (e.g. Kaufland / Lidl app)
+            // Smart initial zoom fallback before auto-detection finishes
             const ratio = nh / nw
-            if (ratio > 1.5) {
-              setZoom(2.8)
-            } else {
-              setZoom(1.4)
-            }
+            setZoom(ratio > 1.5 ? 2.8 : 1.4)
             setPan({ x: 0, y: 0 })
+            void detectCodeInImageDataUrl(sourceDataUrl).then((box) => {
+              if (!box) return
+              setDetectedBox(box)
+              applyDetectedFraming(box, nw, nh)
+            })
           }}
           style={{
             position: 'absolute',
@@ -455,7 +544,7 @@ function LoyaltyPhotoCropper({
         <input
           type="range"
           min={1}
-          max={6}
+          max={8}
           step={0.05}
           value={zoom}
           aria-label="Zoom-Faktor"
@@ -703,8 +792,11 @@ export function LoyaltyWalletModal({
                 setPhoto(cropSource)
                 setCropSource(null)
               }}
-              onApply={(cropped) => {
+              onApply={(cropped, detectedBarcodeDigits) => {
                 setPhoto(cropped)
+                if (detectedBarcodeDigits && !cardNumber.trim()) {
+                  setCardNumber(detectedBarcodeDigits)
+                }
                 setCropSource(null)
               }}
             />

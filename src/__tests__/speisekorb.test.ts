@@ -27,7 +27,11 @@ import {
   resolveAisleOrder,
 } from '../utils/exportShare'
 import { GEMINI_MODELS, sanitizeGeminiRecipe } from '../utils/gemini'
-import { computeCropDrawRect } from '../utils/image'
+import {
+  computeAutoCropFraming,
+  computeCropDrawRect,
+  findHighContrastCodeBox,
+} from '../utils/image'
 import {
   buildSyncedShoppingList,
   formatShoppingItemMetaLines,
@@ -1868,6 +1872,81 @@ describe('Speisekorb v3.4 — Resilient Offline Sync, Auto-Reconnect & Zero Dupl
     expect(nextStoreModeAfterToggle(promoted, true, 1)).toBe('off')
     // Even unchecking last item directly from 'manual' closes cleanly
     expect(nextStoreModeAfterToggle('manual', true, 1)).toBe('off')
+  })
+
+  it('auto-detects a QR code inside a tall phone screenshot (ignoring colored app banners) and centers the crop frame', () => {
+    const w = 240
+    const h = 500
+    const rgba = new Uint8ClampedArray(w * h * 4)
+
+    // Fill clean white background
+    for (let i = 0; i < rgba.length; i += 4) {
+      rgba[i] = 250
+      rgba[i + 1] = 250
+      rgba[i + 2] = 250
+      rgba[i + 3] = 255
+    }
+
+    // Draw red Kaufland-style top header bar (y = 0..70) — must be ignored!
+    for (let y = 0; y < 70; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4
+        rgba[idx] = 225
+        rgba[idx + 1] = 15
+        rgba[idx + 2] = 25
+      }
+    }
+
+    // Draw crisp 100x100 black-and-white QR checkerboard at x=70..170, y=180..280 (module=4px)
+    for (let y = 180; y < 280; y++) {
+      for (let x = 70; x < 170; x++) {
+        const isBlack = (Math.floor((x - 70) / 4) + Math.floor((y - 180) / 4)) % 2 === 0
+        if (isBlack) {
+          const idx = (y * w + x) * 4
+          rgba[idx] = 15
+          rgba[idx + 1] = 15
+          rgba[idx + 2] = 15
+        }
+      }
+    }
+
+    const box = findHighContrastCodeBox(rgba, w, h)
+    expect(box).not.toBeNull()
+    expect(box!.kind).toBe('qr')
+    expect(box!.x).toBeGreaterThanOrEqual(55)
+    expect(box!.x).toBeLessThanOrEqual(82)
+    expect(box!.y).toBeGreaterThanOrEqual(165)
+    expect(box!.y).toBeLessThanOrEqual(192)
+    expect(box!.width).toBeGreaterThanOrEqual(85)
+    expect(box!.height).toBeGreaterThanOrEqual(85)
+
+    // Verify computeAutoCropFraming centers the detected QR box in a 250x250 viewport
+    const framing = computeAutoCropFraming({
+      naturalWidth: 1200,
+      naturalHeight: 2500,
+      box: { x: 350, y: 900, width: 500, height: 500, kind: 'qr' },
+      viewWidth: 250,
+      viewHeight: 250,
+    })
+    expect(framing.aspect).toBe('qr')
+    expect(framing.zoom).toBeGreaterThan(3.5)
+
+    const rect = computeCropDrawRect({
+      naturalWidth: 1200,
+      naturalHeight: 2500,
+      viewWidth: 250,
+      viewHeight: 250,
+      zoom: framing.zoom,
+      panX: framing.panX,
+      panY: framing.panY,
+      outWidth: 250,
+      outHeight: 250,
+    })
+    // QR center (600, 1150) should map right to viewport center (125, 125) within ~2px rounding!
+    const mappedCenterX = rect.dx + (600 / 1200) * rect.dw
+    const mappedCenterY = rect.dy + (1150 / 2500) * rect.dh
+    expect(Math.abs(mappedCenterX - 125)).toBeLessThanOrEqual(2)
+    expect(Math.abs(mappedCenterY - 125)).toBeLessThanOrEqual(2)
   })
 })
 

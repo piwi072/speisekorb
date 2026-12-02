@@ -30,7 +30,7 @@ import {
   STORE_LABELS,
   SUPERMARKETS,
 } from '../data/catalog'
-import { useEscapeClose } from '../hooks/useEscapeClose'
+import { useEscapeClose, useOverlayBackGuard } from '../hooks/useEscapeClose'
 import type { ReceiptScanCommitPayload } from '../store/stateActions'
 import type {
   ActiveShopper,
@@ -388,6 +388,7 @@ export function ShoppingList({
     else if (checkoutOpen) setCheckoutOpen(false)
   }
   useEscapeClose(closeTopModal, hasAnyModal)
+  useOverlayBackGuard(hasAnyModal, closeTopModal)
 
   const aisleOrder = useMemo(
     () => resolveAisleOrder(supermarket, customAisleOrder),

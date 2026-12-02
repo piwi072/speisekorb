@@ -1521,10 +1521,23 @@
 
 .loyalty-photo-code {
   width: 100%;
-  max-width: 280px;
-  max-height: 280px;
+  max-width: 300px;
+  max-height: 300px;
   border-radius: 10px;
   object-fit: contain;
+}
+
+.loyalty-autodetect-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--sage-soft);
+  border: 1px solid rgba(43, 122, 84, 0.28);
+  color: var(--sage);
+  font-size: 0.76rem;
+  font-weight: 700;
 }
 
 /* Loyalty QR / Barcode Interactive Cropper */

@@ -3,6 +3,7 @@ import {
   Camera,
   Check,
   ChefHat,
+  Image as ImageIcon,
   Plus,
   RefreshCw,
   Settings2,
@@ -12,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { DRY_DRAWER_STAPLES, GROCERY_CATALOG } from '../data/catalog'
+import { useEscapeClose, useOverlayBackGuard } from '../hooks/useEscapeClose'
 import type { CookingGoal, PantryInventory, PurchaseRecord, Recipe, ShoppingItem } from '../types'
 import { createId } from '../utils/id'
 import { compressImageFile } from '../utils/image'
@@ -34,6 +36,7 @@ import { loadGeminiApiKey } from '../utils/sync'
 import { getRecentlyBoughtItems } from '../utils/tracker'
 import { DishCover } from './DishCover'
 import { ItemIcon } from './ItemIcon'
+import { ModalSheet } from './ModalSheet'
 
 interface KitchenHubProps {
   pantry: PantryInventory
@@ -108,8 +111,13 @@ export function KitchenHub({
   const [scanError, setScanError] = useState<string | null>(null)
   const [scanMissedInput, setScanMissedInput] = useState('')
   const [showKeyNeededHint, setShowKeyNeededHint] = useState(false)
+  const [photoSourceOpen, setPhotoSourceOpen] = useState(false)
 
-  const photoInputRef = useRef<HTMLInputElement | null>(null)
+  const cameraInputRef = useRef<HTMLInputElement | null>(null)
+  const galleryInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEscapeClose(() => setPhotoSourceOpen(false), photoSourceOpen)
+  useOverlayBackGuard(photoSourceOpen, () => setPhotoSourceOpen(false))
 
   const effectiveKey = (geminiApiKey !== undefined ? geminiApiKey : loadGeminiApiKey()).trim()
   const hasGemini = Boolean(effectiveKey)
@@ -350,7 +358,7 @@ export function KitchenHub({
       setShowKeyNeededHint(true)
       return
     }
-    photoInputRef.current?.click()
+    setPhotoSourceOpen(true)
   }
 
   const hasActiveScanWorkspace =
@@ -358,9 +366,17 @@ export function KitchenHub({
 
   return (
     <section aria-labelledby="kitchen-heading">
-      {/* Unified photo input: on iOS & Android natively offers Camera + Photo Library in 1 tap */}
+      {/* Separate camera & gallery inputs guarantee live camera + gallery on BOTH Android 13-16 and iOS */}
       <input
-        ref={photoInputRef}
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        style={{ display: 'none' }}
+        onChange={handlePhotoFiles}
+      />
+      <input
+        ref={galleryInputRef}
         type="file"
         accept="image/*"
         multiple
@@ -1047,6 +1063,56 @@ export function KitchenHub({
             ))}
           </div>
         </div>
+      )}
+
+      {photoSourceOpen && (
+        <ModalSheet onClose={() => setPhotoSourceOpen(false)}>
+          <div className="modal-header">
+            <h2 className="modal-title">Kühlschrank oder Vorrat scannen</h2>
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon"
+              onClick={() => setPhotoSourceOpen(false)}
+              aria-label="Schließen"
+            >
+              <X size={18} />
+            </button>
+          </div>
+          <div className="modal-body" style={{ gap: 8 }}>
+            <button
+              type="button"
+              className="more-menu-row"
+              onClick={() => {
+                setPhotoSourceOpen(false)
+                cameraInputRef.current?.click()
+              }}
+            >
+              <span className="more-menu-icon">
+                <Camera size={18} />
+              </span>
+              <span className="more-menu-text">
+                <strong>Kamera öffnen</strong>
+                <span>Direkt ein Foto von Kühlschrank oder Regal aufnehmen</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="more-menu-row"
+              onClick={() => {
+                setPhotoSourceOpen(false)
+                galleryInputRef.current?.click()
+              }}
+            >
+              <span className="more-menu-icon">
+                <ImageIcon size={18} />
+              </span>
+              <span className="more-menu-text">
+                <strong>Aus Galerie wählen</strong>
+                <span>1 bis 3 vorhandene Fotos gleichzeitig analysieren</span>
+              </span>
+            </button>
+          </div>
+        </ModalSheet>
       )}
     </section>
   )

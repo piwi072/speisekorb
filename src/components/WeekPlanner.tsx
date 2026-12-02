@@ -17,7 +17,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
-import { useEscapeClose } from '../hooks/useEscapeClose'
+import { useEscapeClose, useOverlayBackGuard } from '../hooks/useEscapeClose'
 import type {
   MealSlot,
   PlannedMeal,
@@ -91,11 +91,13 @@ export function WeekPlanner({
   const [feedbackMealId, setFeedbackMealId] = useState<string | null>(null)
   const [feedbackDraft, setFeedbackDraft] = useState('')
 
+  const hasPlannerModal = Boolean(pickerTarget || templatesOpen)
   const closeTopModal = () => {
     if (pickerTarget) setPickerTarget(null)
     else if (templatesOpen) setTemplatesOpen(false)
   }
-  useEscapeClose(closeTopModal, Boolean(pickerTarget || templatesOpen))
+  useEscapeClose(closeTopModal, hasPlannerModal)
+  useOverlayBackGuard(hasPlannerModal, closeTopModal)
 
   const recipeMap = useMemo(() => new Map(recipes.map((r) => [r.id, r])), [recipes])
   const openMeals = useMemo(() => plannedMeals.filter((m) => !m.cooked), [plannedMeals])
