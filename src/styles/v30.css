@@ -540,6 +540,35 @@
   }
 }
 
+.page-head-nowrap {
+  flex-wrap: nowrap;
+}
+
+.page-head-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.page-head-title-group .page-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page-head-actions-nowrap {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.theme-toggle-btn {
+  min-width: 96px;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .store-mode-bar {
   background: var(--bg-surface);
   border: 1px solid var(--border-soft);
@@ -557,15 +586,27 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .store-progress-meta {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.9rem;
-  flex-wrap: wrap;
+  font-size: 0.88rem;
+  min-width: 0;
+}
+
+.store-mode-live-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--sage-soft);
+  color: var(--sage);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .store-progress-badge {
@@ -585,7 +626,8 @@
 .store-mode-pills {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .store-wake-pill {
@@ -598,6 +640,42 @@
   border-radius: var(--radius-pill);
   background: var(--ochre-soft);
   color: var(--ochre);
+}
+
+.store-mode-actions-row {
+  display: flex;
+  gap: 8px;
+}
+
+.store-mode-action-pill {
+  flex: 1 1 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.store-mode-action-pill:active {
+  transform: scale(0.97);
+}
+
+.store-mode-action-pill.danger {
+  color: var(--terracotta-deep);
+  background: var(--terracotta-soft);
+  border-color: rgba(216, 82, 58, 0.22);
 }
 
 .store-progress-track {
@@ -1503,11 +1581,59 @@
   gap: 10px;
 }
 
+.loyalty-barcode-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
 .loyalty-barcode-svg {
   width: 100%;
-  max-width: 340px;
-  height: 86px;
+  max-width: 100%;
+  height: 98px;
+  display: block;
   shape-rendering: crispEdges;
+}
+
+.loyalty-barcode-svg.compact {
+  height: 62px;
+}
+
+.loyalty-barcode-format-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.loyalty-format-tag {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #555555;
+  background: #f1f0ec;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.loyalty-format-switch {
+  border: none;
+  background: transparent;
+  color: var(--terracotta);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 4px;
+  text-decoration: underline;
+}
+
+.loyalty-barcode-preview {
+  margin-top: -4px;
+  padding: 10px 12px 8px;
 }
 
 .loyalty-card-digits {
@@ -1521,8 +1647,8 @@
 
 .loyalty-photo-code {
   width: 100%;
-  max-width: 300px;
-  max-height: 300px;
+  max-width: 100%;
+  max-height: 290px;
   border-radius: 10px;
   object-fit: contain;
 }

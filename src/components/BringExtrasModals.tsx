@@ -27,7 +27,13 @@ import type {
   StoreType,
   Unit,
 } from '../types'
-import { encodeCode128Bars, formatCardNumberGroups } from '../utils/barcode'
+import {
+  encodeLoyaltyBarcode,
+  formatCardNumberGroups,
+  isValidEan13,
+  isValidEan8,
+  type BarcodeFormatPreference,
+} from '../utils/barcode'
 import { createId } from '../utils/id'
 import {
   compressImageFile,
@@ -201,23 +207,61 @@ const CARD_PRESETS: Array<{ name: string; color: string; emoji: string }> = [
   { name: 'Eigene Karte', color: '#2B7A54', emoji: '🏷️' },
 ]
 
-function BarcodeSvg({ value }: { value: string }) {
-  const encoded = useMemo(() => encodeCode128Bars(value), [value])
+function BarcodeSvg({
+  value,
+  compact = false,
+  allowFormatToggle = false,
+}: {
+  value: string
+  compact?: boolean
+  allowFormatToggle?: boolean
+}) {
+  const [formatPref, setFormatPref] = useState<BarcodeFormatPreference>('auto')
+  const supportsEan = useMemo(() => isValidEan13(value) || isValidEan8(value), [value])
+  const encoded = useMemo(
+    () => encodeLoyaltyBarcode(value, supportsEan ? formatPref : 'auto'),
+    [value, formatPref, supportsEan]
+  )
   if (!encoded) return null
 
   return (
-    <svg
-      viewBox={`0 0 ${encoded.totalWidth} 64`}
-      preserveAspectRatio="none"
-      className="loyalty-barcode-svg"
-      role="img"
-      aria-label={`Barcode ${encoded.cleanValue}`}
-    >
-      <rect x={0} y={0} width={encoded.totalWidth} height={64} fill="#FFFFFF" />
-      {encoded.bars.map((bar, idx) => (
-        <rect key={idx} x={bar.x} y={4} width={bar.width} height={56} fill="#111111" />
-      ))}
-    </svg>
+    <div className="loyalty-barcode-wrap">
+      <svg
+        viewBox={`0 0 ${encoded.totalWidth} 72`}
+        preserveAspectRatio="none"
+        className={`loyalty-barcode-svg ${compact ? 'compact' : ''}`}
+        role="img"
+        aria-label={`${encoded.format} Barcode ${encoded.cleanValue}`}
+      >
+        <rect x={0} y={0} width={encoded.totalWidth} height={72} fill="#FFFFFF" />
+        {encoded.bars.map((bar, idx) => (
+          <rect
+            key={idx}
+            x={bar.x}
+            y={4}
+            width={bar.width}
+            height={bar.tall ? 64 : 58}
+            fill="#111111"
+          />
+        ))}
+      </svg>
+      <div className="loyalty-barcode-format-row">
+        <span className="loyalty-format-tag">{encoded.format}</span>
+        {allowFormatToggle && supportsEan && (
+          <button
+            type="button"
+            className="loyalty-format-switch"
+            onClick={() =>
+              setFormatPref((prev) => (prev === 'code128' ? 'auto' : 'code128'))
+            }
+          >
+            {encoded.format === 'Code 128'
+              ? `Wechseln zu ${isValidEan13(value) ? 'EAN-13' : 'EAN-8'}`
+              : 'Wechseln zu Code 128'}
+          </button>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -417,7 +461,7 @@ function LoyaltyPhotoCropper({
       const barcodeDigits =
         detectedBox?.kind === 'barcode' &&
         detectedBox.rawValue &&
-        /^[0-9\s-]{6,26}$/.test(detectedBox.rawValue)
+        /^[A-Za-z0-9\s-]{5,32}$/.test(detectedBox.rawValue)
           ? detectedBox.rawValue
           : undefined
       onApply(cropped, barcodeDigits)
@@ -732,7 +776,7 @@ export function LoyaltyWalletModal({
               )}
               {activeCard.cardNumber && (
                 <>
-                  <BarcodeSvg value={activeCard.cardNumber} />
+                  <BarcodeSvg value={activeCard.cardNumber} allowFormatToggle />
                   <div className="loyalty-card-digits">
                     {formatCardNumberGroups(activeCard.cardNumber)}
                   </div>
@@ -835,19 +879,27 @@ export function LoyaltyWalletModal({
               </label>
 
               <label className="form-field">
-                <span className="form-label">Kartennummer (wird automatisch als Barcode angezeigt)</span>
+                <span className="form-label">
+                  Kartennummer (EAN-13 / Code 128 Barcode wird automatisch erzeugt)
+                </span>
                 <input
                   type="text"
                   className="text-input"
-                  inputMode="numeric"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={cardNumber}
                   onChange={(e) => setCardNumber(e.target.value)}
-                  placeholder="z. B. 2401 2345 6789 0123"
+                  placeholder="z. B. 2401 2345 6789 0123 oder EAN-13"
                 />
               </label>
+              {cardNumber.replace(/\s+/g, '').length >= 4 && (
+                <div className="loyalty-preview-wrap loyalty-barcode-preview">
+                  <BarcodeSvg value={cardNumber} compact />
+                </div>
+              )}
 
               <div className="form-field">
-                <span className="form-label">QR-Code / Screenshot (mit Zuschneiden-Werkzeug)</span>
+                <span className="form-label">QR-Code oder Barcode-Screenshot (mit Zuschnitt)</span>
                 <input
                   ref={photoCameraRef}
                   type="file"

@@ -1,3 +1,4 @@
+import { STARTER_RECIPES } from '../data/recipes'
 import type {
   AppState,
   BasicBoardItem,
@@ -12,6 +13,8 @@ import type {
   WeekTemplate,
 } from '../types'
 import { buildSyncedShoppingList, normalizeKey } from './ingredients'
+
+const STARTER_RECIPE_IDS = new Set(STARTER_RECIPES.map((r) => r.id))
 
 function mergeByIdTimestamp<T extends { id: string; updatedAt?: string; deletedAt?: string }>(
   localList: T[],
@@ -193,9 +196,24 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
 
   const mergedPantry = mergePantryInventories(local.pantry, remote.pantry)
 
+  const mergedVotesDemoCleared = Boolean(local.votesDemoCleared || remote.votesDemoCleared)
+  const filterSideVotes = (
+    src: Record<string, string[]> | undefined,
+    wasCleared: boolean | undefined
+  ): Record<string, string[]> => {
+    const out: Record<string, string[]> = {}
+    for (const [recipeId, memberIds] of Object.entries(src ?? {})) {
+      if (!Array.isArray(memberIds) || memberIds.length === 0) continue
+      if (mergedVotesDemoCleared && !wasCleared && STARTER_RECIPE_IDS.has(recipeId)) continue
+      out[recipeId] = memberIds
+    }
+    return out
+  }
+  const cleanLocalVotes = filterSideVotes(local.votes, local.votesDemoCleared)
+  const cleanRemoteVotes = filterSideVotes(remote.votes, remote.votesDemoCleared)
   const mergedVotes: Record<string, string[]> = remoteIsNewer
-    ? { ...(local.votes ?? {}), ...(remote.votes ?? {}) }
-    : { ...(remote.votes ?? {}), ...(local.votes ?? {}) }
+    ? { ...cleanLocalVotes, ...cleanRemoteVotes }
+    : { ...cleanRemoteVotes, ...cleanLocalVotes }
 
   // Prevent stale dismissedAutoKeys from an older offline device from swallowing newly replanned meals
   const newerDismissedSet = new Set(
@@ -289,6 +307,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     dismissedAutoKeys: mergedDismissed,
     pantry: mergedPantry,
     votes: mergedVotes,
+    votesDemoCleared: mergedVotesDemoCleared,
     weeklyBasics: mergedBasics,
     basicCollections: mergedCollections,
     customItems: mergedCustomItems,
@@ -355,6 +374,7 @@ export function mergedDiffersFromRemote(merged: AppState, remote: AppState): boo
       votes: Object.entries(s.votes ?? {})
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([k, v]) => [k, [...v].sort()]),
+      votesDemoCleared: Boolean(s.votesDemoCleared),
       basics: byId(s.weeklyBasics).map((b) => [b.id, b.name, b.amount, b.updatedAt, b.deletedAt]),
       collections: byId(s.basicCollections).map((c) => [
         c.id,

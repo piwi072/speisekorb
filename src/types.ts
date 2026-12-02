@@ -304,6 +304,7 @@ export interface AppState {
   dismissedAutoKeys: string[] // Synced & persisted! Prevents bought recipe items from reappearing
   pantry: PantryInventory
   votes: Record<string, string[]> // recipeId -> array of memberIds who want this dish this week
+  votesDemoCleared?: boolean // One-time migration flag ensuring preview demo likes stay cleared
   weeklyBasics: BasicBoardItem[] // Fully customizable Bring-style quick-add everyday basics!
   basicCollections: BasicCollection[]
   customItems?: CustomItemTemplate[] // Learned & custom household items ("Meine Sachen") synced across phones

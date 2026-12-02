@@ -297,8 +297,8 @@ export function HouseholdHub({
 
   return (
     <section aria-labelledby="household-heading">
-      <div className="page-head">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div className="page-head page-head-nowrap">
+        <div className="page-head-title-group">
           <button
             type="button"
             className="btn btn-secondary btn-icon"
@@ -312,16 +312,15 @@ export function HouseholdHub({
           </h1>
         </div>
 
-        <div className="page-head-actions">
-          <span className="tier-tag">v3.4</span>
+        <div className="page-head-actions page-head-actions-nowrap">
           <button
             type="button"
             id="btn-theme-toggle"
-            className="btn btn-secondary btn-sm"
+            className="btn btn-secondary btn-sm theme-toggle-btn"
             onClick={onToggleTheme}
           >
             {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
-            {theme === 'light' ? 'Dunkel' : 'Hell'}
+            <span>{theme === 'light' ? 'Dunkel' : 'Hell'}</span>
           </button>
         </div>
       </div>
@@ -876,6 +875,13 @@ export function HouseholdHub({
           </div>
         )}
       </div>
+
+      <p
+        className="muted-note"
+        style={{ textAlign: 'center', margin: '14px 0 6px', fontSize: '0.74rem' }}
+      >
+        Speisekorb v3.5
+      </p>
     </section>
   )
 }

@@ -171,10 +171,8 @@ export function createInitialState(customCode?: string): AppState {
     shoppingItems,
     dismissedAutoKeys: [],
     pantry,
-    votes: {
-      'haehnchen-gemuese-curry': ['m1', 'm3'],
-      'wraps-selbstbelegen': ['m2'],
-    },
+    votes: {},
+    votesDemoCleared: true,
     weeklyBasics: WEEKLY_BASICS_BOARD,
     basicCollections: DEFAULT_BASIC_COLLECTIONS,
     // Start clean (no misleading fake purchase history on Day 1 — demo can be toggled in Household)

@@ -809,6 +809,53 @@ export function applyCompleteShopping(
   }
 }
 
+/**
+ * Cancels an active shopping trip: moves every checked item in the target list
+ * back onto the open shopping list (1 tap instead of manually unchecking each item)
+ * and clears the current member's activeShopper banner.
+ */
+export function applyCancelShopping(
+  prev: AppState,
+  currentMemberName: string,
+  listId?: string,
+  nowIso = new Date().toISOString()
+): { nextState: AppState; restoredCount: number } {
+  const targetListId = listId || undefined
+  let restoredCount = 0
+
+  const shoppingItems = prev.shoppingItems.map((i) => {
+    if (!i.deletedAt && i.checked && (i.listId || undefined) === targetListId) {
+      restoredCount++
+      return {
+        ...i,
+        checked: false,
+        checkedAt: undefined,
+        updatedAt: nowIso,
+      }
+    }
+    return i
+  })
+
+  if (restoredCount === 0) {
+    return { nextState: prev, restoredCount: 0 }
+  }
+
+  return {
+    restoredCount,
+    nextState: {
+      ...prev,
+      shoppingItems,
+      household: {
+        ...prev.household,
+        activeShopper:
+          prev.household.activeShopper?.memberName === currentMemberName
+            ? null
+            : prev.household.activeShopper,
+      },
+    },
+  }
+}
+
 export interface ReceiptScanCommitPayload {
   items: ScannedReceiptItem[]
   actualSpend?: number

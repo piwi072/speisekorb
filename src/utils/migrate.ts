@@ -150,6 +150,17 @@ export function migrateAppState(raw: unknown): AppState | null {
       ? obj.weekTemplates
       : DEFAULT_WEEK_TEMPLATES
 
+  const rawVotes: Record<string, string[]> =
+    obj.votes && typeof obj.votes === 'object' ? (obj.votes as Record<string, string[]>) : {}
+  const alreadyClearedDemoVotes = Boolean(obj.votesDemoCleared)
+  const votes: Record<string, string[]> = {}
+  for (const [recipeId, memberIds] of Object.entries(rawVotes)) {
+    if (!Array.isArray(memberIds) || memberIds.length === 0) continue
+    // One-time cleanup: remove preview demo votes on starter recipes when upgrading to v3.5
+    if (!alreadyClearedDemoVotes && starterMap.has(recipeId)) continue
+    votes[recipeId] = memberIds
+  }
+
   return {
     version: 2,
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : now,
@@ -185,7 +196,8 @@ export function migrateAppState(raw: unknown): AppState | null {
     loyaltyCards: Array.isArray(obj.loyaltyCards) ? obj.loyaltyCards : [],
     dismissedAutoKeys,
     pantry,
-    votes: obj.votes && typeof obj.votes === 'object' ? obj.votes : {},
+    votes,
+    votesDemoCleared: true,
     weeklyBasics,
     basicCollections,
     customItems: Array.isArray(obj.customItems) ? obj.customItems : [],

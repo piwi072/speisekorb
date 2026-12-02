@@ -411,6 +411,7 @@ export function App() {
             onSaveCustomCollection={store.saveCustomCollection}
             onDeleteCollection={store.deleteBasicCollection}
             onCompleteShopping={store.completeShopping}
+            onCancelShopping={store.cancelShopping}
             onSaveCustomList={store.saveCustomList}
             onDeleteCustomList={store.deleteCustomList}
             onSaveLoyaltyCard={store.saveLoyaltyCard}

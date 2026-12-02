@@ -43,6 +43,7 @@ import { updatePantryWithTimestamps } from './pantryHelpers'
 import {
   applyAddShoppingItem,
   applyAutoFillWeek,
+  applyCancelShopping,
   applyCompleteShopping,
   applyDeleteRecipe,
   applyLoadWeekTemplate,
@@ -1011,6 +1012,35 @@ export function useSpeisekorbStore() {
     [commit, currentMember.name, showToast]
   )
 
+  const cancelShopping = useCallback(
+    (listId?: string) => {
+      const targetListId = listId || undefined
+      const checkedCount = stateRef.current.shoppingItems.filter(
+        (i) => !i.deletedAt && i.checked && (i.listId || undefined) === targetListId
+      ).length
+      if (checkedCount === 0) return
+      commit(
+        (prev) =>
+          applyCancelShopping(
+            prev,
+            currentMember.name,
+            targetListId,
+            new Date().toISOString()
+          ).nextState,
+        {
+          undoable: true,
+        }
+      )
+      showToast(
+        checkedCount === 1
+          ? 'Einkauf abgebrochen (1 Artikel zurück auf Liste)'
+          : `Einkauf abgebrochen (${checkedCount} Artikel zurück auf Liste)`,
+        true
+      )
+    },
+    [commit, currentMember.name, showToast]
+  )
+
   const saveCustomList = useCallback(
     (list: CustomShoppingList) => {
       const now = new Date().toISOString()
@@ -1382,6 +1412,7 @@ export function useSpeisekorbStore() {
     saveCustomCollection,
     deleteBasicCollection,
     completeShopping,
+    cancelShopping,
     saveCustomList,
     deleteCustomList,
     saveLoyaltyCard,

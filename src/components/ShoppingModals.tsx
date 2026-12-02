@@ -8,6 +8,7 @@ import {
   Image as ImageIcon,
   Plus,
   Receipt,
+  RotateCcw,
   Share2,
   Sparkles,
   Trash2,
@@ -519,6 +520,7 @@ export function CheckoutModal({
   geminiApiKey,
   onClose,
   onConfirm,
+  onCancelShopping,
   onApplyReceiptScan,
 }: {
   checkedCount: number
@@ -527,6 +529,7 @@ export function CheckoutModal({
   geminiApiKey: string
   onClose: () => void
   onConfirm: (spend?: number) => void
+  onCancelShopping?: () => void
   onApplyReceiptScan: (payload: ReceiptScanCommitPayload) => void
 }) {
   const [spendInput, setSpendInput] = useState('')
@@ -896,11 +899,30 @@ export function CheckoutModal({
               onChange={(e) => setSpendInput(e.target.value)}
             />
           </label>
+
+          {checkedCount > 0 && !hasScanResults && onCancelShopping && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{
+                alignSelf: 'flex-start',
+                color: 'var(--terracotta)',
+                paddingLeft: 4,
+              }}
+              onClick={() => {
+                onCancelShopping()
+                onClose()
+              }}
+            >
+              <RotateCcw size={14} />
+              Einkauf abbrechen (alle {checkedCount} zurück auf Liste)
+            </button>
+          )}
         </div>
 
         <div className="modal-footer">
           <button type="button" className="btn btn-secondary" onClick={onClose}>
-            Abbrechen
+            Schließen
           </button>
           <button
             type="button"

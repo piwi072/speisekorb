@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { STORE_LABELS, SUPERMARKETS } from '../data/catalog'
 import { createInitialState } from '../data/defaultState'
+import { STARTER_RECIPES } from '../data/recipes'
 import { updatePantryWithTimestamps } from '../store/pantryHelpers'
 import {
   applyAddShoppingItem,
+  applyCancelShopping,
   applyCompleteShopping,
   applyDeleteRecipe,
   applyLoadWeekTemplate,
@@ -16,7 +18,16 @@ import {
   applyUpdateShoppingItem,
 } from '../store/stateActions'
 import type { PlannedMeal, Recipe } from '../types'
-import { encodeCode128Bars, formatCardNumberGroups } from '../utils/barcode'
+import {
+  computeEanCheckDigit,
+  encodeCode128Bars,
+  encodeEan13Bars,
+  encodeEan8Bars,
+  encodeLoyaltyBarcode,
+  formatCardNumberGroups,
+  isValidEan13,
+  isValidEan8,
+} from '../utils/barcode'
 import { getCompanionSuggestions } from '../utils/companions'
 import { extractStepTimers, formatTimerCountdown } from '../utils/cookingTimers'
 import { inferDishArtId } from '../utils/dishArt'
@@ -1364,14 +1375,19 @@ describe('Speisekorb v3.2 — Purchase History, Receipt & Kitchen Matcher Integr
 })
 
 describe('Speisekorb v3.3 — Bring!-Parity (Barcode Wallet, Companions, Custom Lists, Urgency & Photos)', () => {
-  it('encodes offline Code-128B loyalty card barcodes and formats card number groups cleanly', () => {
+  it('encodes offline compact Code-128C/B loyalty card barcodes and formats card number groups cleanly', () => {
     const encoded = encodeCode128Bars('2401 2345 6789 0123')
     expect(encoded).not.toBeNull()
     expect(encoded!.cleanValue).toBe('2401234567890123')
-    expect(encoded!.bars.length).toBeGreaterThan(30)
-    // Quiet zones (10 left + 10 right) + Start(11) + 16*11 + Check(11) + Stop(13) = 231 modules
-    expect(encoded!.totalWidth).toBe(231)
+    expect(encoded!.bars.length).toBeGreaterThan(25)
+    // Compact Code-128C: Quiet zones (20) + StartC(11) + 8 pairs*11 + Check(11) + Stop(13) = 143 modules
+    expect(encoded!.totalWidth).toBe(143)
     expect(formatCardNumberGroups('2401234567890123')).toBe('2401 2345 6789 0123')
+
+    // Alphanumeric falls back to Code-128B: Quiet(20) + StartB(11) + 9*11 + Check(11) + Stop(13) = 154
+    const alpha = encodeCode128Bars('IKEA-9910')
+    expect(alpha).not.toBeNull()
+    expect(alpha!.totalWidth).toBe(154)
 
     // Rejects empty or non-ASCII symbols cleanly
     expect(encodeCode128Bars('   ')).toBeNull()
@@ -1947,6 +1963,185 @@ describe('Speisekorb v3.4 — Resilient Offline Sync, Auto-Reconnect & Zero Dupl
     const mappedCenterY = rect.dy + (1150 / 2500) * rect.dh
     expect(Math.abs(mappedCenterX - 125)).toBeLessThanOrEqual(2)
     expect(Math.abs(mappedCenterY - 125)).toBeLessThanOrEqual(2)
+  })
+
+  it('encodes exact EAN-13, EAN-8, and compact Code-128C loyalty barcodes + detects 1D barcode screenshots', () => {
+    // GS1 check digits & validators
+    expect(computeEanCheckDigit('400638133393')).toBe(1)
+    expect(isValidEan13('4006 3813 3393 1')).toBe(true)
+    expect(isValidEan13('4006381333939')).toBe(false)
+    expect(computeEanCheckDigit('9638507')).toBe(4)
+    expect(isValidEan8('96385074')).toBe(true)
+
+    // Exact EAN-13: 11 left quiet + 95 data/guard + 7 right quiet = 113 modules, with tall guard bars
+    const ean13 = encodeEan13Bars('4006381333931')
+    expect(ean13).not.toBeNull()
+    expect(ean13!.format).toBe('EAN-13')
+    expect(ean13!.totalWidth).toBe(113)
+    expect(ean13!.bars.filter((b) => b.tall).length).toBe(6) // 2 left + 2 center + 2 right guard bars
+
+    // Exact EAN-8: 7 + 67 + 7 = 81 modules
+    const ean8 = encodeEan8Bars('96385074')
+    expect(ean8).not.toBeNull()
+    expect(ean8!.format).toBe('EAN-8')
+    expect(ean8!.totalWidth).toBe(81)
+
+    // Auto-selector picks EAN-13 for valid 13-digit cards & allows explicit Code 128 switch
+    expect(encodeLoyaltyBarcode('4006381333931')?.format).toBe('EAN-13')
+    expect(encodeLoyaltyBarcode('4006381333931', 'code128')?.format).toBe('Code 128')
+
+    // Compact Code-128C for 16-digit PAYBACK card (143 modules vs 231 for Code-128B!)
+    const payback = encodeLoyaltyBarcode('2401 2345 6789 0123')
+    expect(payback).not.toBeNull()
+    expect(payback!.format).toBe('Code 128')
+    expect(payback!.totalWidth).toBe(143)
+
+    // Odd-length numeric & alphanumeric cards stay valid in Code-128
+    const oddNumeric = encodeCode128Bars('1234567')
+    expect(oddNumeric).not.toBeNull()
+    expect(oddNumeric!.format).toBe('Code 128')
+    const alpha = encodeLoyaltyBarcode('IKEA-9910')
+    expect(alpha).not.toBeNull()
+    expect(alpha!.format).toBe('Code 128')
+
+    // Synthesize a 300x520 phone screenshot with a wide 1D vertical-stripe barcode (PAYBACK / REWE)
+    const w = 300
+    const h = 520
+    const rgba = new Uint8ClampedArray(w * h * 4)
+    rgba.fill(255)
+    // Blue PAYBACK banner at top
+    for (let y = 0; y < 80; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4
+        rgba[idx] = 0
+        rgba[idx + 1] = 70
+        rgba[idx + 2] = 170
+      }
+    }
+    // Draw realistic 1D barcode bars from x=40..260, y=220..290 using our actual EAN-13 bars!
+    for (const bar of ean13!.bars) {
+      const bx0 = 40 + bar.x * 2
+      const bx1 = Math.min(w, bx0 + bar.width * 2)
+      for (let y = 220; y < 290; y++) {
+        for (let x = bx0; x < bx1; x++) {
+          const idx = (y * w + x) * 4
+          rgba[idx] = 12
+          rgba[idx + 1] = 12
+          rgba[idx + 2] = 12
+        }
+      }
+    }
+
+    const detected = findHighContrastCodeBox(rgba, w, h)
+    expect(detected).not.toBeNull()
+    expect(detected!.kind).toBe('barcode')
+    expect(detected!.width).toBeGreaterThanOrEqual(150)
+    expect(detected!.height).toBeGreaterThanOrEqual(50)
+    expect(detected!.y).toBeGreaterThanOrEqual(200)
+    expect(detected!.y).toBeLessThanOrEqual(235)
+  })
+
+  it('cancels an active shopping trip in one action, returning all checked items back to open list cleanly', () => {
+    const t0 = '2026-12-01T10:00:00.000Z'
+    const t1 = '2026-12-01T10:15:00.000Z'
+    const base = createInitialState('KORB-CNCL01')
+    base.household.activeShopper = {
+      memberName: 'Person 1',
+      startedAt: t0,
+      store: 'rewe',
+    }
+    // Check 2 items on main list and 1 item on a separate custom list
+    const mainIds = base.shoppingItems.slice(0, 2).map((i) => i.id)
+    base.shoppingItems = [
+      ...base.shoppingItems.map((i) =>
+        mainIds.includes(i.id) ? { ...i, checked: true, checkedAt: t0, updatedAt: t0 } : i
+      ),
+      {
+        id: 'ikea-checked-1',
+        name: 'Teelichter',
+        normalizedKey: 'teelichter',
+        amount: 1,
+        unit: 'Pack.',
+        category: 'household',
+        store: 'supermarket',
+        listId: 'list-ikea',
+        checked: true,
+        checkedAt: t0,
+        sourceRecipes: [],
+        sourceType: 'manual',
+        isManual: true,
+        icon: '🕯️',
+        updatedAt: t0,
+      },
+    ]
+
+    const { nextState, restoredCount } = applyCancelShopping(base, 'Person 1', undefined, t1)
+    expect(restoredCount).toBe(2)
+    // Main list items are all back open and stamped with new updatedAt for multi-phone sync
+    for (const id of mainIds) {
+      const item = nextState.shoppingItems.find((i) => i.id === id)!
+      expect(item.checked).toBe(false)
+      expect(item.checkedAt).toBeUndefined()
+      expect(item.updatedAt).toBe(t1)
+    }
+    // Active shopper banner cleared for current member
+    expect(nextState.household.activeShopper).toBeNull()
+    // Separate custom list item untouched!
+    expect(nextState.shoppingItems.find((i) => i.id === 'ikea-checked-1')?.checked).toBe(true)
+  })
+
+  it('removes preview demo likes cleanly without losing custom votes or future votes, and ships authentic German recipes', () => {
+    // 1. Fresh state starts with zero demo likes
+    const fresh = createInitialState('KORB-CLEAN1')
+    expect(fresh.votes).toEqual({})
+    expect(fresh.votesDemoCleared).toBe(true)
+
+    // 2. Legacy v3.4 state with preview demo likes gets cleaned ONCE on migration while keeping custom-recipe likes
+    const legacyState = {
+      ...fresh,
+      votesDemoCleared: undefined,
+      votes: {
+        'haehnchen-gemuese-curry': ['m1', 'm3'],
+        'wraps-selbstbelegen': ['m2'],
+        'custom-oma-kuchen': ['m1'],
+      },
+    }
+    const migrated = migrateAppState(legacyState)!
+    expect(migrated.votesDemoCleared).toBe(true)
+    expect(migrated.votes['haehnchen-gemuese-curry']).toBeUndefined()
+    expect(migrated.votes['wraps-selbstbelegen']).toBeUndefined()
+    expect(migrated.votes['custom-oma-kuchen']).toEqual(['m1'])
+
+    // 3. Real likes added AFTER migration survive subsequent migrations & sync merges!
+    const withNewRealVote = {
+      ...migrated,
+      votes: { ...migrated.votes, 'spaghetti-carbonara-original': ['m2'] },
+    }
+    const migratedAgain = migrateAppState(withNewRealVote)!
+    expect(migratedAgain.votes['spaghetti-carbonara-original']).toEqual(['m2'])
+
+    // 4. Syncing migrated phone with an older un-migrated phone never resurrects cleared demo likes!
+    const merged = mergeAppStates(migratedAgain, {
+      ...legacyState,
+      updatedAt: '2026-12-02T12:00:00.000Z',
+    })
+    expect(merged.votesDemoCleared).toBe(true)
+    expect(merged.votes['haehnchen-gemuese-curry']).toBeUndefined()
+    expect(merged.votes['wraps-selbstbelegen']).toBeUndefined()
+    expect(merged.votes['spaghetti-carbonara-original']).toEqual(['m2'])
+    expect(merged.votes['custom-oma-kuchen']).toEqual(['m1'])
+
+    // 5. All starter recipes have unique IDs and include the new authentic Chefkoch / Emmi / Gaumenfreundin classics
+    const ids = STARTER_RECIPES.map((r) => r.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(STARTER_RECIPES.length).toBeGreaterThanOrEqual(45)
+    const sourced = STARTER_RECIPES.filter((r) => Boolean(r.sourceUrl))
+    expect(sourced.length).toBeGreaterThanOrEqual(20)
+    for (const r of sourced) {
+      expect(r.sourceUrl).toMatch(/^https:\/\/(www\.)?(chefkoch\.de|emmikochteinfach\.de|gaumenfreundin\.de)\//)
+      expect(r.ingredients.length).toBeGreaterThanOrEqual(5)
+      expect(r.steps.length).toBeGreaterThanOrEqual(3)
+    }
   })
 })
 

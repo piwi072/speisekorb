@@ -414,7 +414,19 @@ export function DishOverview({
                         </span>
                       ) : recipe.sourceUrl ? (
                         <span className="tier-tag">
-                          <Link2 size={11} /> Link
+                          <Link2 size={11} />{' '}
+                          {(() => {
+                            try {
+                              const host = new URL(recipe.sourceUrl).hostname.replace(/^www\./, '')
+                              if (host.includes('chefkoch')) return 'Chefkoch'
+                              if (host.includes('emmikochteinfach')) return 'Emmi kocht'
+                              if (host.includes('gaumenfreundin')) return 'Gaumenfreundin'
+                              if (host.includes('kuechengoetter')) return 'Küchengötter'
+                              return 'Link'
+                            } catch {
+                              return 'Link'
+                            }
+                          })()}
                         </span>
                       ) : null}
                       {recipe.nutrition?.kcal ? (

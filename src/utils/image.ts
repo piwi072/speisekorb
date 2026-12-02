@@ -116,8 +116,8 @@ export function findHighContrastCodeBox(
     const minC = r < g ? (r < b ? r : b) : g < b ? g : b
     if (maxC - minC > 55) continue // ignore red/blue/yellow app banners & photos
     const luma = (r * 77 + g * 150 + b * 29) >> 8
-    if (luma < 115) mask[p] = 1
-    else if (luma > 180) mask[p] = 2
+    if (luma < 130) mask[p] = 1
+    else if (luma > 170) mask[p] = 2
   }
 
   const totalCells = cols * rows
@@ -160,15 +160,15 @@ export function findHighContrastCodeBox(
       const darkRatio = dark / Math.max(1, area)
       const neutralRatio = (dark + light) / Math.max(1, area)
       const totalTrans = hTrans + vTrans
-      const minTrans = Math.max(4, Math.floor(cellSize * 0.9))
+      const minTrans = Math.max(4, Math.floor(cellSize * 0.85))
 
-      if (darkRatio >= 0.1 && darkRatio <= 0.9 && neutralRatio >= 0.6 && totalTrans >= minTrans) {
+      if (darkRatio >= 0.08 && darkRatio <= 0.92 && neutralRatio >= 0.58 && totalTrans >= minTrans) {
         isCodeCell[idx] = 1
       }
     }
   }
 
-  // Group nearby code cells via 8-neighbor BFS (with radius 1 bridge for tiny gaps)
+  // Group nearby code cells via BFS (allows horizontal 2-cell bridge so wide white bars inside a 1D barcode never split it!)
   const visited = new Uint8Array(totalCells)
   let bestBox: DetectedCodeBox | null = null
   let bestScore = 0
@@ -198,8 +198,10 @@ export function findHighContrastCodeBox(
       sumH += cellHTrans[cur]
       sumV += cellVTrans[cur]
 
+      const isBarcodeLikeCell = cellHTrans[cur] >= cellVTrans[cur] * 2
+      const rx = isBarcodeLikeCell ? 2 : 1
       for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
+        for (let dx = -rx; dx <= rx; dx++) {
           if (dx === 0 && dy === 0) continue
           const nx = cx + dx
           const ny = cy + dy
@@ -229,19 +231,19 @@ export function findHighContrastCodeBox(
       sumV >= sumH * 0.35
 
     const isBarcodeCandidate =
-      aspect >= 1.8 &&
-      aspect <= 7.5 &&
-      boxW >= width * 0.32 &&
-      boxH >= height * 0.04 &&
-      fillRatio >= 0.52 &&
-      sumH >= sumV * 2.2
+      aspect >= 1.45 &&
+      aspect <= 8.5 &&
+      boxW >= width * 0.25 &&
+      boxH >= height * 0.035 &&
+      fillRatio >= 0.45 &&
+      sumH >= sumV * 2.0
 
     if (!isQrCandidate && !isBarcodeCandidate) continue
 
-    const score = (sumH + sumV) * fillRatio * (isQrCandidate ? 1.25 : 1)
+    const score = (sumH + sumV) * fillRatio * (isQrCandidate ? 1.25 : 1.15)
     if (score > bestScore) {
       bestScore = score
-      const pad = Math.round(cellSize * 0.6)
+      const pad = Math.round(cellSize * 0.7)
       const x = Math.max(0, minCx * cellSize - pad)
       const y = Math.max(0, minCy * cellSize - pad)
       const x2 = Math.min(width, (maxCx + 1) * cellSize + pad)
@@ -300,6 +302,7 @@ export function computeAutoCropFraming(params: {
 }
 
 interface NativeBarcodeDetectorCtor {
+  getSupportedFormats?: () => Promise<string[]>
   new (opts?: { formats?: string[] }): {
     detect: (
       source: HTMLImageElement
@@ -330,14 +333,31 @@ export function detectCodeInImageDataUrl(sourceDataUrl: string): Promise<Detecte
         return
       }
 
-      // 1. Native Android Chrome / Chromium BarcodeDetector (fast & exact)
+      // 1. Native Android Chrome / Chromium BarcodeDetector (fast & exact for QR + EAN-13/8 + Code-128)
       const Ctor = (window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor })
         .BarcodeDetector
       if (Ctor) {
         try {
-          const detector = new Ctor({
-            formats: ['qr_code', 'aztec', 'data_matrix', 'code_128', 'ean_13', 'ean_8', 'code_39'],
-          })
+          const desiredFormats = [
+            'qr_code',
+            'aztec',
+            'data_matrix',
+            'code_128',
+            'ean_13',
+            'ean_8',
+            'upc_a',
+            'upc_e',
+            'code_39',
+            'itf',
+            'codabar',
+          ]
+          let formats = desiredFormats
+          if (typeof Ctor.getSupportedFormats === 'function') {
+            const supported = await Ctor.getSupportedFormats()
+            const filtered = desiredFormats.filter((f) => supported.includes(f))
+            if (filtered.length > 0) formats = filtered
+          }
+          const detector = new Ctor({ formats })
           const detected = await detector.detect(img)
           const first = detected.find(
             (d) => d.boundingBox && d.boundingBox.width > 16 && d.boundingBox.height > 16
@@ -347,7 +367,7 @@ export function detectCodeInImageDataUrl(sourceDataUrl: string): Promise<Detecte
             const is2d =
               !first.format ||
               /qr|aztec|data_matrix/i.test(first.format) ||
-              b.width / Math.max(1, b.height) < 1.5
+              b.width / Math.max(1, b.height) < 1.4
             resolve({
               x: Math.max(0, Math.round(b.x)),
               y: Math.max(0, Math.round(b.y)),
@@ -365,7 +385,7 @@ export function detectCodeInImageDataUrl(sourceDataUrl: string): Promise<Detecte
 
       // 2. Universal Canvas high-contrast code box finder (iOS Safari, Firefox & fallback)
       try {
-        const analysisScale = Math.min(1, 340 / Math.max(1, natW))
+        const analysisScale = Math.min(1, 480 / Math.max(1, natW))
         const aw = Math.max(1, Math.round(natW * analysisScale))
         const ah = Math.max(1, Math.round(natH * analysisScale))
         const canvas = document.createElement('canvas')

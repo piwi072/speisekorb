@@ -16,6 +16,7 @@ import {
   Plus,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Share2,
   ShoppingBag,
   ShoppingCart,
@@ -152,6 +153,7 @@ interface ShoppingListProps {
   onSaveCustomCollection: (col: BasicCollection) => void
   onDeleteCollection: (id: string) => void
   onCompleteShopping: (actualSpend?: number, listId?: string) => void
+  onCancelShopping: (listId?: string) => void
   onSaveCustomList: (list: CustomShoppingList) => void
   onDeleteCustomList: (id: string) => void
   onSaveLoyaltyCard: (card: LoyaltyCard) => void
@@ -257,6 +259,7 @@ export function ShoppingList({
   onSaveCustomCollection,
   onDeleteCollection,
   onCompleteShopping,
+  onCancelShopping,
   onSaveCustomList,
   onDeleteCustomList,
   onSaveLoyaltyCard,
@@ -905,6 +908,18 @@ export function ShoppingList({
     }
   }
 
+  const exitStoreMode = () => {
+    setStoreModeState('off')
+    setShowQuickAddInStore(false)
+    setShowPlanningInStore(false)
+  }
+
+  const handleCancelShopping = () => {
+    triggerHapticTap()
+    onCancelShopping(resolvedActiveListId ?? undefined)
+    exitStoreMode()
+  }
+
   const showAutocomplete =
     searchPreview.multiEntries.length > 1 ||
     Boolean(searchPreview.customNewOption) ||
@@ -915,13 +930,13 @@ export function ShoppingList({
       aria-labelledby="shopping-heading"
       className={storeMode ? 'shopping-store-mode' : undefined}
     >
-      {/* Calm 1-Line Header — ONLY Supermarket selector, active Laden-Modus pill & Mehr menu */}
-      <div className="page-head">
+      {/* Calm 1-Line Header — ALWAYS identical controls (zero jump when checking off items!) */}
+      <div className="page-head page-head-nowrap">
         <h1 id="shopping-heading" className="page-title">
           Einkaufen
         </h1>
 
-        <div className="page-head-actions">
+        <div className="page-head-actions page-head-actions-nowrap">
           {!resolvedActiveListId && (
             <select
               aria-label="Supermarkt-Reihenfolge"
@@ -941,25 +956,6 @@ export function ShoppingList({
             </select>
           )}
 
-          {storeMode && (
-            <button
-              type="button"
-              id="btn-store-mode"
-              className="btn btn-sm btn-sage"
-              aria-pressed="true"
-              title="Laden-Modus beenden"
-              onClick={() => {
-                setStoreModeState('off')
-                setShowQuickAddInStore(false)
-                setShowPlanningInStore(false)
-              }}
-            >
-              <ShoppingBag size={14} />
-              <span>Im Laden</span>
-              <X size={13} />
-            </button>
-          )}
-
           <button
             type="button"
             id="btn-shopping-more"
@@ -973,7 +969,7 @@ export function ShoppingList({
         </div>
       </div>
 
-      {/* 3 Crystal-Clear Labeled Action Pills (hidden in Laden-Modus, where the bottom dock takes over) */}
+      {/* 3 Crystal-Clear Labeled Action Pills (hidden in Laden-Modus, where store bar + bottom dock take over) */}
       {!storeMode && (
         <div className="shopping-action-bar" role="toolbar" aria-label="Schnellaktionen">
           <button
@@ -1140,30 +1136,74 @@ export function ShoppingList({
         </div>
       )}
 
-      {/* Focused In-Store Progress & Quick Aisle-Jump Bar (zero duplicate store labels) */}
-      {storeMode && totalTripItems > 0 && (
+      {/* Focused In-Store Bar: Progress, Quick Family Message, Cancel Trip & Aisle Jump */}
+      {storeMode && (
         <div className="store-mode-bar">
           <div className="store-mode-bar-top">
             <div className="store-progress-meta">
-              {openItems.length === 0 ? (
+              <span className="store-mode-live-dot" aria-hidden="true">
+                <ShoppingBag size={14} />
+              </span>
+              {totalTripItems === 0 ? (
+                <strong>Im Laden</strong>
+              ) : openItems.length === 0 ? (
                 <span className="store-progress-badge done">Alles im Wagen ✓</span>
               ) : (
                 <strong>
-                  {checkedItems.length} von {totalTripItems} im Wagen
+                  Im Laden · {checkedItems.length} von {totalTripItems} im Wagen
                 </strong>
               )}
             </div>
             <div className="store-mode-pills">
               {wakeLockActive && (
                 <span className="store-wake-pill" title="Display bleibt im Laden aktiv">
-                  <Sun size={12} /> Display an
+                  <Sun size={12} />
+                  <span className="hide-xs">Display an</span>
                 </span>
               )}
+              <button
+                type="button"
+                id="btn-store-mode"
+                className="btn btn-ghost btn-icon"
+                style={{ width: 30, height: 30 }}
+                aria-label="Laden-Modus ausblenden"
+                title="Laden-Modus schließen (Artikel bleiben im Wagen)"
+                onClick={exitStoreMode}
+              >
+                <X size={16} />
+              </button>
             </div>
           </div>
 
-          <div className="store-progress-track" aria-hidden="true">
-            <div className="store-progress-fill" style={{ width: `${cartProgressPct}%` }} />
+          {totalTripItems > 0 && (
+            <div className="store-progress-track" aria-hidden="true">
+              <div className="store-progress-fill" style={{ width: `${cartProgressPct}%` }} />
+            </div>
+          )}
+
+          <div className="store-mode-actions-row">
+            <button
+              type="button"
+              id="btn-store-ping"
+              className="store-mode-action-pill"
+              onClick={() => setPingOpen(true)}
+            >
+              <Bell size={14} />
+              <span>Nachricht</span>
+            </button>
+
+            {checkedInListCount > 0 && (
+              <button
+                type="button"
+                id="btn-cancel-shopping"
+                className="store-mode-action-pill danger"
+                onClick={handleCancelShopping}
+                title="Alle Artikel aus dem Wagen zurück auf die Liste legen"
+              >
+                <RotateCcw size={14} />
+                <span>Einkauf abbrechen</span>
+              </button>
+            )}
           </div>
 
           {groupedOpen.length > 1 && (
@@ -1737,14 +1777,26 @@ export function ShoppingList({
               Im Wagen ({checkedItems.length})
             </h2>
             {!storeMode && (
-              <button
-                type="button"
-                id="btn-finish-shopping"
-                className="btn btn-sage btn-sm"
-                onClick={() => setCheckoutOpen(true)}
-              >
-                Einkauf abschließen
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ color: 'var(--terracotta)' }}
+                  title="Alle Artikel aus dem Wagen zurück auf die Liste legen"
+                  onClick={handleCancelShopping}
+                >
+                  <RotateCcw size={13} />
+                  <span>Abbrechen</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-finish-shopping"
+                  className="btn btn-sage btn-sm"
+                  onClick={() => setCheckoutOpen(true)}
+                >
+                  Abschließen
+                </button>
+              </div>
             )}
           </div>
 
@@ -2068,21 +2120,23 @@ export function ShoppingList({
               </button>
             )}
 
-            {storeMode && (
+            {checkedInListCount > 0 && (
               <button
                 type="button"
                 className="more-menu-row"
                 onClick={() => {
                   setMoreMenuOpen(false)
-                  setPingOpen(true)
+                  handleCancelShopping()
                 }}
               >
-                <span className="more-menu-icon">
-                  <Bell size={18} />
+                <span className="more-menu-icon" style={{ color: 'var(--terracotta)' }}>
+                  <RotateCcw size={18} />
                 </span>
                 <span className="more-menu-text">
-                  <strong>Familie benachrichtigen</strong>
-                  <span>Push-Nachricht senden („Bin im Laden…“)</span>
+                  <strong>Einkauf abbrechen</strong>
+                  <span>
+                    Alle {checkedInListCount} Artikel aus dem Wagen zurück auf die Liste legen
+                  </span>
                 </span>
               </button>
             )}
@@ -2217,16 +2271,13 @@ export function ShoppingList({
           onConfirm={(spend) => {
             onCompleteShopping(spend, resolvedActiveListId ?? undefined)
             setCheckoutOpen(false)
-            setStoreModeState('off')
-            setShowQuickAddInStore(false)
-            setShowPlanningInStore(false)
+            exitStoreMode()
           }}
+          onCancelShopping={handleCancelShopping}
           onApplyReceiptScan={(payload) => {
             onApplyReceiptScan(payload)
             setCheckoutOpen(false)
-            setStoreModeState('off')
-            setShowQuickAddInStore(false)
-            setShowPlanningInStore(false)
+            exitStoreMode()
           }}
         />
       )}
