@@ -82,6 +82,8 @@ export function migrateAppState(raw: unknown): AppState | null {
     if (k === 'quark-skyr') {
       if (!migratedFridgeKeys.includes('quark')) migratedFridgeKeys.push('quark')
       if (!migratedFridgeKeys.includes('skyr')) migratedFridgeKeys.push('skyr')
+    } else if (k === 'griechischer-joghurt') {
+      if (!migratedFridgeKeys.includes('joghurt')) migratedFridgeKeys.push('joghurt')
     } else if (!migratedFridgeKeys.includes(k)) {
       migratedFridgeKeys.push(k)
     }

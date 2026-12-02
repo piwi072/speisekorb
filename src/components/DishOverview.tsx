@@ -4,7 +4,6 @@ import {
   Clock,
   Film,
   Heart,
-  Link2,
   Minus,
   Plus,
   Search,
@@ -267,7 +266,13 @@ export function DishOverview({
       </div>
 
       <div className="chip-row" role="tablist" aria-label="Gerichte filtern">
-        {FILTERS.map((f) => (
+        {FILTERS.filter((f) => {
+          if (f.id === filter) return true
+          if (f.id === 'favorite' && favoritesCount === 0) return false
+          if (f.id === 'voted' && totalVotesCount === 0) return false
+          if (f.id === 'planned' && openPlannedCount === 0) return false
+          return true
+        }).map((f) => (
           <button
             key={f.id}
             type="button"
@@ -318,21 +323,20 @@ export function DishOverview({
             const voterIds = votes[recipe.id] ?? []
             const iVoted = voterIds.includes(currentMemberId)
             const socialSource = detectSocialRecipeSource(recipe.sourceUrl)
-            const foodTags = recipe.tags
-              .filter(
-                (t) =>
-                  !['Klassiker', 'Familie', 'Basic', 'Proteinreich', 'Schnell', 'Mealprep'].includes(
-                    t
-                  )
-              )
-              .slice(0, 2)
-            const nutLabels = (recipe.nutritionLabels ?? []).slice(0, 2)
+            const primaryFoodTag = recipe.tags.find(
+              (t) =>
+                !['Klassiker', 'Familie', 'Basic', 'Proteinreich', 'Schnell', 'Mealprep'].includes(
+                  t
+                )
+            )
+            const firstNutLabel = recipe.nutritionLabels?.[0]
+            const showProteinPill = Boolean(recipe.nutrition?.protein && recipe.nutrition.protein >= 25)
             const hasMeta =
-              Boolean(recipe.nutrition?.kcal) ||
-              Boolean(recipe.nutrition?.protein) ||
-              nutLabels.length > 0 ||
-              foodTags.length > 0 ||
-              Boolean(recipe.sourceUrl) ||
+              socialSource === 'instagram' ||
+              socialSource === 'tiktok' ||
+              showProteinPill ||
+              Boolean(firstNutLabel) ||
+              Boolean(primaryFoodTag) ||
               Boolean(recipe.isCustom)
 
             return (
@@ -414,43 +418,20 @@ export function DishOverview({
                         <span className="tier-tag instagram-tag">
                           <Film size={11} /> TikTok
                         </span>
-                      ) : recipe.sourceUrl ? (
-                        <span className="tier-tag">
-                          <Link2 size={11} />{' '}
-                          {(() => {
-                            try {
-                              const host = new URL(recipe.sourceUrl).hostname.replace(/^www\./, '')
-                              if (host.includes('chefkoch')) return 'Chefkoch'
-                              if (host.includes('emmikochteinfach')) return 'Emmi kocht'
-                              if (host.includes('gaumenfreundin')) return 'Gaumenfreundin'
-                              if (host.includes('kuechengoetter')) return 'Küchengötter'
-                              return 'Link'
-                            } catch {
-                              return 'Link'
-                            }
-                          })()}
+                      ) : showProteinPill ? (
+                        <span className="tier-tag basic">
+                          💪 {recipe.nutrition!.protein} g Protein
+                        </span>
+                      ) : firstNutLabel ? (
+                        <span className="tier-tag basic">
+                          {NUTRITION_EMOJI[firstNutLabel]} {firstNutLabel}
                         </span>
                       ) : null}
-                      {recipe.nutrition?.kcal ? (
-                        <span className="tier-tag">{recipe.nutrition.kcal} kcal</span>
-                      ) : null}
-                      {recipe.nutrition?.protein ? (
-                        <span className="tier-tag basic">💪 {recipe.nutrition.protein} g Protein</span>
-                      ) : (
-                        nutLabels.map((lbl) => (
-                          <span key={lbl} className="tier-tag basic">
-                            {NUTRITION_EMOJI[lbl]} {lbl}
-                          </span>
-                        ))
-                      )}
-                      {foodTags.map((t) => (
-                        <span key={t} className="tier-tag">
-                          {t}
-                        </span>
-                      ))}
-                      {recipe.isCustom && !recipe.sourceUrl && (
+                      {primaryFoodTag ? (
+                        <span className="tier-tag">{primaryFoodTag}</span>
+                      ) : recipe.isCustom && !socialSource ? (
                         <span className="tier-tag">Eigenes</span>
-                      )}
+                      ) : null}
                     </div>
                   )}
 

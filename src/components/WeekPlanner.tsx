@@ -11,6 +11,7 @@ import {
   ListChecks,
   MessageSquareText,
   Minus,
+  MoreHorizontal,
   Plus,
   Share2,
   Trash2,
@@ -88,16 +89,18 @@ export function WeekPlanner({
   const [pickerTarget, setPickerTarget] = useState<{ dayIndex: number; slot: MealSlot } | null>(null)
   const [pickerSearch, setPickerSearch] = useState('')
   const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [planMoreOpen, setPlanMoreOpen] = useState(false)
   const [newTemplateName, setNewTemplateName] = useState('')
   const [weekOffset, setWeekOffset] = useState(0)
   const [selectedCalDay, setSelectedCalDay] = useState<number | null>(null)
   const [feedbackMealId, setFeedbackMealId] = useState<string | null>(null)
   const [feedbackDraft, setFeedbackDraft] = useState('')
 
-  const hasPlannerModal = Boolean(pickerTarget || templatesOpen)
+  const hasPlannerModal = Boolean(pickerTarget || templatesOpen || planMoreOpen)
   const closeTopModal = () => {
     if (pickerTarget) setPickerTarget(null)
     else if (templatesOpen) setTemplatesOpen(false)
+    else if (planMoreOpen) setPlanMoreOpen(false)
   }
   useEscapeClose(closeTopModal, hasPlannerModal)
   useOverlayBackGuard(hasPlannerModal, closeTopModal)
@@ -257,7 +260,7 @@ export function WeekPlanner({
             <div className="planned-meal-sub">
               {meal.isLeftover
                 ? `${meal.servings} Pers. · Reste vom Vortag`
-                : `${recipe.prepMinutes} Min. · ${meal.servings} Pers.${meal.note ? ` · ${meal.note}` : ''}`}
+                : `${recipe.prepMinutes} Min.${meal.note ? ` · ${meal.note}` : ''}`}
             </div>
           </div>
         </div>
@@ -361,7 +364,7 @@ export function WeekPlanner({
         </div>
       </div>
 
-      {/* Minimal Action Row: Only People + Add / Suggest / Templates */}
+      {/* Minimal Action Row: People + Add Dish + Compact More Menu */}
       <div className="plan-toolbar">
         <button
           type="button"
@@ -391,21 +394,13 @@ export function WeekPlanner({
           </button>
           <button
             type="button"
-            id="btn-autofill-week"
-            className="btn btn-secondary btn-sm"
-            onClick={onAutoFillWeek}
+            className="btn btn-secondary btn-icon"
+            style={{ width: 34, height: 34 }}
+            aria-label="Weitere Plan-Optionen"
+            title="Vorschlagen, Vorlagen, Teilen & mehr"
+            onClick={() => setPlanMoreOpen(true)}
           >
-            <Wand2 size={14} />
-            Vorschlagen
-          </button>
-          <button
-            type="button"
-            id="btn-week-templates"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setTemplatesOpen(true)}
-          >
-            <Bookmark size={14} />
-            Vorlagen
+            <MoreHorizontal size={17} />
           </button>
         </div>
       </div>
@@ -681,20 +676,102 @@ export function WeekPlanner({
         </div>
       )}
 
-      {/* Quiet Bottom Actions Row */}
-      {plannedMeals.length > 0 && (
-        <div className="plan-footer-actions">
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {openMeals.length > 0 && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={handleShareWeekPlan}>
-                <Share2 size={14} /> Plan teilen
-              </button>
-            )}
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onClearWeek}>
-              <Trash2 size={14} /> Woche leeren
+      {/* Plan-Optionen Sheet (⋯ Mehr) */}
+      {planMoreOpen && (
+        <ModalSheet onClose={() => setPlanMoreOpen(false)} ariaLabelledBy="plan-more-title">
+          <div className="modal-header">
+            <h2 id="plan-more-title" className="modal-title">
+              Plan-Optionen
+            </h2>
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon"
+              onClick={() => setPlanMoreOpen(false)}
+              aria-label="Schließen"
+            >
+              <X size={18} />
             </button>
           </div>
-        </div>
+          <div className="modal-body" style={{ gap: 8 }}>
+            <button
+              type="button"
+              id="btn-autofill-week"
+              className="more-menu-row"
+              onClick={() => {
+                setPlanMoreOpen(false)
+                onAutoFillWeek()
+              }}
+            >
+              <span className="more-menu-icon">
+                <Wand2 size={18} />
+              </span>
+              <span className="more-menu-text">
+                <strong>Woche vorschlagen</strong>
+                <span>Passende Gerichte für die Woche automatisch zusammenstellen</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-week-templates"
+              className="more-menu-row"
+              onClick={() => {
+                setPlanMoreOpen(false)
+                setTemplatesOpen(true)
+              }}
+            >
+              <span className="more-menu-icon">
+                <Bookmark size={18} />
+              </span>
+              <span className="more-menu-text">
+                <strong>Wochen-Vorlagen</strong>
+                <span>
+                  {weekTemplates.length > 0
+                    ? `${weekTemplates.length} Vorlagen · aktuellen Plan speichern oder laden`
+                    : 'Aktuellen Plan als Vorlage speichern'}
+                </span>
+              </span>
+            </button>
+
+            {openMeals.length > 0 && (
+              <button
+                type="button"
+                className="more-menu-row"
+                onClick={() => {
+                  setPlanMoreOpen(false)
+                  void handleShareWeekPlan()
+                }}
+              >
+                <span className="more-menu-icon">
+                  <Share2 size={18} />
+                </span>
+                <span className="more-menu-text">
+                  <strong>Plan teilen</strong>
+                  <span>{openMeals.length} geplante Gerichte als Text versenden</span>
+                </span>
+              </button>
+            )}
+
+            {plannedMeals.length > 0 && (
+              <button
+                type="button"
+                className="more-menu-row"
+                onClick={() => {
+                  setPlanMoreOpen(false)
+                  onClearWeek()
+                }}
+              >
+                <span className="more-menu-icon" style={{ color: 'var(--terracotta)' }}>
+                  <Trash2 size={18} />
+                </span>
+                <span className="more-menu-text">
+                  <strong>Woche leeren</strong>
+                  <span>Alle {plannedMeals.length} Einträge aus dem Wochenplan entfernen</span>
+                </span>
+              </button>
+            )}
+          </div>
+        </ModalSheet>
       )}
 
       {/* Week Templates Modal */}

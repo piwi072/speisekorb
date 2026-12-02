@@ -377,11 +377,6 @@ export function DishDetailSheet({
             <p className="muted-note" style={{ marginTop: 2 }}>
               <Clock size={12} style={{ verticalAlign: '-1px', marginRight: 4 }} />
               {recipe.prepMinutes} Min.
-              {recipe.nutritionLabels && recipe.nutritionLabels.length > 0
-                ? ` · ${recipe.nutritionLabels.join(' · ')}`
-                : recipe.tags.length > 0
-                  ? ` · ${recipe.tags.slice(0, 2).join(' · ')}`
-                  : ''}
             </p>
           </div>
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -470,27 +465,29 @@ export function DishDetailSheet({
             </div>
           )}
 
-          <div className="segment-group" role="tablist" aria-label="Ansicht wählen">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'plan'}
-              className={`segment-btn ${viewMode === 'plan' ? 'active' : ''}`}
-              onClick={() => setViewMode('plan')}
-            >
-              Einplanen &amp; Übersicht
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'cook'}
-              className={`segment-btn ${viewMode === 'cook' ? 'active' : ''}`}
-              onClick={() => setViewMode('cook')}
-            >
-              <ChefHat size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-              Kochen{recipe.steps.length > 0 ? ` (${recipe.steps.length})` : ''}
-            </button>
-          </div>
+          {viewMode === 'plan' && (
+            <div className="segment-group" role="tablist" aria-label="Ansicht wählen">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={true}
+                className="segment-btn active"
+                onClick={() => setViewMode('plan')}
+              >
+                Einplanen &amp; Übersicht
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={false}
+                className="segment-btn"
+                onClick={() => setViewMode('cook')}
+              >
+                <ChefHat size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                Kochen{recipe.steps.length > 0 ? ` (${recipe.steps.length})` : ''}
+              </button>
+            </div>
+          )}
 
           {viewMode === 'plan' && (
             <>
@@ -860,7 +857,7 @@ export function DishDetailSheet({
                     {wakeLockActive && (
                       <span className="store-wake-pill" title="Display bleibt beim Kochen an">
                         <Sun size={12} />
-                        <span>Display an</span>
+                        <span className="hide-xs">Display an</span>
                       </span>
                     )}
                     {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (
@@ -879,6 +876,14 @@ export function DishDetailSheet({
                         </span>
                       </a>
                     )}
+                    <button
+                      type="button"
+                      className="cook-source-pill"
+                      onClick={() => setViewMode('plan')}
+                      title="Zur Rezept-Übersicht & Einplanung wechseln"
+                    >
+                      <span>Übersicht</span>
+                    </button>
                   </div>
                 </div>
 
@@ -968,13 +973,28 @@ export function DishDetailSheet({
                           Für dieses Rezept sind noch keine Zutaten hinterlegt — schau direkt im
                           verlinkten Original-Rezept nach oder ergänze sie.
                         </p>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => onEditRecipe(recipe)}
-                        >
-                          <Pencil size={13} /> Zutaten ergänzen
-                        </button>
+                        <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+                          {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (
+                            <a
+                              href={recipe.sourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn btn-primary btn-sm"
+                            >
+                              <ExternalLink size={13} />{' '}
+                              {detectSocialRecipeSource(recipe.sourceUrl) === 'instagram'
+                                ? 'Auf Instagram ansehen'
+                                : 'Original-Rezept öffnen'}
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => onEditRecipe(recipe)}
+                          >
+                            <Pencil size={13} /> Zutaten ergänzen
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       <div className="cook-prep-list">
@@ -1021,35 +1041,6 @@ export function DishDetailSheet({
                       </div>
                     )}
 
-                    {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (
-                      <a
-                        href={recipe.sourceUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`source-link-cta ${
-                          detectSocialRecipeSource(recipe.sourceUrl) === 'instagram' ? 'instagram' : ''
-                        }`}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                          <ExternalLink size={16} style={{ flexShrink: 0 }} />
-                          <span style={{ fontWeight: 700 }}>
-                            {detectSocialRecipeSource(recipe.sourceUrl) === 'instagram'
-                              ? 'Rezept auf Instagram ansehen'
-                              : 'Original-Rezept öffnen'}
-                          </span>
-                        </span>
-                        <span className="source-link-host">
-                          {(() => {
-                            try {
-                              return new URL(recipe.sourceUrl).hostname.replace(/^www\./, '')
-                            } catch {
-                              return 'Link'
-                            }
-                          })()}
-                        </span>
-                      </a>
-                    )}
-
                     {totalSteps > 0 && (
                       <button
                         type="button"
@@ -1093,24 +1084,44 @@ export function DishDetailSheet({
                       </div>
                     ) : (
                       <>
-                        {/* Progress + Fokus / Alle Schritte Switch */}
+                        {/* Single Clean Toolbar: Step Dots (in Fokus) or Progress (in Alle) + Fokus/Alle Switch */}
                         <div className="cook-steps-toolbar">
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div className="cook-progress-label">
-                              <strong>
-                                {cookStepLayout === 'focus'
-                                  ? `Schritt ${safeStepIdx + 1} von ${totalSteps}`
-                                  : `${doneSteps.length} von ${totalSteps} erledigt`}
-                              </strong>
-                              <span>{stepProgressPct} %</span>
+                          {cookStepLayout === 'focus' ? (
+                            <div className="cook-step-dots" aria-label="Schritte">
+                              {recipe.steps.map((_, idx) => {
+                                const isDone = doneSteps.includes(idx)
+                                const isCurrent = idx === safeStepIdx
+                                return (
+                                  <button
+                                    key={`dot-${idx}`}
+                                    type="button"
+                                    className={`cook-step-dot ${isCurrent ? 'current' : ''} ${
+                                      isDone ? 'done' : ''
+                                    }`}
+                                    onClick={() => setActiveStepIdx(idx)}
+                                    aria-label={`Zu Schritt ${idx + 1}`}
+                                  >
+                                    {isDone ? <Check size={12} /> : idx + 1}
+                                  </button>
+                                )
+                              })}
                             </div>
-                            <div className="cook-progress-track" aria-hidden="true">
-                              <div
-                                className="cook-progress-fill"
-                                style={{ width: `${stepProgressPct}%` }}
-                              />
+                          ) : (
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div className="cook-progress-label">
+                                <strong>
+                                  {doneSteps.length} von {totalSteps} erledigt
+                                </strong>
+                                <span>{stepProgressPct} %</span>
+                              </div>
+                              <div className="cook-progress-track" aria-hidden="true">
+                                <div
+                                  className="cook-progress-fill"
+                                  style={{ width: `${stepProgressPct}%` }}
+                                />
+                              </div>
                             </div>
-                          </div>
+                          )}
                           <div className="cook-layout-switch" role="group" aria-label="Darstellung">
                             <button
                               type="button"
@@ -1133,45 +1144,24 @@ export function DishDetailSheet({
 
                         {cookStepLayout === 'focus' ? (
                           /* Modern Single-Step Focus Card */
-                          <>
-                            <div className="cook-step-dots" aria-label="Schritte">
-                              {recipe.steps.map((_, idx) => {
-                                const isDone = doneSteps.includes(idx)
-                                const isCurrent = idx === safeStepIdx
-                                return (
-                                  <button
-                                    key={`dot-${idx}`}
-                                    type="button"
-                                    className={`cook-step-dot ${isCurrent ? 'current' : ''} ${
-                                      isDone ? 'done' : ''
-                                    }`}
-                                    onClick={() => setActiveStepIdx(idx)}
-                                    aria-label={`Zu Schritt ${idx + 1}`}
-                                  >
-                                    {isDone ? <Check size={12} /> : idx + 1}
-                                  </button>
-                                )
-                              })}
-                            </div>
-
-                            <div className="cook-focus-card">
-                              <div className="cook-focus-head">
-                                <span className="cook-focus-badge">
-                                  Schritt {safeStepIdx + 1} / {totalSteps}
+                          <div className="cook-focus-card">
+                            <div className="cook-focus-head">
+                              <span className="cook-focus-badge">
+                                Schritt {safeStepIdx + 1} / {totalSteps}
+                              </span>
+                              <button
+                                type="button"
+                                className={`cook-focus-check-btn ${
+                                  doneSteps.includes(safeStepIdx) ? 'done' : ''
+                                }`}
+                                onClick={() => toggleStep(safeStepIdx)}
+                              >
+                                <Check size={13} />
+                                <span>
+                                  {doneSteps.includes(safeStepIdx) ? 'Erledigt' : 'Abhaken'}
                                 </span>
-                                <button
-                                  type="button"
-                                  className={`cook-focus-check-btn ${
-                                    doneSteps.includes(safeStepIdx) ? 'done' : ''
-                                  }`}
-                                  onClick={() => toggleStep(safeStepIdx)}
-                                >
-                                  <Check size={13} />
-                                  <span>
-                                    {doneSteps.includes(safeStepIdx) ? 'Erledigt' : 'Abhaken'}
-                                  </span>
-                                </button>
-                              </div>
+                              </button>
+                            </div>
 
                               <p className="cook-focus-text">{activeStepText}</p>
 
@@ -1252,7 +1242,6 @@ export function DishDetailSheet({
                                 )}
                               </div>
                             </div>
-                          </>
                         ) : (
                           /* Full Steps Overview with Linked Ingredients & Timers */
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

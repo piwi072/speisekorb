@@ -2299,12 +2299,17 @@ describe('Speisekorb v3.6 — Modern Cooking Studio, Greek Classics & Voice Assi
     expect(inferDishArtId({ title: 'Tsatsiki Dip' })).toBe('salad')
   })
 
-  it('keeps Skyr, Quark, and Joghurt cleanly separated in catalog, basics board, and legacy state migrations', () => {
+  it('keeps Skyr, Quark, and Joghurt cleanly separated and consolidates Griechischer Joghurt into Joghurt', () => {
     const catalogNames = GROCERY_CATALOG.map((c) => c.name)
     expect(catalogNames).toContain('Joghurt')
     expect(catalogNames).toContain('Quark')
     expect(catalogNames).toContain('Skyr')
     expect(catalogNames).not.toContain('Quark / Skyr')
+    expect(catalogNames).not.toContain('Griechischer Joghurt')
+
+    // Searching / resolving "Griechischer Joghurt" cleanly resolves to Joghurt
+    const joghurtEntry = GROCERY_CATALOG.find((c) => c.name === 'Joghurt')!
+    expect(joghurtEntry.keywords).toContain('griechischer joghurt')
 
     const basicNames = WEEKLY_BASICS_BOARD.map((b) => b.name)
     expect(basicNames).toContain('Joghurt')
@@ -2315,14 +2320,14 @@ describe('Speisekorb v3.6 — Modern Cooking Studio, Greek Classics & Voice Assi
     const legacy = createInitialState('KORB-SKYR01')
     const legacyWithCombined = {
       ...legacy,
-      pantry: { ...legacy.pantry, fridgeKeys: ['milch', 'quark-skyr'] },
+      pantry: { ...legacy.pantry, fridgeKeys: ['milch', 'quark-skyr', 'griechischer-joghurt'] },
       weeklyBasics: [
         { id: 'basic-joghurt', name: 'Joghurt', amount: 1, unit: 'Becher' as const, category: 'dairy' as const, store: 'supermarket' as const, icon: '🥣' },
         { id: 'basic-quark', name: 'Quark / Skyr', amount: 1, unit: 'Becher' as const, category: 'dairy' as const, store: 'supermarket' as const, icon: '🥣' },
       ],
     }
     const migrated = migrateAppState(legacyWithCombined)!
-    expect(migrated.pantry.fridgeKeys).toEqual(['milch', 'quark', 'skyr'])
+    expect(migrated.pantry.fridgeKeys).toEqual(['milch', 'quark', 'skyr', 'joghurt'])
     expect(migrated.weeklyBasics.map((b) => b.name)).toEqual(['Joghurt', 'Quark', 'Skyr'])
   })
 })

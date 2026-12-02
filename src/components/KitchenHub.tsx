@@ -33,7 +33,6 @@ import {
   type DetectedKitchenItem,
 } from '../utils/kitchenMatcher'
 import { loadGeminiApiKey } from '../utils/sync'
-import { getRecentlyBoughtItems } from '../utils/tracker'
 import { DishCover } from './DishCover'
 import { ItemIcon } from './ItemIcon'
 import { ModalSheet } from './ModalSheet'
@@ -134,18 +133,13 @@ export function KitchenHub({
     [openShoppingItems]
   )
 
-  const recentBoughtItems = useMemo(
-    () => getRecentlyBoughtItems(purchaseHistory, openShoppingItems, pantry, { maxAgeDays: 7 }),
-    [purchaseHistory, openShoppingItems, pantry]
-  )
-
   const freshGroups = useMemo(() => {
     const fresh = GROCERY_CATALOG.filter((c) => c.isFresh)
     return [
       { id: 'gemuese', title: '🥬 Gemüse & Kräuter', items: fresh.filter((i) => i.fridgeGroup === 'gemuese') },
       { id: 'obst', title: '🍎 Obst', items: fresh.filter((i) => i.fridgeGroup === 'obst') },
       { id: 'kuehlung', title: '🧀 Kühlregal & Milchprodukte', items: fresh.filter((i) => i.fridgeGroup === 'kuehlung') },
-      { id: 'protein', title: '💪 Proteine (Fleisch, Fisch, Eier, Quark, Skyr)', items: fresh.filter((i) => i.fridgeGroup === 'protein') },
+      { id: 'protein', title: '💪 Proteine', items: fresh.filter((i) => i.fridgeGroup === 'protein') },
     ]
   }, [])
 
@@ -411,21 +405,21 @@ export function KitchenHub({
           className={`segment-btn ${subTab === 'cook' ? 'active' : ''}`}
           onClick={() => setSubTab('cook')}
         >
-          🍳 Ideen
+          Ideen
         </button>
         <button
           type="button"
           className={`segment-btn ${subTab === 'fridge' ? 'active' : ''}`}
           onClick={() => setSubTab('fridge')}
         >
-          🥬 Vorrat ({pantry.fridgeKeys.length})
+          Vorrat ({pantry.fridgeKeys.length})
         </button>
         <button
           type="button"
           className={`segment-btn ${subTab === 'drawer' ? 'active' : ''}`}
           onClick={() => setSubTab('drawer')}
         >
-          🧂 Gewürze ({pantry.dryStapleKeys.length})
+          Gewürze ({pantry.dryStapleKeys.length})
         </button>
       </div>
 
@@ -654,36 +648,6 @@ export function KitchenHub({
               </button>
             ))}
           </div>
-
-          {recentBoughtItems.length > 0 && (
-            <div className="recent-kitchen-card" style={{ marginBottom: 14 }}>
-              <div className="recent-kitchen-head">
-                <span className="recent-kitchen-title">
-                  <ShoppingBasket size={14} color="var(--sage)" />
-                  <span>Zuletzt gekauft · fließt direkt ein</span>
-                </span>
-                <span className="section-count">{recentBoughtItems.length}</span>
-              </div>
-              <div className="recent-strip">
-                {recentBoughtItems.slice(0, 10).map((item) => (
-                  <span
-                    key={item.normalizedKey}
-                    className={`recent-kitchen-pill ${item.source === 'cart' ? 'from-cart' : ''}`}
-                  >
-                    <ItemIcon name={item.itemName} fallback={item.icon} size={16} />
-                    <span>{item.itemName}</span>
-                    <span className="recent-kitchen-age">
-                      {item.source === 'cart'
-                        ? 'Im Wagen'
-                        : item.daysAgo < 1
-                          ? 'Heute'
-                          : `vor ${Math.round(item.daysAgo)} T.`}
-                    </span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
 
           {dynamicIdea && (
             <div className="match-card dynamic-idea" style={{ marginBottom: 16 }}>

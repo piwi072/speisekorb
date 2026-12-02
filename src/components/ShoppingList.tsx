@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  TrendingUp,
   WifiOff,
   X,
 } from 'lucide-react'
@@ -58,6 +59,7 @@ import { createId } from '../utils/id'
 import {
   CATALOG_SEARCH_INDEX,
   formatAmount,
+  formatEuro,
   formatShoppingItemMetaLines,
   inferItemMeta,
   keepUnitsTogether,
@@ -101,7 +103,7 @@ import {
   type BasicModalState,
   type CollectionModalState,
 } from './ShoppingModals'
-import { ShoppingPlanningPanels } from './ShoppingPlanningPanels'
+import { ShoppingInsightsModal, ShoppingPlanningPanels } from './ShoppingPlanningPanels'
 
 interface ShoppingListProps {
   items: ShoppingItem[]
@@ -292,6 +294,7 @@ export function ShoppingList({
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [loyaltyOpen, setLoyaltyOpen] = useState(false)
   const [pingOpen, setPingOpen] = useState(false)
+  const [insightsOpen, setInsightsOpen] = useState(false)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const [dismissedPingIds, setDismissedPingIds] = useState<string[]>(() => loadDismissedPingIds())
   const [listModalState, setListModalState] = useState<{
@@ -303,6 +306,13 @@ export function ShoppingList({
   const [justAddedKey, setJustAddedKey] = useState<string | null>(null)
   const [isListening, setIsListening] = useState(false)
   const [mountNowMs] = useState(() => Date.now())
+
+  const weekSpend = useMemo(() => {
+    const sevenDaysAgo = mountNowMs - 7 * 24 * 60 * 60 * 1000
+    return spendHistory
+      .filter((s) => new Date(s.date).getTime() >= sevenDaysAgo)
+      .reduce((acc, s) => acc + s.amount, 0)
+  }, [spendHistory, mountNowMs])
 
   const justAddedTimerRef = useRef<number | null>(null)
   const quickInputRef = useRef<HTMLInputElement | null>(null)
@@ -377,6 +387,7 @@ export function ShoppingList({
       catalogOpen ||
       loyaltyOpen ||
       pingOpen ||
+      insightsOpen ||
       moreMenuOpen ||
       listModalState.open
   )
@@ -389,6 +400,7 @@ export function ShoppingList({
     else if (catalogOpen) setCatalogOpen(false)
     else if (loyaltyOpen) setLoyaltyOpen(false)
     else if (pingOpen) setPingOpen(false)
+    else if (insightsOpen) setInsightsOpen(false)
     else if (moreMenuOpen) setMoreMenuOpen(false)
     else if (shareOpen) setShareOpen(false)
     else if (aisleModalOpen) setAisleModalOpen(false)
@@ -1625,12 +1637,6 @@ export function ShoppingList({
                         }
                       }}
                     >
-                      {item.addedBy && item.isManual && (
-                        <span className="tile-member-badge" title={`Von ${item.addedBy}`}>
-                          {item.addedBy.slice(0, 2).toUpperCase()}
-                        </span>
-                      )}
-
                       <button
                         type="button"
                         className="tile-edit-btn tile-remove-btn"
@@ -1940,9 +1946,6 @@ export function ShoppingList({
               basicCollections={basicCollections}
               customItems={customItems}
               purchaseHistory={purchaseHistory}
-              spendHistory={spendHistory}
-              budgetEnabled={budgetEnabled}
-              weeklyBudget={weeklyBudget}
               pantry={pantry}
               onTriggerAddItem={triggerAddItem}
               onDeleteCustomItem={onDeleteCustomItem}
@@ -1950,8 +1953,6 @@ export function ShoppingList({
               onDeleteBasicItem={onDeleteBasicItem}
               onAddEntireCollection={onAddEntireCollection}
               onDeleteCollection={onDeleteCollection}
-              onUpdateBudget={onUpdateBudget}
-              onResetTrackerHistory={onResetTrackerHistory}
               onOpenBasicModal={setBasicModal}
               onOpenCollectionModal={setColModal}
             />
@@ -2140,6 +2141,29 @@ export function ShoppingList({
                 <span className="more-menu-text">
                   <strong>Abteilungs-Reihenfolge anpassen</strong>
                   <span>Deinen persönlichen Laufweg im Supermarkt festlegen</span>
+                </span>
+              </button>
+            )}
+
+            {!resolvedActiveListId && (
+              <button
+                type="button"
+                className="more-menu-row"
+                onClick={() => {
+                  setMoreMenuOpen(false)
+                  setInsightsOpen(true)
+                }}
+              >
+                <span className="more-menu-icon">
+                  <TrendingUp size={18} />
+                </span>
+                <span className="more-menu-text">
+                  <strong>Ausgaben &amp; Alltags-Verbrauch</strong>
+                  <span>
+                    {weekSpend > 0
+                      ? `Letzte 7 Tage: ${formatEuro(weekSpend)} · Budget & Verbrauch`
+                      : 'Wochenbudget & wiederkehrende Einkäufe ansehen'}
+                  </span>
                 </span>
               </button>
             )}
@@ -2333,6 +2357,18 @@ export function ShoppingList({
             onNotifyToast('Sortierung gespeichert')
           }}
           onClose={() => setAisleModalOpen(false)}
+        />
+      )}
+
+      {insightsOpen && (
+        <ShoppingInsightsModal
+          purchaseHistory={purchaseHistory}
+          spendHistory={spendHistory}
+          budgetEnabled={budgetEnabled}
+          weeklyBudget={weeklyBudget}
+          onUpdateBudget={onUpdateBudget}
+          onResetTrackerHistory={onResetTrackerHistory}
+          onClose={() => setInsightsOpen(false)}
         />
       )}
     </section>

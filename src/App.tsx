@@ -21,7 +21,7 @@ import {
   getActiveReminderNow,
   isReminderDismissedToday,
 } from './utils/notifications'
-import { getJoinParamsFromUrl, loadActiveTab, saveActiveTab } from './utils/sync'
+import { getJoinParamsFromUrl, saveActiveTab } from './utils/sync'
 
 const DishDetailSheet = lazy(() =>
   import('./components/DishDetailSheet').then((m) => ({ default: m.DishDetailSheet }))
@@ -53,7 +53,7 @@ function resolveInitialTab(): TabId {
   ) {
     return tabParam
   }
-  return loadActiveTab() ?? 'dishes'
+  return 'shopping'
 }
 
 export function App() {
@@ -68,7 +68,7 @@ export function App() {
 
   const [lastMainTab, setLastMainTab] = useState<MainTabId>(() => {
     const initial = resolveInitialTab()
-    return initial !== 'household' ? initial : 'dishes'
+    return initial !== 'household' ? initial : 'shopping'
   })
 
   useEffect(() => {
@@ -216,8 +216,8 @@ export function App() {
           <button
             type="button"
             className="brand brand-btn"
-            onClick={() => switchMainTab('dishes')}
-            aria-label="Speisekorb Startseite"
+            onClick={() => switchMainTab('shopping')}
+            aria-label="Speisekorb Einkaufsliste"
           >
             <img src="./icon-192.png" alt="" className="brand-logo" />
             <span className="brand-name">Speisekorb</span>
@@ -226,11 +226,14 @@ export function App() {
           <nav className="desktop-nav" aria-label="Hauptnavigation">
             <button
               type="button"
-              className={`desktop-nav-btn ${activeTab === 'dishes' ? 'active' : ''}`}
-              onClick={() => switchMainTab('dishes')}
+              className={`desktop-nav-btn ${activeTab === 'shopping' ? 'active' : ''}`}
+              onClick={() => switchMainTab('shopping')}
             >
-              <UtensilsCrossed size={16} />
-              Gerichte
+              <ShoppingBasket size={16} />
+              Einkaufen
+              {openShoppingCount > 0 && (
+                <span className="nav-badge-inline">{openShoppingCount}</span>
+              )}
             </button>
             <button
               type="button"
@@ -242,22 +245,19 @@ export function App() {
             </button>
             <button
               type="button"
+              className={`desktop-nav-btn ${activeTab === 'dishes' ? 'active' : ''}`}
+              onClick={() => switchMainTab('dishes')}
+            >
+              <UtensilsCrossed size={16} />
+              Gerichte
+            </button>
+            <button
+              type="button"
               className={`desktop-nav-btn ${activeTab === 'kitchen' ? 'active' : ''}`}
               onClick={() => switchMainTab('kitchen')}
             >
               <Refrigerator size={16} />
               Küche
-            </button>
-            <button
-              type="button"
-              className={`desktop-nav-btn ${activeTab === 'shopping' ? 'active' : ''}`}
-              onClick={() => switchMainTab('shopping')}
-            >
-              <ShoppingBasket size={16} />
-              Einkaufen
-              {openShoppingCount > 0 && (
-                <span className="nav-badge-inline">{openShoppingCount}</span>
-              )}
             </button>
           </nav>
 
@@ -468,15 +468,16 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile 4-Tab Bottom Navigation (Haushalt moved to Top-Right Profile Tap!) */}
+      {/* Mobile 4-Tab Bottom Navigation: Einkaufen (Start) -> Plan -> Gerichte -> Küche */}
       <nav className="bottom-nav" aria-label="Mobile Navigation">
         <button
           type="button"
-          className={`bottom-nav-btn ${activeTab === 'dishes' ? 'active' : ''}`}
-          onClick={() => switchMainTab('dishes')}
+          className={`bottom-nav-btn ${activeTab === 'shopping' ? 'active' : ''}`}
+          onClick={() => switchMainTab('shopping')}
         >
-          <UtensilsCrossed size={20} />
-          <span>Gerichte</span>
+          <ShoppingBasket size={20} />
+          <span>Einkaufen</span>
+          {openShoppingCount > 0 && <span className="nav-badge">{openShoppingCount}</span>}
         </button>
         <button
           type="button"
@@ -488,20 +489,19 @@ export function App() {
         </button>
         <button
           type="button"
+          className={`bottom-nav-btn ${activeTab === 'dishes' ? 'active' : ''}`}
+          onClick={() => switchMainTab('dishes')}
+        >
+          <UtensilsCrossed size={20} />
+          <span>Gerichte</span>
+        </button>
+        <button
+          type="button"
           className={`bottom-nav-btn ${activeTab === 'kitchen' ? 'active' : ''}`}
           onClick={() => switchMainTab('kitchen')}
         >
           <Refrigerator size={20} />
           <span>Küche</span>
-        </button>
-        <button
-          type="button"
-          className={`bottom-nav-btn ${activeTab === 'shopping' ? 'active' : ''}`}
-          onClick={() => switchMainTab('shopping')}
-        >
-          <ShoppingBasket size={20} />
-          <span>Einkaufen</span>
-          {openShoppingCount > 0 && <span className="nav-badge">{openShoppingCount}</span>}
         </button>
       </nav>
 

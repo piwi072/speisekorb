@@ -2,15 +2,11 @@ import { useMemo, useState } from 'react'
 import {
   Bookmark,
   Check,
-  ChevronDown,
-  ChevronUp,
-  History,
   Pencil,
   Plus,
   RefreshCw,
   Sparkles,
   Trash2,
-  TrendingUp,
   X,
 } from 'lucide-react'
 import type {
@@ -35,6 +31,7 @@ import {
   getWeeklyBasicsRecommendations,
 } from '../utils/tracker'
 import { ItemIcon } from './ItemIcon'
+import { ModalSheet } from './ModalSheet'
 import type { BasicModalState, CollectionModalState } from './ShoppingModals'
 
 interface ShoppingPlanningPanelsProps {
@@ -44,9 +41,6 @@ interface ShoppingPlanningPanelsProps {
   basicCollections: BasicCollection[]
   customItems: CustomItemTemplate[]
   purchaseHistory: PurchaseRecord[]
-  spendHistory: SpendRecord[]
-  budgetEnabled: boolean
-  weeklyBudget: number
   pantry: PantryInventory
   onTriggerAddItem: (payload: {
     name: string
@@ -63,8 +57,6 @@ interface ShoppingPlanningPanelsProps {
   onDeleteBasicItem: (id: string) => void
   onAddEntireCollection: (collectionId: string) => void
   onDeleteCollection: (id: string) => void
-  onUpdateBudget: (patch: { budgetEnabled?: boolean; weeklyBudget?: number }) => void
-  onResetTrackerHistory: (loadDemo: boolean) => void
   onOpenBasicModal: (modal: BasicModalState) => void
   onOpenCollectionModal: (modal: CollectionModalState) => void
 }
@@ -76,9 +68,6 @@ export function ShoppingPlanningPanels({
   basicCollections,
   customItems,
   purchaseHistory,
-  spendHistory,
-  budgetEnabled,
-  weeklyBudget,
   pantry,
   onTriggerAddItem,
   onDeleteCustomItem,
@@ -86,48 +75,58 @@ export function ShoppingPlanningPanels({
   onDeleteBasicItem,
   onAddEntireCollection,
   onDeleteCollection,
-  onUpdateBudget,
-  onResetTrackerHistory,
   onOpenBasicModal,
   onOpenCollectionModal,
 }: ShoppingPlanningPanelsProps) {
   const [editBasicsMode, setEditBasicsMode] = useState(false)
   const [editCustomMode, setEditCustomMode] = useState(false)
   const [showCollections, setShowCollections] = useState(false)
-  const [insightsOpen, setInsightsOpen] = useState(false)
   const [dismissedCurationKeys, setDismissedCurationKeys] = useState<string[]>([])
-  const [nowMs] = useState(() => Date.now())
 
   const smartSuggestions = useMemo(
     () => getSmartRestockSuggestions(purchaseHistory, items, pantry),
     [purchaseHistory, items, pantry]
   )
 
-  const recentQuickItems = useMemo(() => {
+  const frequentQuickItems = useMemo(() => {
     const excluded = new Set<string>([
       ...smartSuggestions.slice(0, 6).map((s) => s.normalizedKey),
       ...customItems.map((c) => c.id),
       ...weeklyBasics.map((b) => normalizeKey(b.name)),
     ])
-    return getRecentUniquePurchases(purchaseHistory, items, 10, excluded)
+    const recent = getRecentUniquePurchases(purchaseHistory, items, 8, excluded)
+    const combined: Array<{
+      normalizedKey: string
+      itemName: string
+      icon: string
+      category: CategoryId
+      unit?: Unit
+    }> = []
+    const seen = new Set<string>()
+    for (const s of smartSuggestions.slice(0, 5)) {
+      if (seen.has(s.normalizedKey)) continue
+      seen.add(s.normalizedKey)
+      combined.push({
+        normalizedKey: s.normalizedKey,
+        itemName: s.itemName,
+        icon: s.icon,
+        category: s.category,
+      })
+    }
+    for (const rec of recent) {
+      if (combined.length >= 8) break
+      if (seen.has(rec.normalizedKey)) continue
+      seen.add(rec.normalizedKey)
+      combined.push({
+        normalizedKey: rec.normalizedKey,
+        itemName: rec.itemName,
+        icon: rec.icon,
+        category: rec.category,
+        unit: rec.unit,
+      })
+    }
+    return combined
   }, [purchaseHistory, items, smartSuggestions, customItems, weeklyBasics])
-
-  const stapleInsights = useMemo(
-    () => computeConsumptionInsights(purchaseHistory, { onlyStaples: true }).slice(0, 8),
-    [purchaseHistory]
-  )
-
-  const weekSpend = useMemo(() => {
-    const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000
-    return spendHistory
-      .filter((s) => new Date(s.date).getTime() >= sevenDaysAgo)
-      .reduce((acc, s) => acc + s.amount, 0)
-  }, [spendHistory, nowMs])
-
-  const recentSpendTotal = useMemo(
-    () => spendHistory.slice(0, 4).reduce((s, r) => s + r.amount, 0),
-    [spendHistory]
-  )
 
   const basicsCuration = useMemo(() => {
     const raw = getWeeklyBasicsRecommendations(purchaseHistory, weeklyBasics)
@@ -141,7 +140,7 @@ export function ShoppingPlanningPanels({
 
   return (
     <>
-      {/* 3. MEINE SACHEN, FÄLLIG & ZULETZT PILLS */}
+      {/* 3. MEINE SACHEN & OFT GEKAUFT */}
       {customItems.length > 0 && (
         <div className="my-items-card">
           <div className="my-items-head">
@@ -203,58 +202,29 @@ export function ShoppingPlanningPanels({
         </div>
       )}
 
-      {smartSuggestions.length > 0 && (
+      {frequentQuickItems.length > 0 && (
         <div className="recent-strip-wrap" style={{ marginTop: 10 }}>
-          <span className="recent-strip-label" style={{ color: 'var(--ochre)' }}>
-            <Sparkles size={13} />
-            Fällig:
-          </span>
-          <div className="recent-strip">
-            {smartSuggestions.slice(0, 6).map((s) => (
-              <button
-                key={s.normalizedKey}
-                type="button"
-                className="recent-quick-pill"
-                onClick={() =>
-                  onTriggerAddItem({
-                    name: s.itemName,
-                    category: s.category,
-                    sourceType: 'staple',
-                  })
-                }
-              >
-                <ItemIcon name={s.itemName} fallback={s.icon} size={16} />
-                <span>{s.itemName}</span>
-                <Plus size={12} />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {recentQuickItems.length > 0 && (
-        <div className="recent-strip-wrap">
           <span className="recent-strip-label">
-            <History size={13} />
-            Zuletzt:
+            <Sparkles size={13} color="var(--ochre)" />
+            Oft gekauft:
           </span>
           <div className="recent-strip">
-            {recentQuickItems.map((rec) => (
+            {frequentQuickItems.map((entry) => (
               <button
-                key={rec.normalizedKey}
+                key={entry.normalizedKey}
                 type="button"
                 className="recent-quick-pill"
                 onClick={() =>
                   onTriggerAddItem({
-                    name: rec.itemName,
-                    unit: rec.unit,
-                    category: rec.category,
+                    name: entry.itemName,
+                    unit: entry.unit,
+                    category: entry.category,
                     sourceType: 'staple',
                   })
                 }
               >
-                <ItemIcon name={rec.itemName} fallback={rec.icon} size={16} />
-                <span>{rec.itemName}</span>
+                <ItemIcon name={entry.itemName} fallback={entry.icon} size={16} />
+                <span>{entry.itemName}</span>
                 <Plus size={12} />
               </button>
             ))}
@@ -550,152 +520,193 @@ export function ShoppingPlanningPanels({
         </div>
       )}
 
-      {/* 5. QUIET COLLAPSIBLE AUSGABEN & ALLTAGS-VERBRAUCH PANEL */}
-      <div className="surface-card" style={{ marginTop: 8 }}>
+    </>
+  )
+}
+
+interface ShoppingInsightsModalProps {
+  purchaseHistory: PurchaseRecord[]
+  spendHistory: SpendRecord[]
+  budgetEnabled: boolean
+  weeklyBudget: number
+  onUpdateBudget: (patch: { budgetEnabled?: boolean; weeklyBudget?: number }) => void
+  onResetTrackerHistory: (loadDemo: boolean) => void
+  onClose: () => void
+}
+
+export function ShoppingInsightsModal({
+  purchaseHistory,
+  spendHistory,
+  budgetEnabled,
+  weeklyBudget,
+  onUpdateBudget,
+  onResetTrackerHistory,
+  onClose,
+}: ShoppingInsightsModalProps) {
+  const [nowMs] = useState(() => Date.now())
+
+  const stapleInsights = useMemo(
+    () => computeConsumptionInsights(purchaseHistory, { onlyStaples: true }).slice(0, 8),
+    [purchaseHistory]
+  )
+
+  const weekSpend = useMemo(() => {
+    const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000
+    return spendHistory
+      .filter((s) => new Date(s.date).getTime() >= sevenDaysAgo)
+      .reduce((acc, s) => acc + s.amount, 0)
+  }, [spendHistory, nowMs])
+
+  const recentSpendTotal = useMemo(
+    () => spendHistory.slice(0, 4).reduce((s, r) => s + r.amount, 0),
+    [spendHistory]
+  )
+
+  return (
+    <ModalSheet onClose={onClose} ariaLabelledBy="insights-modal-title">
+      <div className="modal-header">
+        <div>
+          <h2 id="insights-modal-title" className="modal-title">
+            Ausgaben &amp; Alltags-Verbrauch
+          </h2>
+          {weekSpend > 0 && (
+            <p className="modal-subtitle">Letzte 7 Tage: {formatEuro(weekSpend)}</p>
+          )}
+        </div>
         <button
           type="button"
-          className="admin-accordion-btn"
-          onClick={() => setInsightsOpen((v) => !v)}
+          className="btn btn-secondary btn-icon"
+          onClick={onClose}
+          aria-label="Schließen"
         >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <TrendingUp size={17} color="var(--terracotta)" />
-            <span>Ausgaben &amp; Alltags-Verbrauch</span>
-            {weekSpend > 0 && (
-              <span className="tier-tag" style={{ fontWeight: 700 }}>
-                7 Tage: {formatEuro(weekSpend)}
-              </span>
-            )}
-          </span>
-          {insightsOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+          <X size={18} />
         </button>
-
-        {insightsOpen && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 14 }}>
-            <div className="admin-box">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                <label
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '0.88rem',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={budgetEnabled}
-                    onChange={(e) => onUpdateBudget({ budgetEnabled: e.target.checked })}
-                    style={{ width: 17, height: 17, accentColor: 'var(--terracotta)' }}
-                  />
-                  Wochenbudget verfolgen
-                </label>
-
-                {budgetEnabled && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>
-                      {formatEuro(weekSpend)} /
-                    </span>
-                    <input
-                      type="number"
-                      min={10}
-                      max={600}
-                      step={5}
-                      className="text-input"
-                      style={{ width: 80, padding: '6px 8px', textAlign: 'right' }}
-                      value={weeklyBudget}
-                      onChange={(e) =>
-                        onUpdateBudget({ weeklyBudget: Math.max(10, Number(e.target.value) || 80) })
-                      }
-                    />
-                    <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>€</span>
-                  </div>
-                )}
-              </div>
-
-              {budgetEnabled && (
-                <div className="budget-track">
-                  <div
-                    className={`budget-fill ${
-                      weekSpend > weeklyBudget
-                        ? 'over'
-                        : weekSpend > weeklyBudget * 0.85
-                          ? 'warn'
-                          : ''
-                    }`}
-                    style={{
-                      width: `${Math.min(100, Math.round((weekSpend / Math.max(1, weeklyBudget)) * 100))}%`,
-                    }}
-                  />
-                </div>
-              )}
-
-              {spendHistory.length > 0 ? (
-                <p className="muted-note">
-                  Letzte {Math.min(4, spendHistory.length)} Einkäufe zusammen:{' '}
-                  <strong>{formatEuro(recentSpendTotal)}</strong>
-                </p>
-              ) : (
-                <p className="muted-note">
-                  Beim Abschließen eines Einkaufs kannst du optional den Kassenbon-Betrag eintragen.
-                </p>
-              )}
-            </div>
-
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <strong style={{ fontSize: '0.88rem' }}>
-                  Wöchentlicher Alltags-Verbrauch (ohne Rezepte)
-                </strong>
-                {purchaseHistory.length === 0 ? (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => onResetTrackerHistory(true)}
-                  >
-                    <RefreshCw size={13} /> Vorschau
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => onResetTrackerHistory(false)}
-                  >
-                    <Trash2 size={13} /> Zurücksetzen
-                  </button>
-                )}
-              </div>
-
-              {stapleInsights.length === 0 ? (
-                <p className="muted-note">
-                  Nach 2–3 abgeschlossenen Einkäufen siehst du hier automatisch euren Schnitt pro Woche (z. B. Milch, Eier, Frischkäse).
-                </p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {stapleInsights.map((ins) => (
-                    <div key={ins.normalizedKey} className="insight-row">
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                        <ItemIcon name={ins.itemName} fallback={ins.icon} size={20} />
-                        <span>{ins.itemName}</span>
-                      </span>
-                      <span
-                        style={{
-                          fontSize: '0.78rem',
-                          fontWeight: 700,
-                          color: ins.status === 'overdue' ? 'var(--terracotta)' : 'var(--ink-secondary)',
-                        }}
-                      >
-                        Ø {formatPerWeek(ins.perWeek)} · vor {Math.round(ins.daysSinceLast)} T.
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
       </div>
-    </>
+
+      <div className="modal-body" style={{ gap: 14 }}>
+        <div className="admin-box">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                cursor: 'pointer',
+                fontWeight: 700,
+                fontSize: '0.88rem',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={budgetEnabled}
+                onChange={(e) => onUpdateBudget({ budgetEnabled: e.target.checked })}
+                style={{ width: 17, height: 17, accentColor: 'var(--terracotta)' }}
+              />
+              Wochenbudget verfolgen
+            </label>
+
+            {budgetEnabled && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>
+                  {formatEuro(weekSpend)} /
+                </span>
+                <input
+                  type="number"
+                  min={10}
+                  max={600}
+                  step={5}
+                  className="text-input"
+                  style={{ width: 80, padding: '6px 8px', textAlign: 'right' }}
+                  value={weeklyBudget}
+                  onChange={(e) =>
+                    onUpdateBudget({ weeklyBudget: Math.max(10, Number(e.target.value) || 80) })
+                  }
+                />
+                <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>€</span>
+              </div>
+            )}
+          </div>
+
+          {budgetEnabled && (
+            <div className="budget-track">
+              <div
+                className={`budget-fill ${
+                  weekSpend > weeklyBudget
+                    ? 'over'
+                    : weekSpend > weeklyBudget * 0.85
+                      ? 'warn'
+                      : ''
+                }`}
+                style={{
+                  width: `${Math.min(100, Math.round((weekSpend / Math.max(1, weeklyBudget)) * 100))}%`,
+                }}
+              />
+            </div>
+          )}
+
+          {spendHistory.length > 0 ? (
+            <p className="muted-note">
+              Letzte {Math.min(4, spendHistory.length)} Einkäufe zusammen:{' '}
+              <strong>{formatEuro(recentSpendTotal)}</strong>
+            </p>
+          ) : (
+            <p className="muted-note">
+              Beim Abschließen eines Einkaufs kannst du optional den Kassenbon-Betrag eintragen.
+            </p>
+          )}
+        </div>
+
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <strong style={{ fontSize: '0.88rem' }}>
+              Wöchentlicher Alltags-Verbrauch (ohne Rezepte)
+            </strong>
+            {purchaseHistory.length === 0 ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onResetTrackerHistory(true)}
+              >
+                <RefreshCw size={13} /> Vorschau
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => onResetTrackerHistory(false)}
+              >
+                <Trash2 size={13} /> Zurücksetzen
+              </button>
+            )}
+          </div>
+
+          {stapleInsights.length === 0 ? (
+            <p className="muted-note">
+              Nach 2–3 abgeschlossenen Einkäufen siehst du hier automatisch euren Schnitt pro Woche (z. B. Milch, Eier, Frischkäse).
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {stapleInsights.map((ins) => (
+                <div key={ins.normalizedKey} className="insight-row">
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+                    <ItemIcon name={ins.itemName} fallback={ins.icon} size={20} />
+                    <span>{ins.itemName}</span>
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      color: ins.status === 'overdue' ? 'var(--terracotta)' : 'var(--ink-secondary)',
+                    }}
+                  >
+                    Ø {formatPerWeek(ins.perWeek)} · vor {Math.round(ins.daysSinceLast)} T.
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </ModalSheet>
   )
 }

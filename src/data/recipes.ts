@@ -1619,7 +1619,7 @@ export const STARTER_RECIPES: Recipe[] = [
     tags: ['Salat', 'Vegetarisch', 'Griechisch', 'Schnell'],
     sourceUrl: 'https://emmikochteinfach.de/griechisches-tsatsiki/',
     ingredients: [
-      { name: 'Griechischer Joghurt', amount: 500, unit: 'g', category: 'dairy', note: '10 % Fett' },
+      { name: 'Joghurt', amount: 500, unit: 'g', category: 'dairy', note: 'griechisch, 10 % Fett' },
       { name: 'Gurke', amount: 1, unit: 'Stk', category: 'produce', note: 'entkernt & geraspelt' },
       { name: 'Knoblauch', amount: 3, unit: 'Stk', category: 'produce' },
       { name: 'Dill', amount: 1, unit: 'Bund', category: 'produce', note: 'frisch, fein gehackt' },

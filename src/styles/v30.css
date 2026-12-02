@@ -2220,6 +2220,7 @@
   font-size: 0.76rem;
   font-weight: 700;
   text-decoration: none;
+  cursor: pointer;
   transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 
@@ -2296,6 +2297,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 .cook-progress-label {
