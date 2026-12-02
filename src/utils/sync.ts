@@ -273,6 +273,17 @@ export function loadTheme(): 'light' | 'dark' {
   } catch {
     // ignore
   }
+  try {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+    ) {
+      return 'dark'
+    }
+  } catch {
+    // ignore
+  }
   return 'light'
 }
 
@@ -302,8 +313,9 @@ export function saveGeminiApiKey(key: string): void {
 }
 
 export function getSupabaseConfig(): SupabaseConfig | null {
-  const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
-  const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
+  const env = (import.meta as { env?: Record<string, string | undefined> }).env
+  const envUrl = env?.VITE_SUPABASE_URL
+  const envKey = env?.VITE_SUPABASE_ANON_KEY
   if (envUrl && envKey) {
     return { url: envUrl.trim(), anonKey: envKey.trim(), source: 'env' }
   }
@@ -447,8 +459,8 @@ export class HouseholdSyncClient {
   private client: SupabaseClient | null = null
   private channel: RealtimeChannel | null = null
   private activeCode: string | null = null
-  private pushTimer: number | null = null
-  private reconnectTimer: number | null = null
+  private pushTimer: ReturnType<typeof setTimeout> | null = null
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectAttempt = 0
   private syncInFlight = false
   private needsResync = false
@@ -461,6 +473,11 @@ export class HouseholdSyncClient {
   private getLocalStateRef: (() => AppState) | null = null
   private onMergedUpdateRef: ((merged: AppState) => void) | null = null
   private onStatusRef: ((status: SyncStatus, error?: string, pending?: boolean) => void) | null = null
+  private readonly clientFactory?: (cfg: SupabaseConfig) => Promise<SupabaseClient>
+
+  constructor(clientFactory?: (cfg: SupabaseConfig) => Promise<SupabaseClient>) {
+    this.clientFactory = clientFactory
+  }
 
   private notifyStatus(status: SyncStatus, error?: string): void {
     this.onStatusRef?.(status, error, this.pendingPush)
@@ -468,7 +485,7 @@ export class HouseholdSyncClient {
 
   private clearReconnectTimer(): void {
     if (this.reconnectTimer !== null) {
-      window.clearTimeout(this.reconnectTimer)
+      globalThis.clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
     }
   }
@@ -481,7 +498,7 @@ export class HouseholdSyncClient {
 
     const delay = computeReconnectDelayMs(this.reconnectAttempt)
     this.reconnectAttempt = Math.min(this.reconnectAttempt + 1, 6)
-    this.reconnectTimer = window.setTimeout(() => {
+    this.reconnectTimer = globalThis.setTimeout(() => {
       this.reconnectTimer = null
       if (this.disposed) return
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
@@ -703,35 +720,42 @@ export class HouseholdSyncClient {
       typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'connecting'
     )
 
-    void import('@supabase/supabase-js')
-      .then(async ({ createClient }) => {
+    const resolveClient = this.clientFactory
+      ? this.clientFactory(cfg)
+      : import('@supabase/supabase-js').then(({ createClient }) =>
+          createClient(cfg.url, cfg.anonKey, {
+            auth: { persistSession: false },
+            global: { fetch: createTimedFetch(SYNC_FETCH_TIMEOUT_MS) },
+          })
+        )
+
+    void resolveClient
+      .then(async (client) => {
         if (this.disposed) return
-        const client = createClient(cfg.url, cfg.anonKey, {
-          auth: { persistSession: false },
-          global: { fetch: createTimedFetch(SYNC_FETCH_TIMEOUT_MS) },
-        })
         this.client = client
 
         // Attach wake/network listeners unconditionally so opening the app offline in a supermarket
         // automatically recovers & flushes offline check-offs the moment reception returns!
-        const handleWake = () => {
-          if (this.disposed || document.visibilityState === 'hidden') return
-          this.reconnectAttempt = 0
-          this.clearReconnectTimer()
-          void this.syncNow()
-        }
-        const handleOffline = () => {
-          if (this.disposed) return
-          this.clearReconnectTimer()
-          this.notifyStatus('offline')
-        }
-        window.addEventListener('online', handleWake)
-        window.addEventListener('offline', handleOffline)
-        document.addEventListener('visibilitychange', handleWake)
-        this.cleanupListeners = () => {
-          window.removeEventListener('online', handleWake)
-          window.removeEventListener('offline', handleOffline)
-          document.removeEventListener('visibilitychange', handleWake)
+        if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+          const handleWake = () => {
+            if (this.disposed || document.visibilityState === 'hidden') return
+            this.reconnectAttempt = 0
+            this.clearReconnectTimer()
+            void this.syncNow()
+          }
+          const handleOffline = () => {
+            if (this.disposed) return
+            this.clearReconnectTimer()
+            this.notifyStatus('offline')
+          }
+          window.addEventListener('online', handleWake)
+          window.addEventListener('offline', handleOffline)
+          document.addEventListener('visibilitychange', handleWake)
+          this.cleanupListeners = () => {
+            window.removeEventListener('online', handleWake)
+            window.removeEventListener('offline', handleOffline)
+            document.removeEventListener('visibilitychange', handleWake)
+          }
         }
 
         // Initial pull + convergence write-back (if offline right now, stays ready for reconnect)
@@ -758,7 +782,7 @@ export class HouseholdSyncClient {
   private async runPushLoop(): Promise<boolean> {
     if (this.pushInFlight || this.disposed) return false
     this.pushInFlight = true
-    let lastSuccess = true
+    let lastSuccess = false
 
     try {
       while (this.queuedPush && !this.disposed) {
@@ -766,6 +790,7 @@ export class HouseholdSyncClient {
           this.pendingPush = true
           this.notifyStatus('offline')
           this.scheduleReconnect()
+          lastSuccess = false
           return false
         }
 
@@ -817,13 +842,14 @@ export class HouseholdSyncClient {
           })
           lastSuccess = true
         } else {
-          // Keep latest state queued for reconnect retry
+          // Keep latest state queued for backoff reconnect retry (never tight-loop in finally!)
           if (!this.queuedPush) {
             this.queuedPush = { state, actorName: actor }
           }
           this.pendingPush = true
           this.notifyStatus('offline')
           this.scheduleReconnect()
+          lastSuccess = false
           return false
         }
       }
@@ -835,7 +861,7 @@ export class HouseholdSyncClient {
       return lastSuccess
     } finally {
       this.pushInFlight = false
-      if (this.queuedPush && !this.disposed && this.pushTimer === null) {
+      if (lastSuccess && this.queuedPush && !this.disposed && this.pushTimer === null) {
         if (typeof navigator === 'undefined' || navigator.onLine !== false) {
           void this.runPushLoop()
         }
@@ -854,7 +880,7 @@ export class HouseholdSyncClient {
     this.pendingPush = true
     this.queuedPush = { state, actorName: actorName ?? 'Haushalt' }
     if (this.pushTimer !== null) {
-      window.clearTimeout(this.pushTimer)
+      globalThis.clearTimeout(this.pushTimer)
       this.pushTimer = null
     }
 
@@ -864,7 +890,7 @@ export class HouseholdSyncClient {
       return
     }
 
-    this.pushTimer = window.setTimeout(() => {
+    this.pushTimer = globalThis.setTimeout(() => {
       this.pushTimer = null
       void this.runPushLoop()
     }, 320)
@@ -885,7 +911,7 @@ export class HouseholdSyncClient {
     this.pendingPush = true
     this.queuedPush = { state, actorName: actorName ?? 'Haushalt' }
     if (this.pushTimer !== null) {
-      window.clearTimeout(this.pushTimer)
+      globalThis.clearTimeout(this.pushTimer)
       this.pushTimer = null
     }
 
@@ -912,7 +938,7 @@ export class HouseholdSyncClient {
       this.cleanupListeners = null
     }
     if (this.pushTimer !== null) {
-      window.clearTimeout(this.pushTimer)
+      globalThis.clearTimeout(this.pushTimer)
       this.pushTimer = null
     }
     if (this.channel && this.client) {

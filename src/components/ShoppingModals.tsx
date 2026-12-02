@@ -8,7 +8,6 @@ import {
   Image as ImageIcon,
   Plus,
   Receipt,
-  Settings2,
   Share2,
   Sparkles,
   Trash2,
@@ -37,6 +36,7 @@ import {
   type ScannedReceiptItem,
 } from '../utils/receipt'
 import { QUICK_ICON_PALETTE } from '../utils/smartItemMeta'
+import { GeminiSetupPrompt } from './GeminiSetupPrompt'
 import { ItemIcon } from './ItemIcon'
 import { ModalSheet } from './ModalSheet'
 
@@ -858,25 +858,18 @@ export function CheckoutModal({
             </div>
 
             {!hasGemini && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <p className="muted-note" style={{ margin: 0 }}>
-                  Für den automatischen Kassenbon-Scan einmal euren kostenlosen Gemini API-Key hinterlegen.
-                </p>
-                {onOpenGeminiSetup && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    style={{ alignSelf: 'flex-start' }}
-                    onClick={() => {
-                      onClose()
-                      onOpenGeminiSetup()
-                    }}
-                  >
-                    <Settings2 size={14} />
-                    <span>KI jetzt einrichten</span>
-                  </button>
-                )}
-              </div>
+              <GeminiSetupPrompt
+                compact
+                description="Für den automatischen Kassenbon-Scan einmal euren kostenlosen Gemini API-Key hinterlegen."
+                onOpenSetup={
+                  onOpenGeminiSetup
+                    ? () => {
+                        onClose()
+                        onOpenGeminiSetup()
+                      }
+                    : undefined
+                }
+              />
             )}
 
             {receiptThumbs.length > 0 && (

@@ -13,16 +13,6 @@
   font-weight: 700;
 }
 
-.planned-banner-card {
-  margin-bottom: 14px;
-  padding: 11px 15px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
 /* 1-Tap Heart Overlay on Dish Cards */
 .dish-fav-overlay {
   position: absolute;
@@ -50,7 +40,7 @@
   background: #ffffff;
 }
 
-/* Quick-Plan & 2-Day Leftover Controls */
+/* Quick-Plan Controls */
 .quick-plan-box {
   background: var(--bg-subtle);
   border-radius: var(--radius-md);
@@ -74,54 +64,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.leftover-toggle-btn {
-  width: 100%;
-  border: 1.5px dashed var(--border-strong);
-  background: var(--bg-surface);
-  color: var(--ink-secondary);
-  border-radius: var(--radius-sm);
-  padding: 8px 11px;
-  font-size: 0.81rem;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  text-align: left;
-  transition: all 0.15s ease;
-}
-
-.leftover-toggle-btn:hover {
-  border-color: var(--sage);
-  color: var(--ink-primary);
-}
-
-.leftover-toggle-btn.active {
-  border-style: solid;
-  border-color: var(--sage);
-  background: var(--sage-soft);
-  color: var(--sage);
-}
-
-.leftover-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 0.7rem;
-  font-weight: 800;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--sage-soft);
-  color: var(--sage);
-  margin-right: 6px;
-  vertical-align: 1px;
-}
-
-.flexible-meal-card.leftover-card {
-  border-style: dashed;
-  border-color: var(--sage);
-  background: var(--bg-subtle);
 }
 
 /* Ingredient Check Rows in Quick-Check & Detail Modals */

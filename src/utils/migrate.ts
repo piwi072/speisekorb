@@ -58,10 +58,16 @@ export function migrateAppState(raw: unknown, depth = 0): AppState | null {
           ? starter.coverEmoji
           : r.coverEmoji
 
+      const upgradedImage =
+        typeof r.image === 'string' && /^\.\/images\/[a-z0-9_-]+\.jpg$/i.test(r.image)
+          ? r.image.replace(/\.jpg$/i, '.webp')
+          : r.image
+
       return [
         r.id,
         {
           ...r,
+          ...(upgradedImage !== undefined ? { image: upgradedImage } : {}),
           tags: cleanedTags,
           ...(baseLabels ? { nutritionLabels: [...baseLabels] } : {}),
           ...(coverEmoji ? { coverEmoji } : {}),

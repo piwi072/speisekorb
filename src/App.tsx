@@ -8,11 +8,9 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react'
-import { DishOverview } from './components/DishOverview'
 import { PlanQuickCheckModal } from './components/PlanQuickCheckModal'
 import type { SharedRecipePayload } from './components/RecipeEditorModal'
 import { ShoppingList } from './components/ShoppingList'
-import { WeekPlanner } from './components/WeekPlanner'
 import { useOverlayBackGuard } from './hooks/useEscapeClose'
 import { useSpeisekorbStore } from './store/useSpeisekorbStore'
 import type { MealSlot, PlannedMeal, Recipe, TabId } from './types'
@@ -26,6 +24,9 @@ import { getJoinParamsFromUrl, resolveInitialTab, saveActiveTab } from './utils/
 const DishDetailSheet = lazy(() =>
   import('./components/DishDetailSheet').then((m) => ({ default: m.DishDetailSheet }))
 )
+const DishOverview = lazy(() =>
+  import('./components/DishOverview').then((m) => ({ default: m.DishOverview }))
+)
 const HouseholdHub = lazy(() =>
   import('./components/HouseholdHub').then((m) => ({ default: m.HouseholdHub }))
 )
@@ -34,6 +35,16 @@ const KitchenHub = lazy(() =>
 )
 const RecipeEditorModal = lazy(() =>
   import('./components/RecipeEditorModal').then((m) => ({ default: m.RecipeEditorModal }))
+)
+const WeekPlanner = lazy(() =>
+  import('./components/WeekPlanner').then((m) => ({ default: m.WeekPlanner }))
+)
+
+const TAB_FALLBACK = (
+  <div className="lazy-loading-fallback" role="status" aria-live="polite">
+    <span className="lazy-loading-spinner" aria-hidden="true" />
+    <span>Lade Ansicht…</span>
+  </div>
 )
 
 type MainTabId = Exclude<TabId, 'household'>
@@ -309,72 +320,76 @@ export function App() {
       {/* Main Content */}
       <main className="app-main">
         {activeTab === 'dishes' && (
-          <DishOverview
-            recipes={store.liveRecipes}
-            plannedMeals={store.livePlannedMeals}
-            pantry={store.state.pantry}
-            purchaseHistory={store.state.purchaseHistory}
-            shoppingItems={store.liveShoppingItems}
-            votes={store.state.votes}
-            members={store.state.household.members}
-            currentMemberId={store.currentMember.id}
-            onOpenDetail={(recipe) => {
-              const existing = store.livePlannedMeals.find(
-                (m) => m.recipeId === recipe.id && !m.cooked
-              )
-              setDetailTarget({ recipe, meal: existing })
-            }}
-            onQuickPlan={(recipe) => setQuickCheckTarget({ recipe })}
-            onChangePlannedServings={store.changePlannedServings}
-            onRemovePlanned={store.removePlannedMeal}
-            onToggleVote={store.toggleVote}
-            onToggleFavorite={store.toggleFavorite}
-            onOpenNewRecipe={() => setEditorTarget({ open: true, recipe: null, shareDraft: null })}
-            onOpenInstagramRecipe={() =>
-              setEditorTarget({
-                open: true,
-                recipe: null,
-                shareDraft: null,
-                initialTab: 'instagram',
-              })
-            }
-          />
+          <Suspense fallback={TAB_FALLBACK}>
+            <DishOverview
+              recipes={store.liveRecipes}
+              plannedMeals={store.livePlannedMeals}
+              pantry={store.state.pantry}
+              purchaseHistory={store.state.purchaseHistory}
+              shoppingItems={store.liveShoppingItems}
+              votes={store.state.votes}
+              members={store.state.household.members}
+              currentMemberId={store.currentMember.id}
+              onOpenDetail={(recipe) => {
+                const existing = store.livePlannedMeals.find(
+                  (m) => m.recipeId === recipe.id && !m.cooked
+                )
+                setDetailTarget({ recipe, meal: existing })
+              }}
+              onQuickPlan={(recipe) => setQuickCheckTarget({ recipe })}
+              onChangePlannedServings={store.changePlannedServings}
+              onRemovePlanned={store.removePlannedMeal}
+              onToggleVote={store.toggleVote}
+              onToggleFavorite={store.toggleFavorite}
+              onOpenNewRecipe={() => setEditorTarget({ open: true, recipe: null, shareDraft: null })}
+              onOpenInstagramRecipe={() =>
+                setEditorTarget({
+                  open: true,
+                  recipe: null,
+                  shareDraft: null,
+                  initialTab: 'instagram',
+                })
+              }
+            />
+          </Suspense>
         )}
 
         {activeTab === 'plan' && (
-          <WeekPlanner
-            householdName={store.state.household.name}
-            settings={store.state.settings}
-            recipes={store.liveRecipes}
-            plannedMeals={store.livePlannedMeals}
-            votes={store.state.votes}
-            weekTemplates={store.liveWeekTemplates}
-            onUpdateSettings={store.updateSettings}
-            onApplyPeopleToAll={store.applyPeopleToAll}
-            onOpenDishDetail={(recipe, meal) => setDetailTarget({ recipe, meal })}
-            onOpenCookMode={(recipe, meal) =>
-              setDetailTarget({ recipe, meal, initialViewMode: 'cook' })
-            }
-            onSelectRecipeForCheck={(recipe, dayIndex, slot, weekKey) =>
-              setQuickCheckTarget({ recipe, dayIndex, slot, weekKey })
-            }
-            onMoveMeal={store.movePlannedMeal}
-            onToggleMealCooked={store.toggleMealCooked}
-            onToggleFavorite={store.toggleFavorite}
-            onUpdateFamilyNote={store.updateRecipeFamilyNote}
-            onChangeMealServings={store.changePlannedServings}
-            onRemoveMeal={store.removePlannedMeal}
-            onAutoFillWeek={store.autoFillWeek}
-            onClearWeek={store.clearWeek}
-            onSaveWeekTemplate={store.saveWeekTemplate}
-            onLoadWeekTemplate={store.loadWeekTemplate}
-            onDeleteWeekTemplate={store.deleteWeekTemplate}
-            onNotifyToast={(msg) => store.showToast(msg)}
-          />
+          <Suspense fallback={TAB_FALLBACK}>
+            <WeekPlanner
+              householdName={store.state.household.name}
+              settings={store.state.settings}
+              recipes={store.liveRecipes}
+              plannedMeals={store.livePlannedMeals}
+              votes={store.state.votes}
+              weekTemplates={store.liveWeekTemplates}
+              onUpdateSettings={store.updateSettings}
+              onApplyPeopleToAll={store.applyPeopleToAll}
+              onOpenDishDetail={(recipe, meal) => setDetailTarget({ recipe, meal })}
+              onOpenCookMode={(recipe, meal) =>
+                setDetailTarget({ recipe, meal, initialViewMode: 'cook' })
+              }
+              onSelectRecipeForCheck={(recipe, dayIndex, slot, weekKey) =>
+                setQuickCheckTarget({ recipe, dayIndex, slot, weekKey })
+              }
+              onMoveMeal={store.movePlannedMeal}
+              onToggleMealCooked={store.toggleMealCooked}
+              onToggleFavorite={store.toggleFavorite}
+              onUpdateFamilyNote={store.updateRecipeFamilyNote}
+              onChangeMealServings={store.changePlannedServings}
+              onRemoveMeal={store.removePlannedMeal}
+              onAutoFillWeek={store.autoFillWeek}
+              onClearWeek={store.clearWeek}
+              onSaveWeekTemplate={store.saveWeekTemplate}
+              onLoadWeekTemplate={store.loadWeekTemplate}
+              onDeleteWeekTemplate={store.deleteWeekTemplate}
+              onNotifyToast={(msg) => store.showToast(msg)}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'kitchen' && (
-          <Suspense fallback={null}>
+          <Suspense fallback={TAB_FALLBACK}>
             <KitchenHub
               pantry={store.state.pantry}
               recipes={store.liveRecipes}
@@ -454,7 +469,7 @@ export function App() {
         )}
 
         {activeTab === 'household' && (
-          <Suspense fallback={null}>
+          <Suspense fallback={TAB_FALLBACK}>
             <HouseholdHub
               state={store.state}
               currentMemberId={store.currentMember.id}

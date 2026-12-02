@@ -10,7 +10,6 @@ import {
   Image as ImageIcon,
   Link2,
   Plus,
-  Settings2,
   Sparkles,
   Trash2,
   Video,
@@ -45,6 +44,7 @@ import { DISH_ART_PRESETS, inferDishArtId, type DishArtId } from '../utils/dishA
 import { uploadRecipePhotoIfPossible } from '../utils/photoStorage'
 import { loadGeminiApiKey } from '../utils/sync'
 import { DishCover } from './DishCover'
+import { GeminiSetupPrompt } from './GeminiSetupPrompt'
 import { ModalSheet } from './ModalSheet'
 
 export interface SharedRecipePayload {
@@ -956,23 +956,11 @@ export function RecipeEditorModal({
                 )}
 
                 {!hasGemini && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <p className="muted-note" style={{ margin: 0 }}>
-                      Für Video- &amp; Screenshot-Umwandlung einmal euren kostenlosen Gemini API-Key
-                      hinterlegen. Direktes Speichern &amp; Caption-Erkennung funktionieren auch ohne Key!
-                    </p>
-                    {onOpenGeminiSetup && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        style={{ alignSelf: 'flex-start' }}
-                        onClick={onOpenGeminiSetup}
-                      >
-                        <Settings2 size={14} />
-                        <span>KI jetzt einrichten</span>
-                      </button>
-                    )}
-                  </div>
+                  <GeminiSetupPrompt
+                    compact
+                    description="Für Video- & Screenshot-Umwandlung einmal euren kostenlosen Gemini API-Key hinterlegen. Direktes Speichern & Caption-Erkennung funktionieren auch ohne Key!"
+                    onOpenSetup={onOpenGeminiSetup}
+                  />
                 )}
               </div>
             </div>
@@ -1074,22 +1062,11 @@ export function RecipeEditorModal({
                 {importLoading ? 'KI liest Foto aus…' : 'Rezept-Foto oder Screenshot wählen'}
               </button>
               {!hasGemini && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <p className="muted-note" style={{ margin: 0 }}>
-                    Für die Fotoerkennung einmal euren kostenlosen Gemini API-Key hinterlegen.
-                  </p>
-                  {onOpenGeminiSetup && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      style={{ alignSelf: 'flex-start' }}
-                      onClick={onOpenGeminiSetup}
-                    >
-                      <Settings2 size={14} />
-                      <span>KI jetzt einrichten</span>
-                    </button>
-                  )}
-                </div>
+                <GeminiSetupPrompt
+                  compact
+                  description="Für die Fotoerkennung einmal euren kostenlosen Gemini API-Key hinterlegen."
+                  onOpenSetup={onOpenGeminiSetup}
+                />
               )}
             </div>
           )}

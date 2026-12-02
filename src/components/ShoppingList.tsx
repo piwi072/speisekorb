@@ -1,29 +1,21 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowUpDown,
   Bell,
-  BookOpen,
   Check,
   CheckCircle2,
   CloudOff,
   CreditCard,
-  LayoutGrid,
   List,
   Mic,
   MicOff,
   MoreHorizontal,
   Pencil,
   Plus,
-  Receipt,
   RefreshCw,
   RotateCcw,
-  Share2,
-  ShoppingBag,
   ShoppingCart,
   SlidersHorizontal,
   Sparkles,
-  Sun,
-  TrendingUp,
   WifiOff,
   X,
 } from 'lucide-react'
@@ -33,6 +25,7 @@ import {
   SUPERMARKETS,
 } from '../data/catalog'
 import { useEscapeClose, useOverlayBackGuard } from '../hooks/useEscapeClose'
+import { useScreenWakeLock } from '../hooks/useScreenWakeLock'
 import type { ReceiptScanCommitPayload } from '../store/stateActions'
 import type {
   ActiveShopper,
@@ -60,7 +53,6 @@ import { createId } from '../utils/id'
 import {
   CATALOG_SEARCH_INDEX,
   formatAmount,
-  formatEuro,
   formatShoppingItemMetaLines,
   inferItemMeta,
   keepUnitsTogether,
@@ -77,7 +69,10 @@ import {
   type SyncStatus,
 } from '../utils/sync'
 import { ItemIcon } from './ItemIcon'
-import { ModalSheet } from './ModalSheet'
+import { ShoppingMoreSheet } from './ShoppingMoreSheet'
+import type { BasicModalState, CollectionModalState } from './ShoppingModals'
+import { ShoppingInsightsModal, ShoppingPlanningPanels } from './ShoppingPlanningPanels'
+import { ShoppingStoreBar, ShoppingStoreDock } from './ShoppingStoreBar'
 
 const CatalogBrowserModal = lazy(() =>
   import('./BringExtrasModals').then((m) => ({ default: m.CatalogBrowserModal }))
@@ -92,19 +87,26 @@ const ItemPhotoPreviewModal = lazy(() =>
   import('./BringExtrasModals').then((m) => ({ default: m.ItemPhotoPreviewModal }))
 )
 const LoyaltyWalletModal = lazy(() =>
-  import('./BringExtrasModals').then((m) => ({ default: m.LoyaltyWalletModal }))
+  import('./LoyaltyWalletModal').then((m) => ({ default: m.LoyaltyWalletModal }))
 )
-import {
-  AisleOrderModal,
-  BasicBoardModal,
-  CheckoutModal,
-  CollectionEditorModal,
-  EditShoppingItemModal,
-  ShareListModal,
-  type BasicModalState,
-  type CollectionModalState,
-} from './ShoppingModals'
-import { ShoppingInsightsModal, ShoppingPlanningPanels } from './ShoppingPlanningPanels'
+const AisleOrderModal = lazy(() =>
+  import('./ShoppingModals').then((m) => ({ default: m.AisleOrderModal }))
+)
+const BasicBoardModal = lazy(() =>
+  import('./ShoppingModals').then((m) => ({ default: m.BasicBoardModal }))
+)
+const CheckoutModal = lazy(() =>
+  import('./ShoppingModals').then((m) => ({ default: m.CheckoutModal }))
+)
+const CollectionEditorModal = lazy(() =>
+  import('./ShoppingModals').then((m) => ({ default: m.CollectionEditorModal }))
+)
+const EditShoppingItemModal = lazy(() =>
+  import('./ShoppingModals').then((m) => ({ default: m.EditShoppingItemModal }))
+)
+const ShareListModal = lazy(() =>
+  import('./ShoppingModals').then((m) => ({ default: m.ShareListModal }))
+)
 
 interface ShoppingListProps {
   items: ShoppingItem[]
@@ -289,7 +291,6 @@ export function ShoppingList({
   )
   const [showQuickAddInStore, setShowQuickAddInStore] = useState(false)
   const [showPlanningInStore, setShowPlanningInStore] = useState(false)
-  const [wakeLockActive, setWakeLockActive] = useState(false)
   const [storeFilter, setStoreFilter] = useState<'all' | StoreType>('all')
   const [editingItem, setEditingItem] = useState<ShoppingItem | null>(null)
   const [photoPreviewItem, setPhotoPreviewItem] = useState<ShoppingItem | null>(null)
@@ -635,46 +636,7 @@ export function ShoppingList({
   }, [viewMode, storeMode])
 
   // Keep phone screen awake in Laden-Modus (automatically re-acquires when unlocking in the aisle)
-  useEffect(() => {
-    if (!storeMode || typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
-      return
-    }
-    let sentinel: WakeLockSentinel | null = null
-    let cancelled = false
-
-    const requestLock = () => {
-      if (cancelled || document.visibilityState === 'hidden') return
-      navigator.wakeLock
-        .request('screen')
-        .then((lock) => {
-          if (cancelled) {
-            void lock.release()
-            return
-          }
-          sentinel = lock
-          setWakeLockActive(true)
-          lock.addEventListener('release', () => {
-            if (!cancelled) setWakeLockActive(false)
-          })
-        })
-        .catch(() => {
-          if (!cancelled) setWakeLockActive(false)
-        })
-    }
-
-    requestLock()
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') requestLock()
-    }
-    document.addEventListener('visibilitychange', onVisibility)
-
-    return () => {
-      cancelled = true
-      setWakeLockActive(false)
-      document.removeEventListener('visibilitychange', onVisibility)
-      if (sentinel) void sentinel.release()
-    }
-  }, [storeMode])
+  const wakeLockActive = useScreenWakeLock(storeMode)
 
   const groupedOpen = useMemo(() => {
     const groups = new Map<CategoryId, ShoppingItem[]>()
@@ -1217,103 +1179,21 @@ export function ShoppingList({
 
       {/* Focused In-Store Bar: Progress, Quick Family Message, Cancel Trip & Aisle Jump */}
       {storeMode && (
-        <div className="store-mode-bar">
-          <div className="store-mode-bar-top">
-            <div className="store-progress-meta">
-              <span className="store-mode-live-dot" aria-hidden="true">
-                <ShoppingBag size={14} />
-              </span>
-              {totalTripItems === 0 ? (
-                <strong>Im Laden</strong>
-              ) : openItems.length === 0 ? (
-                <span className="store-progress-badge done">Alles im Wagen ✓</span>
-              ) : (
-                <strong>
-                  Im Laden · {checkedItems.length} von {totalTripItems} im Wagen
-                </strong>
-              )}
-            </div>
-            <div className="store-mode-pills">
-              {wakeLockActive && (
-                <span className="store-wake-pill" title="Display bleibt im Laden aktiv">
-                  <Sun size={12} />
-                  <span className="hide-xs">Display an</span>
-                </span>
-              )}
-              <button
-                type="button"
-                id="btn-store-mode"
-                className="btn btn-ghost btn-icon"
-                style={{ width: 30, height: 30 }}
-                aria-label="Laden-Modus ausblenden"
-                title="Laden-Modus schließen (Artikel bleiben im Wagen)"
-                onClick={exitStoreMode}
-              >
-                <X size={16} />
-              </button>
-            </div>
-          </div>
-
-          {totalTripItems > 0 && (
-            <div className="store-progress-track" aria-hidden="true">
-              <div className="store-progress-fill" style={{ width: `${cartProgressPct}%` }} />
-            </div>
-          )}
-
-          <div className="store-mode-actions-row">
-            {!activeShopper && (
-              <button
-                type="button"
-                className="store-mode-action-pill"
-                onClick={onToggleShoppingNow}
-                title="Familie per Push informieren, dass du einkaufen bist"
-              >
-                <ShoppingCart size={14} />
-                <span>Bin im Laden</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              id="btn-store-ping"
-              className="store-mode-action-pill"
-              onClick={() => setPingOpen(true)}
-            >
-              <Bell size={14} />
-              <span>Nachricht</span>
-            </button>
-
-            {checkedInListCount > 0 && (
-              <button
-                type="button"
-                id="btn-cancel-shopping"
-                className="store-mode-action-pill danger"
-                onClick={handleCancelShopping}
-                title="Alle Artikel aus dem Wagen zurück auf die Liste legen"
-              >
-                <RotateCcw size={14} />
-                <span>Einkauf abbrechen</span>
-              </button>
-            )}
-          </div>
-
-          {groupedOpen.length > 1 && (
-            <div className="aisle-jump-strip" aria-label="Schnell zum Gang springen">
-              {groupedOpen.map(({ category, items: catItems }) => (
-                <button
-                  key={category.id}
-                  type="button"
-                  className="aisle-jump-pill"
-                  onClick={() => scrollToAisle(category.id)}
-                >
-                  <span>{category.emoji}</span>
-                  <span>{category.shortLabel}</span>
-                  <span className="aisle-jump-count">{catItems.length}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <ShoppingStoreBar
+          totalTripItems={totalTripItems}
+          openCount={openItems.length}
+          checkedCount={checkedItems.length}
+          checkedInListCount={checkedInListCount}
+          cartProgressPct={cartProgressPct}
+          wakeLockActive={wakeLockActive}
+          hasActiveShopper={Boolean(activeShopper)}
+          groupedOpen={groupedOpen}
+          onExitStoreMode={exitStoreMode}
+          onToggleShoppingNow={onToggleShoppingNow}
+          onOpenPing={() => setPingOpen(true)}
+          onCancelShopping={handleCancelShopping}
+          onScrollToAisle={scrollToAisle}
+        />
       )}
 
       {/* Clean Universal Search & Voice Dictation Bar */}
@@ -1768,8 +1648,16 @@ export function ShoppingList({
                   return (
                     <div
                       key={item.id}
+                      role="button"
+                      tabIndex={0}
                       className={`compact-row ${storeMode ? 'store-row' : ''}`}
                       onClick={() => handleToggleWithHaptics(item.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          handleToggleWithHaptics(item.id)
+                        }
+                      }}
                       onPointerDown={(e) => beginLongPress(item, e)}
                       onPointerMove={moveLongPress}
                       onPointerUp={cancelLongPress}
@@ -1777,7 +1665,7 @@ export function ShoppingList({
                       onPointerLeave={cancelLongPress}
                       onContextMenu={(e) => e.preventDefault()}
                     >
-                      <button type="button" className="compact-check" aria-label="Abhaken" />
+                      <span className="compact-check" aria-hidden="true" />
                       {item.photo ? (
                         <button
                           type="button"
@@ -1940,12 +1828,20 @@ export function ShoppingList({
                 return (
                   <div
                     key={item.id}
+                    role="button"
+                    tabIndex={0}
                     className={`compact-row checked ${storeMode ? 'store-row' : ''}`}
                     onClick={() => handleToggleWithHaptics(item.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        handleToggleWithHaptics(item.id)
+                      }
+                    }}
                   >
-                    <button type="button" className="compact-check" aria-label="Wieder öffnen">
+                    <span className="compact-check" aria-hidden="true">
                       <Check size={13} />
-                    </button>
+                    </span>
                     <ItemIcon name={item.name} fallback={item.icon} size={24} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div
@@ -2020,286 +1916,102 @@ export function ShoppingList({
 
       {/* One-Thumb Sticky Bottom Dock in Laden-Modus (3 crystal-clear non-duplicate buttons) */}
       {storeMode && (
-        <div className="store-thumb-dock" role="region" aria-label="Schnellaktionen im Laden">
-          <div className="store-thumb-dock-inner">
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className={`btn btn-sm ${showQuickAddInStore ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => {
-                  setShowQuickAddInStore((v) => {
-                    const next = !v
-                    if (next) {
-                      window.scrollTo({ top: 0, behavior: 'smooth' })
-                      window.setTimeout(() => quickInputRef.current?.focus(), 220)
-                    }
-                    return next
-                  })
-                }}
-              >
-                <Plus size={15} />
-                <span>Artikel</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setLoyaltyOpen(true)}
-                title="Kundenkarte an der Kasse zeigen"
-              >
-                <CreditCard size={15} />
-                <span>Kundenkarte</span>
-              </button>
-            </div>
-
-            {checkedItems.length > 0 ? (
-              <button
-                type="button"
-                id="btn-finish-shopping"
-                className="btn btn-sage btn-sm store-dock-cta"
-                onClick={() => setCheckoutOpen(true)}
-              >
-                <Check size={15} />
-                <span>Fertig ({checkedItems.length})</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setCheckoutOpen(true)}
-                title="Kassenbon fotografieren oder scannen"
-              >
-                <Receipt size={15} />
-                <span>Kassenbon</span>
-              </button>
-            )}
-          </div>
-        </div>
+        <ShoppingStoreDock
+          showQuickAddInStore={showQuickAddInStore}
+          checkedCount={checkedItems.length}
+          onToggleQuickAdd={() => {
+            setShowQuickAddInStore((v) => {
+              const next = !v
+              if (next) {
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+                window.setTimeout(() => quickInputRef.current?.focus(), 220)
+              }
+              return next
+            })
+          }}
+          onOpenLoyalty={() => setLoyaltyOpen(true)}
+          onOpenCheckout={() => setCheckoutOpen(true)}
+        />
       )}
 
       {/* Clean Einkaufs-Optionen Sheet (⋯ Mehr) */}
       {moreMenuOpen && (
-        <ModalSheet onClose={() => setMoreMenuOpen(false)}>
-          <div className="modal-header">
-            <h2 className="modal-title">Einkaufs-Optionen</h2>
-            <button
-              type="button"
-              className="btn btn-secondary btn-icon"
-              onClick={() => setMoreMenuOpen(false)}
-              aria-label="Schließen"
-            >
-              <X size={18} />
-            </button>
-          </div>
-          <div className="modal-body" style={{ gap: 8 }}>
-            <button
-              type="button"
-              className="more-menu-row"
-              onClick={() => {
-                setViewMode((m) => (m === 'tiles' ? 'list' : 'tiles'))
-                setMoreMenuOpen(false)
-              }}
-            >
-              <span className="more-menu-icon">
-                {viewMode === 'tiles' ? <List size={18} /> : <LayoutGrid size={18} />}
-              </span>
-              <span className="more-menu-text">
-                <strong>{viewMode === 'tiles' ? 'Als Liste anzeigen' : 'Als Kacheln anzeigen'}</strong>
-                <span>Aktuell: {viewMode === 'tiles' ? 'Kachelansicht' : 'Listenansicht'}</span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className="more-menu-row"
-              onClick={() => {
-                if (storeMode) {
-                  setStoreModeState('off')
-                  setShowQuickAddInStore(false)
-                  setShowPlanningInStore(false)
-                } else {
-                  setStoreModeState(checkedInListCount > 0 ? 'auto' : 'manual')
-                }
-                setMoreMenuOpen(false)
-              }}
-            >
-              <span className="more-menu-icon">
-                <ShoppingBag size={18} />
-              </span>
-              <span className="more-menu-text">
-                <strong>{storeMode ? 'Laden-Modus beenden' : 'Laden-Modus starten'}</strong>
-                <span>Große Abhak-Zonen, Gang-Sprungleiste &amp; Display bleibt an</span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className="more-menu-row"
-              onClick={() => {
-                setMoreMenuOpen(false)
-                setCatalogOpen(true)
-              }}
-            >
-              <span className="more-menu-icon">
-                <BookOpen size={18} />
-              </span>
-              <span className="more-menu-text">
-                <strong>Katalog durchstöbern</strong>
-                <span>Artikel nach Supermarkt-Abteilungen antippen</span>
-              </span>
-            </button>
-
-            {openItems.length > 0 && (
-              <button
-                type="button"
-                id="btn-share-list"
-                className="more-menu-row"
-                onClick={() => {
-                  setMoreMenuOpen(false)
-                  setShareOpen(true)
-                }}
-              >
-                <span className="more-menu-icon">
-                  <Share2 size={18} />
-                </span>
-                <span className="more-menu-text">
-                  <strong>Liste teilen oder kopieren</strong>
-                  <span>{openItems.length} offene Artikel als Text versenden</span>
-                </span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              className="more-menu-row"
-              onClick={() => {
-                setMoreMenuOpen(false)
-                setListModalState({ open: true, editing: null })
-              }}
-            >
-              <span className="more-menu-icon">
-                <Plus size={18} />
-              </span>
-              <span className="more-menu-text">
-                <strong>Neue Einkaufsliste anlegen</strong>
-                <span>z. B. Baumarkt, Urlaub, Party oder IKEA</span>
-              </span>
-            </button>
-
-            {!resolvedActiveListId && (
-              <button
-                type="button"
-                id="btn-scan-receipt"
-                className="more-menu-row"
-                onClick={() => {
-                  setMoreMenuOpen(false)
-                  setCheckoutOpen(true)
-                }}
-              >
-                <span className="more-menu-icon">
-                  <Receipt size={18} />
-                </span>
-                <span className="more-menu-text">
-                  <strong>Kassenbon scannen</strong>
-                  <span>Bon per KI auslesen, Ausgaben erfassen &amp; Küche aktualisieren</span>
-                </span>
-              </button>
-            )}
-
-            {!resolvedActiveListId && (
-              <button
-                type="button"
-                className="more-menu-row"
-                onClick={() => {
-                  setMoreMenuOpen(false)
-                  setAisleModalOpen(true)
-                }}
-              >
-                <span className="more-menu-icon">
-                  <ArrowUpDown size={18} />
-                </span>
-                <span className="more-menu-text">
-                  <strong>Abteilungs-Reihenfolge anpassen</strong>
-                  <span>Deinen persönlichen Laufweg im Supermarkt festlegen</span>
-                </span>
-              </button>
-            )}
-
-            {!resolvedActiveListId && (
-              <button
-                type="button"
-                className="more-menu-row"
-                onClick={() => {
-                  setMoreMenuOpen(false)
-                  setInsightsOpen(true)
-                }}
-              >
-                <span className="more-menu-icon">
-                  <TrendingUp size={18} />
-                </span>
-                <span className="more-menu-text">
-                  <strong>Ausgaben &amp; Alltags-Verbrauch</strong>
-                  <span>
-                    {weekSpend > 0
-                      ? `Letzte 7 Tage: ${formatEuro(weekSpend)} · Budget & Verbrauch`
-                      : 'Wochenbudget & wiederkehrende Einkäufe ansehen'}
-                  </span>
-                </span>
-              </button>
-            )}
-          </div>
-        </ModalSheet>
-      )}
-
-      {/* Extracted Modals */}
-      {editingItem && (
-        <EditShoppingItemModal
-          item={editingItem}
-          isPinnedBasic={weeklyBasics.some(
-            (b) => normalizeKey(b.name) === editingItem.normalizedKey
-          )}
-          householdCode={householdCode}
-          customLists={customLists}
-          onChange={setEditingItem}
-          onPinToBasics={() => {
-            onSaveBasicItem({
-              id: createId(`basic-${editingItem.normalizedKey}`),
-              name: editingItem.name,
-              amount: editingItem.amount ?? 1,
-              unit: editingItem.unit ?? 'Stk',
-              category: editingItem.category,
-              store: editingItem.store,
-              icon: editingItem.icon,
-              specification: editingItem.specification?.trim() || undefined,
-            })
+        <ShoppingMoreSheet
+          viewMode={viewMode}
+          storeMode={storeMode}
+          openCount={openItems.length}
+          isMainList={!resolvedActiveListId}
+          weekSpend={weekSpend}
+          onToggleViewMode={() => setViewMode((m) => (m === 'tiles' ? 'list' : 'tiles'))}
+          onToggleStoreMode={() => {
+            if (storeMode) {
+              setStoreModeState('off')
+              setShowQuickAddInStore(false)
+              setShowPlanningInStore(false)
+            } else {
+              setStoreModeState(checkedInListCount > 0 ? 'auto' : 'manual')
+            }
           }}
-          onClose={() => {
-            suppressClickUntilRef.current = 0
-            setEditingItem(null)
-          }}
-          onDelete={() => {
-            suppressClickUntilRef.current = 0
-            onDeleteItem(editingItem.id)
-            setEditingItem(null)
-          }}
-          onSave={() => {
-            suppressClickUntilRef.current = 0
-            onUpdateItem(editingItem.id, {
-              amount: editingItem.amount,
-              unit: editingItem.unit,
-              specification: editingItem.specification?.trim() || undefined,
-              urgency: editingItem.urgency,
-              photo: editingItem.photo,
-              listId: editingItem.listId,
-              category: editingItem.category,
-              store: editingItem.store,
-              icon: editingItem.icon,
-            })
-            setEditingItem(null)
-          }}
+          onOpenCatalog={() => setCatalogOpen(true)}
+          onOpenShare={() => setShareOpen(true)}
+          onOpenNewList={() => setListModalState({ open: true, editing: null })}
+          onOpenCheckout={() => setCheckoutOpen(true)}
+          onOpenAisleOrder={() => setAisleModalOpen(true)}
+          onOpenInsights={() => setInsightsOpen(true)}
+          onClose={() => setMoreMenuOpen(false)}
         />
       )}
 
+      {/* Extracted Lazy Modals */}
       <Suspense fallback={null}>
+        {editingItem && (
+          <EditShoppingItemModal
+            item={editingItem}
+            isPinnedBasic={weeklyBasics.some(
+              (b) => normalizeKey(b.name) === editingItem.normalizedKey
+            )}
+            householdCode={householdCode}
+            customLists={customLists}
+            onChange={setEditingItem}
+            onPinToBasics={() => {
+              onSaveBasicItem({
+                id: createId(`basic-${editingItem.normalizedKey}`),
+                name: editingItem.name,
+                amount: editingItem.amount ?? 1,
+                unit: editingItem.unit ?? 'Stk',
+                category: editingItem.category,
+                store: editingItem.store,
+                icon: editingItem.icon,
+                specification: editingItem.specification?.trim() || undefined,
+              })
+            }}
+            onClose={() => {
+              suppressClickUntilRef.current = 0
+              setEditingItem(null)
+            }}
+            onDelete={() => {
+              suppressClickUntilRef.current = 0
+              onDeleteItem(editingItem.id)
+              setEditingItem(null)
+            }}
+            onSave={() => {
+              suppressClickUntilRef.current = 0
+              onUpdateItem(editingItem.id, {
+                amount: editingItem.amount,
+                unit: editingItem.unit,
+                specification: editingItem.specification?.trim() || undefined,
+                urgency: editingItem.urgency,
+                photo: editingItem.photo,
+                listId: editingItem.listId,
+                category: editingItem.category,
+                store: editingItem.store,
+                icon: editingItem.icon,
+              })
+              setEditingItem(null)
+            }}
+          />
+        )}
+
         {photoPreviewItem && (
           <ItemPhotoPreviewModal
             item={photoPreviewItem}
@@ -2355,71 +2067,71 @@ export function ShoppingList({
             onClose={() => setListModalState({ open: false, editing: null })}
           />
         )}
+
+        {basicModal && (
+          <BasicBoardModal
+            modal={basicModal}
+            onChange={setBasicModal}
+            onClose={() => setBasicModal(null)}
+            onSave={handleSaveBasicModal}
+            onDelete={(id) => {
+              onDeleteBasicItem(id)
+              setBasicModal(null)
+            }}
+          />
+        )}
+
+        {checkoutOpen && (
+          <CheckoutModal
+            checkedCount={checkedItems.length}
+            allShoppingItems={listScopedItems}
+            customItems={customItems}
+            geminiApiKey={geminiApiKey}
+            onOpenGeminiSetup={onOpenGeminiSetup}
+            onClose={() => setCheckoutOpen(false)}
+            onConfirm={(spend) => {
+              onCompleteShopping(spend, resolvedActiveListId ?? undefined)
+              setCheckoutOpen(false)
+              exitStoreMode()
+            }}
+            onApplyReceiptScan={(payload) => {
+              onApplyReceiptScan(payload)
+              setCheckoutOpen(false)
+              exitStoreMode()
+            }}
+          />
+        )}
+
+        {colModal && (
+          <CollectionEditorModal
+            modal={colModal}
+            onChange={setColModal}
+            onClose={() => setColModal(null)}
+            onSave={handleSaveCollectionModal}
+          />
+        )}
+
+        {shareOpen && (
+          <ShareListModal
+            openItems={openItems}
+            supermarket={supermarket}
+            customAisleOrder={customAisleOrder}
+            onClose={() => setShareOpen(false)}
+            onNotifyToast={onNotifyToast}
+          />
+        )}
+
+        {aisleModalOpen && (
+          <AisleOrderModal
+            currentOrder={customAisleOrder}
+            onSaveOrder={(order) => {
+              onUpdateCustomAisleOrder(order)
+              onNotifyToast('Sortierung gespeichert')
+            }}
+            onClose={() => setAisleModalOpen(false)}
+          />
+        )}
       </Suspense>
-
-      {basicModal && (
-        <BasicBoardModal
-          modal={basicModal}
-          onChange={setBasicModal}
-          onClose={() => setBasicModal(null)}
-          onSave={handleSaveBasicModal}
-          onDelete={(id) => {
-            onDeleteBasicItem(id)
-            setBasicModal(null)
-          }}
-        />
-      )}
-
-      {checkoutOpen && (
-        <CheckoutModal
-          checkedCount={checkedItems.length}
-          allShoppingItems={listScopedItems}
-          customItems={customItems}
-          geminiApiKey={geminiApiKey}
-          onOpenGeminiSetup={onOpenGeminiSetup}
-          onClose={() => setCheckoutOpen(false)}
-          onConfirm={(spend) => {
-            onCompleteShopping(spend, resolvedActiveListId ?? undefined)
-            setCheckoutOpen(false)
-            exitStoreMode()
-          }}
-          onApplyReceiptScan={(payload) => {
-            onApplyReceiptScan(payload)
-            setCheckoutOpen(false)
-            exitStoreMode()
-          }}
-        />
-      )}
-
-      {colModal && (
-        <CollectionEditorModal
-          modal={colModal}
-          onChange={setColModal}
-          onClose={() => setColModal(null)}
-          onSave={handleSaveCollectionModal}
-        />
-      )}
-
-      {shareOpen && (
-        <ShareListModal
-          openItems={openItems}
-          supermarket={supermarket}
-          customAisleOrder={customAisleOrder}
-          onClose={() => setShareOpen(false)}
-          onNotifyToast={onNotifyToast}
-        />
-      )}
-
-      {aisleModalOpen && (
-        <AisleOrderModal
-          currentOrder={customAisleOrder}
-          onSaveOrder={(order) => {
-            onUpdateCustomAisleOrder(order)
-            onNotifyToast('Sortierung gespeichert')
-          }}
-          onClose={() => setAisleModalOpen(false)}
-        />
-      )}
 
       {insightsOpen && (
         <ShoppingInsightsModal

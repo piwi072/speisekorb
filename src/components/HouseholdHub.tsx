@@ -639,6 +639,7 @@ export function HouseholdHub({
           type="button"
           id="btn-toggle-voice-setup"
           className="admin-accordion-btn"
+          aria-expanded={voiceOpen}
           onClick={() => setVoiceOpen((v) => !v)}
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
