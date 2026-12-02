@@ -267,10 +267,12 @@ function BarcodeSvg({
 
 function LoyaltyPhotoCropper({
   sourceDataUrl,
+  cancelLabel = 'Ohne Zuschnitt',
   onCancel,
   onApply,
 }: {
   sourceDataUrl: string
+  cancelLabel?: string
   onCancel: () => void
   onApply: (croppedDataUrl: string, detectedBarcodeDigits?: string) => void
 }) {
@@ -280,7 +282,11 @@ function LoyaltyPhotoCropper({
   const [natSize, setNatSize] = useState({ w: 1, h: 1 })
   const [detectedBox, setDetectedBox] = useState<DetectedCodeBox | null>(null)
   const [saving, setSaving] = useState(false)
+  const [boxInnerWidth, setBoxInnerWidth] = useState(() =>
+    typeof window !== 'undefined' ? Math.max(200, Math.min(284, window.innerWidth - 76)) : 260
+  )
 
+  const boxRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<{
     startX: number
@@ -291,8 +297,28 @@ function LoyaltyPhotoCropper({
     origZoom?: number
   } | null>(null)
 
-  const viewW = aspect === 'qr' ? 250 : 284
-  const viewH = aspect === 'qr' ? 250 : 128
+  useEffect(() => {
+    const box = boxRef.current
+    if (!box) return
+    const updateWidth = () => {
+      const avail = Math.floor(box.clientWidth - 28)
+      if (avail >= 160) {
+        setBoxInnerWidth(Math.min(284, avail))
+      }
+    }
+    updateWidth()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(updateWidth)
+    ro.observe(box)
+    return () => ro.disconnect()
+  }, [])
+
+  const qrSize = Math.min(240, boxInnerWidth)
+  const barcodeW = Math.min(280, boxInnerWidth)
+  const barcodeH = Math.max(108, Math.round(barcodeW * 0.45))
+
+  const viewW = aspect === 'qr' ? qrSize : barcodeW
+  const viewH = aspect === 'qr' ? qrSize : barcodeH
 
   const baseScale = Math.min(viewW / Math.max(1, natSize.w), viewH / Math.max(1, natSize.h))
   const dispW = natSize.w * baseScale * zoom
@@ -314,8 +340,8 @@ function LoyaltyPhotoCropper({
   }, [])
 
   const applyDetectedFraming = (box: DetectedCodeBox, nw: number, nh: number) => {
-    const targetW = box.kind === 'qr' ? 250 : 284
-    const targetH = box.kind === 'qr' ? 250 : 128
+    const targetW = box.kind === 'qr' ? qrSize : barcodeW
+    const targetH = box.kind === 'qr' ? qrSize : barcodeH
     const framing = computeAutoCropFraming({
       naturalWidth: nw,
       naturalHeight: nh,
@@ -473,143 +499,146 @@ function LoyaltyPhotoCropper({
   }
 
   return (
-    <div className="loyalty-cropper-box" data-no-sheet-drag="true">
-      <div className="loyalty-cropper-head">
-        <span style={{ fontWeight: 700, fontSize: '0.86rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <Crop size={15} color="var(--terracotta)" />
-          QR-Code / Barcode zuschneiden
-        </span>
-        <div className="chip-row" style={{ margin: 0 }}>
-          <button
-            type="button"
-            className={`chip ${aspect === 'qr' ? 'active' : ''}`}
-            style={{ padding: '4px 9px', fontSize: '0.74rem' }}
-            onClick={() => {
-              setAspect('qr')
-              setPan({ x: 0, y: 0 })
-            }}
+    <>
+      <div className="modal-body" style={{ gap: 12 }}>
+        <div ref={boxRef} className="loyalty-cropper-box" data-no-sheet-drag="true">
+          <div className="loyalty-cropper-head">
+            <span style={{ fontWeight: 700, fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Crop size={15} color="var(--terracotta)" />
+              Format
+            </span>
+            <div className="segment-group" style={{ width: 'auto' }}>
+              <button
+                type="button"
+                className={`segment-btn ${aspect === 'qr' ? 'active' : ''}`}
+                style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                onClick={() => {
+                  setAspect('qr')
+                  setPan({ x: 0, y: 0 })
+                }}
+              >
+                QR (1:1)
+              </button>
+              <button
+                type="button"
+                className={`segment-btn ${aspect === 'barcode' ? 'active' : ''}`}
+                style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                onClick={() => {
+                  setAspect('barcode')
+                  setPan({ x: 0, y: 0 })
+                }}
+              >
+                Barcode
+              </button>
+            </div>
+          </div>
+
+          {detectedBox ? (
+            <div className="loyalty-autodetect-pill">
+              <Sparkles size={13} style={{ flexShrink: 0 }} />
+              <span style={{ flex: 1, minWidth: 0 }}>
+                {detectedBox.kind === 'qr' ? 'QR-Code' : 'Barcode'} erkannt
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                onClick={() => applyDetectedFraming(detectedBox, natSize.w, natSize.h)}
+              >
+                Zentrieren
+              </button>
+            </div>
+          ) : (
+            <p className="muted-note" style={{ margin: 0, fontSize: '0.76rem' }}>
+              Code mit dem Finger in die Mitte ziehen und passend heranzoomen.
+            </p>
+          )}
+
+          <div
+            ref={viewportRef}
+            className="loyalty-crop-viewport"
+            data-no-sheet-drag="true"
+            style={{ width: viewW, height: viewH }}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            onTouchCancel={handleEnd}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleEnd}
+            onMouseLeave={handleEnd}
           >
-            QR (1:1)
-          </button>
-          <button
-            type="button"
-            className={`chip ${aspect === 'barcode' ? 'active' : ''}`}
-            style={{ padding: '4px 9px', fontSize: '0.74rem' }}
-            onClick={() => {
-              setAspect('barcode')
-              setPan({ x: 0, y: 0 })
-            }}
-          >
-            Barcode (breit)
-          </button>
+            <img
+              src={sourceDataUrl}
+              alt="Ausschnitt wählen"
+              draggable={false}
+              onLoad={(e) => {
+                const img = e.currentTarget
+                const nw = img.naturalWidth || 1
+                const nh = img.naturalHeight || 1
+                setNatSize({ w: nw, h: nh })
+                // Smart initial zoom fallback before auto-detection finishes
+                const ratio = nh / nw
+                setZoom(ratio > 1.5 ? 2.8 : 1.4)
+                setPan({ x: 0, y: 0 })
+                void detectCodeInImageDataUrl(sourceDataUrl).then((box) => {
+                  if (!box) return
+                  setDetectedBox(box)
+                  applyDetectedFraming(box, nw, nh)
+                })
+              }}
+              style={{
+                position: 'absolute',
+                left: imgLeft,
+                top: imgTop,
+                width: dispW,
+                height: dispH,
+                maxWidth: 'none',
+                userSelect: 'none',
+                pointerEvents: 'none',
+              }}
+            />
+            <div className="loyalty-crop-guide" aria-hidden="true" />
+          </div>
+
+          <div className="loyalty-crop-zoom-row" data-no-sheet-drag="true">
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon"
+              style={{ width: 32, height: 32, flexShrink: 0 }}
+              aria-label="Herauszoomen"
+              onClick={() => updateZoom(zoom - 0.4)}
+            >
+              <Minus size={14} />
+            </button>
+            <ZoomIn size={15} color="var(--ink-muted)" style={{ flexShrink: 0 }} />
+            <input
+              type="range"
+              min={1}
+              max={8}
+              step={0.05}
+              value={zoom}
+              aria-label="Zoom-Faktor"
+              className="loyalty-crop-slider"
+              onChange={(e) => updateZoom(Number(e.target.value))}
+            />
+            <span className="loyalty-crop-zoom-val">{zoom.toFixed(1)}×</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon"
+              style={{ width: 32, height: 32, flexShrink: 0 }}
+              aria-label="Hineinzoomen"
+              onClick={() => updateZoom(zoom + 0.4)}
+            >
+              <Plus size={14} />
+            </button>
+          </div>
         </div>
       </div>
 
-      {detectedBox ? (
-        <div className="loyalty-autodetect-pill">
-          <Sparkles size={13} />
-          <span>
-            {detectedBox.kind === 'qr' ? 'QR-Code' : 'Barcode'} automatisch zentriert — bei Bedarf
-            feinjustieren
-          </span>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            style={{ padding: '2px 7px', fontSize: '0.72rem', marginLeft: 'auto' }}
-            onClick={() => applyDetectedFraming(detectedBox, natSize.w, natSize.h)}
-          >
-            Zentrieren
-          </button>
-        </div>
-      ) : (
-        <p className="muted-note" style={{ margin: 0, fontSize: '0.76rem' }}>
-          Ziehe den Screenshot mit dem Finger in die Mitte und zoome den Code groß in den Rahmen.
-        </p>
-      )}
-
-      <div
-        ref={viewportRef}
-        className="loyalty-crop-viewport"
-        data-no-sheet-drag="true"
-        style={{ width: viewW, height: viewH }}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleEnd}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleEnd}
-        onMouseLeave={handleEnd}
-      >
-        <img
-          src={sourceDataUrl}
-          alt="Ausschnitt wählen"
-          draggable={false}
-          onLoad={(e) => {
-            const img = e.currentTarget
-            const nw = img.naturalWidth || 1
-            const nh = img.naturalHeight || 1
-            setNatSize({ w: nw, h: nh })
-            // Smart initial zoom fallback before auto-detection finishes
-            const ratio = nh / nw
-            setZoom(ratio > 1.5 ? 2.8 : 1.4)
-            setPan({ x: 0, y: 0 })
-            void detectCodeInImageDataUrl(sourceDataUrl).then((box) => {
-              if (!box) return
-              setDetectedBox(box)
-              applyDetectedFraming(box, nw, nh)
-            })
-          }}
-          style={{
-            position: 'absolute',
-            left: imgLeft,
-            top: imgTop,
-            width: dispW,
-            height: dispH,
-            maxWidth: 'none',
-            userSelect: 'none',
-            pointerEvents: 'none',
-          }}
-        />
-        <div className="loyalty-crop-guide" aria-hidden="true" />
-      </div>
-
-      <div className="loyalty-crop-zoom-row" data-no-sheet-drag="true">
-        <button
-          type="button"
-          className="btn btn-secondary btn-icon"
-          style={{ width: 32, height: 32 }}
-          aria-label="Herauszoomen"
-          onClick={() => updateZoom(zoom - 0.4)}
-        >
-          <Minus size={14} />
-        </button>
-        <ZoomIn size={15} color="var(--ink-muted)" />
-        <input
-          type="range"
-          min={1}
-          max={8}
-          step={0.05}
-          value={zoom}
-          aria-label="Zoom-Faktor"
-          className="loyalty-crop-slider"
-          onChange={(e) => updateZoom(Number(e.target.value))}
-        />
-        <span className="loyalty-crop-zoom-val">{zoom.toFixed(1)}×</span>
-        <button
-          type="button"
-          className="btn btn-secondary btn-icon"
-          style={{ width: 32, height: 32 }}
-          aria-label="Hineinzoomen"
-          onClick={() => updateZoom(zoom + 0.4)}
-        >
-          <Plus size={14} />
-        </button>
-      </div>
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>
-          Ohne Zuschnitt
+      <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onCancel}>
+          {cancelLabel}
         </button>
         <button
           type="button"
@@ -618,10 +647,10 @@ function LoyaltyPhotoCropper({
           onClick={handleSaveCrop}
         >
           <Check size={14} />
-          {saving ? 'Schneide zu…' : 'Ausschnitt übernehmen'}
+          {saving ? 'Speichere…' : 'Ausschnitt übernehmen'}
         </button>
       </div>
-    </div>
+    </>
   )
 }
 
@@ -629,15 +658,18 @@ export function LoyaltyWalletModal({
   cards,
   onSaveCard,
   onDeleteCard,
+  onNotifyToast,
   onClose,
 }: {
   cards: LoyaltyCard[]
   onSaveCard: (card: LoyaltyCard) => void
   onDeleteCard: (id: string) => void
+  onNotifyToast?: (msg: string) => void
   onClose: () => void
 }) {
   const [activeCard, setActiveCard] = useState<LoyaltyCard | null>(null)
   const [editingCardId, setEditingCardId] = useState<string | null>(null)
+  const [quickCropMode, setQuickCropMode] = useState(false)
   const [formOpen, setFormOpen] = useState(cards.length === 0)
   const [name, setName] = useState(CARD_PRESETS[0].name)
   const [cardNumber, setCardNumber] = useState('')
@@ -653,6 +685,7 @@ export function LoyaltyWalletModal({
   const openNewForm = () => {
     setActiveCard(null)
     setEditingCardId(null)
+    setQuickCropMode(false)
     setName(CARD_PRESETS[0].name)
     setCardNumber('')
     setColor(CARD_PRESETS[0].color)
@@ -666,6 +699,7 @@ export function LoyaltyWalletModal({
   const openEditForm = (card: LoyaltyCard, startCrop = false) => {
     setActiveCard(null)
     setEditingCardId(card.id)
+    setQuickCropMode(Boolean(startCrop && card.photo))
     setName(card.name)
     setCardNumber(card.cardNumber ?? '')
     setColor(card.color)
@@ -709,44 +743,98 @@ export function LoyaltyWalletModal({
     }
   }
 
-  const handleSubmitCard = (e: React.FormEvent) => {
-    e.preventDefault()
+  const buildCurrentCard = (override?: { photo?: string; cardNumber?: string }): LoyaltyCard | null => {
     const cleanName = name.trim()
-    if (!cleanName || (!cardNumber.trim() && !photo)) return
-    const saved: LoyaltyCard = {
+    const nextPhoto = override && 'photo' in override ? override.photo : photo
+    const nextNumber = (override && 'cardNumber' in override ? override.cardNumber : cardNumber)?.trim() || undefined
+    if (!cleanName || (!nextNumber && !nextPhoto)) return null
+    return {
       id: editingCardId ?? createId('card'),
       name: cleanName,
-      cardNumber: cardNumber.trim() || undefined,
+      cardNumber: nextNumber,
       color,
       emoji,
-      photo,
+      photo: nextPhoto,
       note: note.trim() || undefined,
       updatedAt: new Date().toISOString(),
     }
+  }
+
+  const handleSubmitCard = (e: React.FormEvent) => {
+    e.preventDefault()
+    const saved = buildCurrentCard()
+    if (!saved) return
     onSaveCard(saved)
+    onNotifyToast?.('Karte gespeichert')
     setEditingCardId(null)
+    setQuickCropMode(false)
     setCropSource(null)
     setFormOpen(false)
     setActiveCard(saved)
   }
 
+  const handleApplyCrop = (cropped: string, detectedBarcodeDigits?: string) => {
+    const nextNumber = detectedBarcodeDigits && !cardNumber.trim() ? detectedBarcodeDigits : cardNumber
+    setPhoto(cropped)
+    if (detectedBarcodeDigits && !cardNumber.trim()) {
+      setCardNumber(detectedBarcodeDigits)
+    }
+    setCropSource(null)
+
+    // When editing or quick-cropping an existing card, persist the cropped image immediately!
+    if (editingCardId) {
+      const updated = buildCurrentCard({ photo: cropped, cardNumber: nextNumber })
+      if (updated) {
+        onSaveCard(updated)
+        onNotifyToast?.('Ausschnitt gespeichert')
+        if (quickCropMode) {
+          setQuickCropMode(false)
+          setEditingCardId(null)
+          setFormOpen(false)
+          setActiveCard(updated)
+        }
+      }
+    }
+  }
+
+  const handleCancelCrop = () => {
+    if (quickCropMode && editingCardId) {
+      const existing = cards.find((c) => c.id === editingCardId) ?? null
+      setQuickCropMode(false)
+      setEditingCardId(null)
+      setCropSource(null)
+      setFormOpen(false)
+      setActiveCard(existing)
+      return
+    }
+    // Keep uploaded uncropped photo if cropping a newly picked screenshot; leave existing photo untouched otherwise
+    if (cropSource && cropSource !== photo) {
+      setPhoto(cropSource)
+    }
+    setCropSource(null)
+  }
+
+  const isCropping = Boolean(formOpen && cropSource)
+
   return (
     <ModalSheet onClose={onClose}>
       <div className="modal-header">
         <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <CreditCard size={19} color="var(--terracotta)" />
+          <CreditCard size={19} color="var(--terracotta)" style={{ flexShrink: 0 }} />
           <span>
-            {formOpen
-              ? editingCardId
-                ? 'Karte bearbeiten'
-                : 'Neue Kundenkarte'
-              : `Kundenkarten (${cards.length})`}
+            {isCropping
+              ? 'Ausschnitt wählen'
+              : formOpen
+                ? editingCardId
+                  ? 'Karte bearbeiten'
+                  : 'Neue Kundenkarte'
+                : `Kundenkarten (${cards.length})`}
           </span>
         </h2>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
           {!formOpen && !activeCard && (
             <button type="button" className="btn btn-primary btn-sm" onClick={openNewForm}>
-              <Plus size={14} /> Neue Karte
+              <Plus size={14} /> Neu
             </button>
           )}
           <button type="button" className="btn btn-secondary btn-icon" onClick={onClose} aria-label="Schließen">
@@ -755,100 +843,102 @@ export function LoyaltyWalletModal({
         </div>
       </div>
 
-      <div className="modal-body" style={{ gap: 14 }}>
-        {activeCard ? (
-          <div className="loyalty-register-view">
-            <div className="loyalty-register-banner" style={{ background: activeCard.color }}>
-              <span style={{ fontSize: '1.3rem' }}>{activeCard.emoji}</span>
-              <strong>{activeCard.name}</strong>
-              <span className="loyalty-wake-hint">
-                <Sun size={12} /> Kasse bereit
-              </span>
-            </div>
+      {activeCard ? (
+        <>
+          <div className="modal-body" style={{ gap: 14 }}>
+            <div className="loyalty-register-view">
+              <div className="loyalty-register-banner" style={{ background: activeCard.color }}>
+                <span style={{ fontSize: '1.3rem' }}>{activeCard.emoji}</span>
+                <strong>{activeCard.name}</strong>
+                <span className="loyalty-wake-hint">
+                  <Sun size={12} /> Kasse bereit
+                </span>
+              </div>
 
-            <div className="loyalty-barcode-surface">
-              {activeCard.photo && (
-                <img
-                  src={activeCard.photo}
-                  alt={`${activeCard.name} Code`}
-                  className="loyalty-photo-code"
-                />
-              )}
-              {activeCard.cardNumber && (
-                <>
-                  <BarcodeSvg value={activeCard.cardNumber} allowFormatToggle />
-                  <div className="loyalty-card-digits">
-                    {formatCardNumberGroups(activeCard.cardNumber)}
-                  </div>
-                </>
-              )}
-              {activeCard.note && (
-                <p className="muted-note" style={{ margin: '4px 0 0', textAlign: 'center' }}>
-                  {activeCard.note}
-                </p>
-              )}
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setActiveCard(null)}
-              >
-                Alle Karten
-              </button>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => openEditForm(activeCard)}
-                >
-                  <Pencil size={13} /> Bearbeiten
-                </button>
+              <div className="loyalty-barcode-surface">
                 {activeCard.photo && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => openEditForm(activeCard, true)}
-                  >
-                    <Crop size={13} /> Zuschneiden
-                  </button>
+                  <img
+                    src={activeCard.photo}
+                    alt={`${activeCard.name} Code`}
+                    className="loyalty-photo-code"
+                  />
                 )}
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ color: 'var(--terracotta)' }}
-                  onClick={() => {
-                    onDeleteCard(activeCard.id)
-                    setActiveCard(null)
-                  }}
-                >
-                  <Trash2 size={14} />
-                </button>
+                {activeCard.cardNumber && (
+                  <>
+                    <BarcodeSvg value={activeCard.cardNumber} allowFormatToggle />
+                    <div className="loyalty-card-digits">
+                      {formatCardNumberGroups(activeCard.cardNumber)}
+                    </div>
+                  </>
+                )}
+                {activeCard.note && (
+                  <p className="muted-note" style={{ margin: '4px 0 0', textAlign: 'center' }}>
+                    {activeCard.note}
+                  </p>
+                )}
               </div>
             </div>
           </div>
-        ) : formOpen ? (
-          cropSource ? (
-            <LoyaltyPhotoCropper
-              sourceDataUrl={cropSource}
-              onCancel={() => {
-                setPhoto(cropSource)
-                setCropSource(null)
-              }}
-              onApply={(cropped, detectedBarcodeDigits) => {
-                setPhoto(cropped)
-                if (detectedBarcodeDigits && !cardNumber.trim()) {
-                  setCardNumber(detectedBarcodeDigits)
-                }
-                setCropSource(null)
-              }}
-            />
-          ) : (
-            <form onSubmit={handleSubmitCard} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+
+          <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setActiveCard(null)}
+            >
+              Alle Karten
+            </button>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => openEditForm(activeCard)}
+              >
+                <Pencil size={13} /> Bearbeiten
+              </button>
+              {activeCard.photo && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => openEditForm(activeCard, true)}
+                >
+                  <Crop size={13} /> Zuschnitt
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                style={{ color: 'var(--terracotta)', width: 34, height: 34 }}
+                aria-label="Karte löschen"
+                title="Karte löschen"
+                onClick={() => {
+                  onDeleteCard(activeCard.id)
+                  setActiveCard(null)
+                }}
+              >
+                <Trash2 size={15} />
+              </button>
+            </div>
+          </div>
+        </>
+      ) : isCropping && cropSource ? (
+        <LoyaltyPhotoCropper
+          sourceDataUrl={cropSource}
+          cancelLabel={quickCropMode || cropSource === photo ? 'Abbrechen' : 'Ohne Zuschnitt'}
+          onCancel={handleCancelCrop}
+          onApply={handleApplyCrop}
+        />
+      ) : formOpen ? (
+        <>
+          <div className="modal-body" style={{ gap: 14 }}>
+            <form
+              id="loyalty-card-form"
+              onSubmit={handleSubmitCard}
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
               <div className="form-field">
                 <span className="form-label">Anbieter wählen</span>
-                <div className="chip-row">
+                <div className="chip-row" style={{ marginBottom: 0 }}>
                   {CARD_PRESETS.map((preset) => (
                     <button
                       key={preset.name}
@@ -879,9 +969,7 @@ export function LoyaltyWalletModal({
               </label>
 
               <label className="form-field">
-                <span className="form-label">
-                  Kartennummer (EAN-13 / Code 128 Barcode wird automatisch erzeugt)
-                </span>
+                <span className="form-label">Kartennummer (Barcode wird automatisch erzeugt)</span>
                 <input
                   type="text"
                   className="text-input"
@@ -899,7 +987,7 @@ export function LoyaltyWalletModal({
               )}
 
               <div className="form-field">
-                <span className="form-label">QR-Code oder Barcode-Screenshot (mit Zuschnitt)</span>
+                <span className="form-label">QR-Code oder Barcode-Screenshot</span>
                 <input
                   ref={photoCameraRef}
                   type="file"
@@ -941,11 +1029,13 @@ export function LoyaltyWalletModal({
                       </button>
                       <button
                         type="button"
-                        className="btn btn-ghost btn-sm"
-                        style={{ color: 'var(--terracotta)' }}
+                        className="btn btn-ghost btn-icon"
+                        style={{ color: 'var(--terracotta)', width: 32, height: 32 }}
+                        aria-label="Bild entfernen"
+                        title="Bild entfernen"
                         onClick={() => setPhoto(undefined)}
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={14} />
                       </button>
                     </>
                   )}
@@ -971,49 +1061,56 @@ export function LoyaltyWalletModal({
                   placeholder="z. B. Familienkonto"
                 />
               </label>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                {editingCardId ? (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ color: 'var(--terracotta)' }}
-                    onClick={() => {
-                      onDeleteCard(editingCardId)
-                      setEditingCardId(null)
-                      setFormOpen(false)
-                    }}
-                  >
-                    <Trash2 size={14} /> Löschen
-                  </button>
-                ) : (
-                  <span />
-                )}
-                <div style={{ display: 'flex', gap: 8 }}>
-                  {cards.length > 0 && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        setEditingCardId(null)
-                        setFormOpen(false)
-                      }}
-                    >
-                      Abbrechen
-                    </button>
-                  )}
-                  <button
-                    type="submit"
-                    className="btn btn-primary btn-sm"
-                    disabled={!name.trim() || (!cardNumber.trim() && !photo)}
-                  >
-                    <Check size={14} /> {editingCardId ? 'Änderungen speichern' : 'Karte speichern'}
-                  </button>
-                </div>
-              </div>
             </form>
-          )
-        ) : (
+          </div>
+
+          <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+            <div>
+              {editingCardId && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon"
+                  style={{ color: 'var(--terracotta)' }}
+                  aria-label="Karte löschen"
+                  title="Karte löschen"
+                  onClick={() => {
+                    onDeleteCard(editingCardId)
+                    setEditingCardId(null)
+                    setQuickCropMode(false)
+                    setFormOpen(false)
+                  }}
+                >
+                  <Trash2 size={16} />
+                </button>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {cards.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setEditingCardId(null)
+                    setQuickCropMode(false)
+                    setFormOpen(false)
+                  }}
+                >
+                  Abbrechen
+                </button>
+              )}
+              <button
+                type="submit"
+                form="loyalty-card-form"
+                className="btn btn-primary btn-sm"
+                disabled={!name.trim() || (!cardNumber.trim() && !photo)}
+              >
+                <Check size={14} /> Speichern
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="modal-body" style={{ gap: 14 }}>
           <div className="loyalty-cards-grid">
             {cards.map((card) => (
               <div
@@ -1052,8 +1149,8 @@ export function LoyaltyWalletModal({
               </div>
             ))}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </ModalSheet>
   )
 }

@@ -1675,6 +1675,9 @@
   border-radius: var(--radius-md);
   background: var(--bg-subtle);
   border: 1px solid var(--border-soft);
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .loyalty-cropper-head {
@@ -1688,9 +1691,10 @@
 .loyalty-crop-viewport {
   position: relative;
   margin: 0 auto;
+  max-width: 100%;
   overflow: hidden;
   border-radius: 14px;
-  background: #ffffff;
+  background: #f1efe9;
   border: 2.5px solid var(--terracotta);
   box-shadow: var(--shadow-md);
   touch-action: none;
@@ -1705,7 +1709,7 @@
 .loyalty-crop-guide {
   position: absolute;
   inset: 12px;
-  border: 1.5px dashed rgba(216, 82, 58, 0.55);
+  border: 1.5px dashed rgba(216, 82, 58, 0.65);
   border-radius: 8px;
   pointer-events: none;
 }
@@ -1714,15 +1718,20 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 
 .loyalty-crop-slider {
   flex: 1;
+  min-width: 0;
+  width: 100%;
   accent-color: var(--terracotta);
 }
 
 .loyalty-crop-zoom-val {
   min-width: 34px;
+  flex-shrink: 0;
   text-align: right;
   font-size: 0.78rem;
   font-weight: 700;
@@ -2505,4 +2514,13 @@
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
+}
+
+.receipt-thumb-strip,
+.quick-adjust-chips,
+.aisle-jump-strip,
+.list-switcher-strip,
+.recent-strip {
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
 }

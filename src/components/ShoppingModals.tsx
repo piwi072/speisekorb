@@ -486,22 +486,24 @@ export function BasicBoardModal({
             {modal.editingId && (
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="btn btn-ghost btn-icon"
                 style={{ color: 'var(--terracotta)' }}
+                aria-label="Basic löschen"
+                title="Löschen"
                 onClick={() => onDelete(modal.editingId!)}
               >
-                <Trash2 size={15} /> Löschen
+                <Trash2 size={16} />
               </button>
             )}
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
               Abbrechen
             </button>
             <button
               type="button"
               id="btn-save-basic"
-              className="btn btn-primary"
+              className="btn btn-primary btn-sm"
               disabled={!modal.name.trim()}
               onClick={onSave}
             >

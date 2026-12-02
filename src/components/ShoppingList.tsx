@@ -2262,6 +2262,7 @@ export function ShoppingList({
             cards={loyaltyCards}
             onSaveCard={onSaveLoyaltyCard}
             onDeleteCard={onDeleteLoyaltyCard}
+            onNotifyToast={onNotifyToast}
             onClose={() => setLoyaltyOpen(false)}
           />
         )}

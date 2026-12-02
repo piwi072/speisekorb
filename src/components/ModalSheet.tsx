@@ -33,12 +33,17 @@ export function ModalSheet({
 
     let tracking = false
     let dragging = false
+    let lockAxis: 'none' | 'x' | 'y' = 'none'
+    let inHorizontalStrip = false
     let startX = 0
     let startY = 0
     let startTime = 0
     let currentDy = 0
     let startedOnHandle = false
     let closing = false
+
+    const HORIZONTAL_SCROLL_SELECTOR =
+      '.chip-row, .recent-strip, .receipt-thumb-strip, .store-filter-bar, .calendar-week-strip, .aisle-jump-strip, .cook-step-dots'
 
     const resetVisuals = (animate: boolean) => {
       sheet.style.transition = animate ? 'transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1)' : 'none'
@@ -55,6 +60,13 @@ export function ModalSheet({
       }
     }
 
+    const onBackdropTouchMove = (e: TouchEvent) => {
+      // Never allow dragging the dimmed backdrop to rubber-band or scroll the page underneath
+      if (e.target === backdrop && e.cancelable) {
+        e.preventDefault()
+      }
+    }
+
     const onTouchStart = (e: TouchEvent) => {
       if (closing || e.touches.length !== 1) return
       const target = e.target as HTMLElement | null
@@ -66,6 +78,7 @@ export function ModalSheet({
         target.closest('input[type="range"]') ||
         target.tagName === 'SELECT'
       ) {
+        tracking = false
         return
       }
 
@@ -75,13 +88,14 @@ export function ModalSheet({
       startTime = Date.now()
       currentDy = 0
       dragging = false
+      lockAxis = 'none'
+      inHorizontalStrip = Boolean(target.closest(HORIZONTAL_SCROLL_SELECTOR))
 
       const modalBody = sheet.querySelector('.modal-body') as HTMLElement | null
       const inBody = Boolean(modalBody && modalBody.contains(target))
       startedOnHandle = !inBody || Boolean(target.closest('.sheet-grabber-hit, .modal-header'))
 
-      // Only allow swipe-down when starting on header/grabber OR when body is scrolled to the very top
-      tracking = startedOnHandle || !modalBody || modalBody.scrollTop <= 1
+      tracking = true
     }
 
     const onTouchMove = (e: TouchEvent) => {
@@ -89,20 +103,31 @@ export function ModalSheet({
       const touch = e.touches[0]
       const dx = touch.clientX - startX
       const dy = touch.clientY - startY
+      const modalBody = sheet.querySelector('.modal-body') as HTMLElement | null
+      const bodyScrollable = Boolean(modalBody && modalBody.scrollHeight > modalBody.clientHeight + 2)
 
       if (!dragging) {
-        // Horizontal gesture (e.g. scrolling horizontal chip strips): abort sheet drag
-        if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
-          tracking = false
+        if (lockAxis === 'none' && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+          lockAxis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+        }
+
+        if (lockAxis === 'x') {
+          // Allow intentional horizontal scrolling on chip strips; block sloppy viewport wobble everywhere else
+          if (!inHorizontalStrip && e.cancelable) {
+            e.preventDefault()
+          }
           return
         }
-        // Upward scroll inside body: abort sheet drag
+
+        // Upward drag: allow smooth body scroll only when body actually overflows; otherwise block cheap bounce
         if (dy < -6) {
-          tracking = false
+          if ((!bodyScrollable || startedOnHandle) && e.cancelable) {
+            e.preventDefault()
+          }
           return
         }
+
         if (dy > 8) {
-          const modalBody = sheet.querySelector('.modal-body') as HTMLElement | null
           if (!startedOnHandle && modalBody && modalBody.scrollTop > 1) {
             tracking = false
             return
@@ -137,6 +162,7 @@ export function ModalSheet({
     const finishDrag = () => {
       if (!tracking) return
       tracking = false
+      lockAxis = 'none'
       if (!dragging) return
       dragging = false
 
@@ -158,13 +184,15 @@ export function ModalSheet({
       }
     }
 
-    // Non-passive touchmove is essential to cancel mobile Chrome/Safari pull-to-refresh
+    // Non-passive touchmove is essential to cancel mobile Chrome/Safari rubber-band & pull-to-refresh
+    backdrop?.addEventListener('touchmove', onBackdropTouchMove, { passive: false })
     sheet.addEventListener('touchstart', onTouchStart, { passive: true })
     sheet.addEventListener('touchmove', onTouchMove, { passive: false })
     sheet.addEventListener('touchend', finishDrag, { passive: true })
     sheet.addEventListener('touchcancel', finishDrag, { passive: true })
 
     return () => {
+      backdrop?.removeEventListener('touchmove', onBackdropTouchMove)
       sheet.removeEventListener('touchstart', onTouchStart)
       sheet.removeEventListener('touchmove', onTouchMove)
       sheet.removeEventListener('touchend', finishDrag)
