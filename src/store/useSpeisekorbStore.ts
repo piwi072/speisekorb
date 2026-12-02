@@ -588,7 +588,7 @@ export function useSpeisekorbStore() {
   )
 
   const saveRecipe = useCallback(
-    (recipe: Recipe) => {
+    (recipe: Recipe, options?: { silent?: boolean }) => {
       const now = new Date().toISOString()
       const stamped: Recipe = { ...recipe, deletedAt: undefined, updatedAt: now }
       commit((prev) => {
@@ -605,7 +605,30 @@ export function useSpeisekorbStore() {
         )
         return { ...prev, recipes, shoppingItems }
       })
-      showToast(`„${recipe.title}“ gespeichert!`)
+      if (!options?.silent) {
+        showToast(`„${recipe.title}“ gespeichert!`)
+      }
+    },
+    [commit, showToast]
+  )
+
+  const markRecipeCooked = useCallback(
+    (recipeId: string) => {
+      const now = new Date().toISOString()
+      commit((prev) => ({
+        ...prev,
+        recipes: prev.recipes.map((r) =>
+          r.id === recipeId
+            ? {
+                ...r,
+                cookedCount: (r.cookedCount ?? 0) + 1,
+                lastCookedAt: now,
+                updatedAt: now,
+              }
+            : r
+        ),
+      }))
+      showToast('Guten Appetit! Als gekocht gezählt 🍽️')
     },
     [commit, showToast]
   )
@@ -1496,6 +1519,7 @@ export function useSpeisekorbStore() {
     toggleVote,
     toggleFavorite,
     saveRecipe,
+    markRecipeCooked,
     updateRecipeFamilyNote,
     deleteRecipe,
     updateSettings,

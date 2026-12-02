@@ -173,7 +173,7 @@ export function extractStepTimers(stepText: string): StepTimerSpec[] {
   const seenSeconds = new Set<number>()
 
   const regex =
-    /\b(\d+(?:[.,]\d+)?)(?:\s*(?:[-–bis]+)\s*(\d+(?:[.,]\d+)?))?\s*(stunden?|std\.?|minuten?|min\.?|sekunden?|sek\.?)(?![a-zäöüß])/gi
+    /\b(\d+(?:[.,]\d+)?)(?:\s*(?:[-–—]|\bbis\b)\s*(\d+(?:[.,]\d+)?))?\s*(stunden?|std\.?|minuten?|min\.?|sekunden?|sek\.?)(?![a-zäöüß])/gi
 
   let match: RegExpExecArray | null
   while ((match = regex.exec(stepText)) !== null) {
@@ -206,6 +206,20 @@ export function extractStepTimers(stepText: string): StepTimerSpec[] {
     }
   }
 
+  const idiomaticPatterns: Array<{ pattern: RegExp; label: string; seconds: number }> = [
+    { pattern: /(?:^|[^a-zäöüß])(?:eine\s+)?dreiviertel\s*stunde(?![a-zäöüß])/i, label: '45 Min.', seconds: 45 * 60 },
+    { pattern: /(?:^|[^a-zäöüß])(?:eine\s+)?viertel\s*stunde(?![a-zäöüß])/i, label: '15 Min.', seconds: 15 * 60 },
+    { pattern: /(?:^|[^a-zäöüß])(?:eine\s+|ca\.?\s+)?halbe\s+stunde(?![a-zäöüß])/i, label: '30 Min.', seconds: 30 * 60 },
+    { pattern: /(?:^|[^a-zäöüß])eine\s+stunde(?![a-zäöüß])/i, label: '1 Std.', seconds: 60 * 60 },
+  ]
+  for (const { pattern, label, seconds } of idiomaticPatterns) {
+    if (results.length >= 2) break
+    if (pattern.test(stepText) && !seenSeconds.has(seconds)) {
+      seenSeconds.add(seconds)
+      results.push({ label, seconds })
+    }
+  }
+
   return results.slice(0, 2)
 }
 
@@ -219,8 +233,43 @@ export function formatTimerCountdown(totalSeconds: number): string {
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`
 }
 
+let sharedTimerAudioCtx: AudioContext | null = null
+
+function getOrCreateTimerAudioCtx(): AudioContext | null {
+  if (typeof window === 'undefined') return null
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  if (!AudioCtx) return null
+  if (!sharedTimerAudioCtx || sharedTimerAudioCtx.state === 'closed') {
+    sharedTimerAudioCtx = new AudioCtx()
+  }
+  return sharedTimerAudioCtx
+}
+
 /**
- * Plays a gentle 3-note kitchen chime via Web Audio API (0 KB, works offline) + subtle vibration.
+ * Unlocks Web Audio during a direct user gesture (e.g. tapping a timer button) so
+ * iOS Safari / mobile browsers allow the kitchen chime to play later from setInterval.
+ */
+export function unlockTimerAudio(): void {
+  try {
+    const ctx = getOrCreateTimerAudioCtx()
+    if (!ctx) return
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {})
+    }
+    const buffer = ctx.createBuffer(1, 1, 22050)
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.connect(ctx.destination)
+    source.start(0)
+  } catch {
+    // ignore if audio unavailable
+  }
+}
+
+/**
+ * Plays a gentle 4-note kitchen chime via Web Audio API (0 KB, works offline) + subtle vibration.
  */
 export function playTimerChime(): void {
   try {
@@ -232,33 +281,35 @@ export function playTimerChime(): void {
   }
 
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!AudioCtx) return
-    const ctx = new AudioCtx()
-    const notes = [523.25, 659.25, 783.99, 1046.5] // C5 - E5 - G5 - C6
-    const start = ctx.currentTime
+    const ctx = getOrCreateTimerAudioCtx()
+    if (!ctx) return
 
-    notes.forEach((freq, i) => {
-      const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-      osc.type = 'sine'
-      osc.frequency.setValueAtTime(freq, start + i * 0.16)
+    const triggerNotes = () => {
+      const notes = [523.25, 659.25, 783.99, 1046.5] // C5 - E5 - G5 - C6
+      const start = ctx.currentTime + 0.02
 
-      gain.gain.setValueAtTime(0.001, start + i * 0.16)
-      gain.gain.exponentialRampToValueAtTime(0.22, start + i * 0.16 + 0.03)
-      gain.gain.exponentialRampToValueAtTime(0.0008, start + i * 0.16 + 0.42)
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.type = 'sine'
+        osc.frequency.setValueAtTime(freq, start + i * 0.16)
 
-      osc.connect(gain)
-      gain.connect(ctx.destination)
-      osc.start(start + i * 0.16)
-      osc.stop(start + i * 0.16 + 0.45)
-    })
+        gain.gain.setValueAtTime(0.001, start + i * 0.16)
+        gain.gain.exponentialRampToValueAtTime(0.22, start + i * 0.16 + 0.03)
+        gain.gain.exponentialRampToValueAtTime(0.0008, start + i * 0.16 + 0.42)
 
-    window.setTimeout(() => {
-      void ctx.close().catch(() => {})
-    }, 1500)
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+        osc.start(start + i * 0.16)
+        osc.stop(start + i * 0.16 + 0.45)
+      })
+    }
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(triggerNotes).catch(() => {})
+    } else {
+      triggerNotes()
+    }
   } catch {
     // ignore if audio blocked
   }

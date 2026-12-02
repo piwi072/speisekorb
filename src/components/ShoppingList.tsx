@@ -53,6 +53,7 @@ import type {
   SupermarketId,
   Unit,
 } from '../types'
+import { scoreLoyaltyCardForSupermarket } from '../utils/barcode'
 import { getCompanionSuggestions } from '../utils/companions'
 import { resolveAisleOrder } from '../utils/exportShare'
 import { createId } from '../utils/id'
@@ -111,6 +112,7 @@ interface ShoppingListProps {
   customLists: CustomShoppingList[]
   loyaltyCards: LoyaltyCard[]
   latestPing: HouseholdPing | null
+  householdCode?: string
   supermarket: SupermarketId
   customAisleOrder?: CategoryId[]
   weeklyBasics: BasicBoardItem[]
@@ -165,6 +167,7 @@ interface ShoppingListProps {
   onSendHouseholdPing: (message: string) => void
   onApplyReceiptScan: (payload: ReceiptScanCommitPayload) => void
   onToggleShoppingNow: () => void
+  onOpenGeminiSetup?: () => void
   onNotifyToast: (msg: string) => void
 }
 
@@ -186,7 +189,7 @@ interface BrowserSpeechRecognition {
   interimResults: boolean
   maxAlternatives: number
   onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
-  onerror: (() => void) | null
+  onerror: ((ev?: { error?: string }) => void) | null
   onend: (() => void) | null
   start: () => void
   stop: () => void
@@ -231,6 +234,7 @@ export function ShoppingList({
   customLists,
   loyaltyCards,
   latestPing,
+  householdCode,
   supermarket,
   customAisleOrder,
   weeklyBasics,
@@ -273,6 +277,7 @@ export function ShoppingList({
   onSendHouseholdPing,
   onApplyReceiptScan,
   onToggleShoppingNow,
+  onOpenGeminiSetup,
   onNotifyToast,
 }: ShoppingListProps) {
   const initialPrefs = useMemo(() => loadShoppingUiPrefs(), [])
@@ -305,14 +310,32 @@ export function ShoppingList({
   const [colModal, setColModal] = useState<CollectionModalState | null>(null)
   const [justAddedKey, setJustAddedKey] = useState<string | null>(null)
   const [isListening, setIsListening] = useState(false)
-  const [mountNowMs] = useState(() => Date.now())
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    const refreshNow = () => setNowMs(Date.now())
+    const timer = window.setInterval(refreshNow, 60_000)
+    const onVis = () => {
+      if (document.visibilityState === 'visible') refreshNow()
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [])
+
+  const hasMatchingLoyaltyCard = useMemo(
+    () => loyaltyCards.some((card) => scoreLoyaltyCardForSupermarket(card.name, supermarket) > 0),
+    [loyaltyCards, supermarket]
+  )
 
   const weekSpend = useMemo(() => {
-    const sevenDaysAgo = mountNowMs - 7 * 24 * 60 * 60 * 1000
+    const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000
     return spendHistory
       .filter((s) => new Date(s.date).getTime() >= sevenDaysAgo)
       .reduce((acc, s) => acc + s.amount, 0)
-  }, [spendHistory, mountNowMs])
+  }, [spendHistory, nowMs])
 
   const justAddedTimerRef = useRef<number | null>(null)
   const quickInputRef = useRef<HTMLInputElement | null>(null)
@@ -701,7 +724,7 @@ export function ShoppingList({
   const showRecentPing = useMemo(() => {
     if (!latestPing || dismissedPingIds.includes(latestPing.id)) return false
     const pingMs = new Date(latestPing.sentAt).getTime()
-    const ageMs = mountNowMs - pingMs
+    const ageMs = nowMs - pingMs
     if (ageMs >= 90 * 60 * 1000) return false
     // Avoid stacking two nearly identical banners when the active shopper just started shopping
     if (activeShopper && activeShopper.memberName === latestPing.memberName) {
@@ -709,7 +732,7 @@ export function ShoppingList({
       if (Math.abs(pingMs - shopperMs) < 10 * 60 * 1000) return false
     }
     return true
-  }, [latestPing, dismissedPingIds, mountNowMs, activeShopper])
+  }, [latestPing, dismissedPingIds, nowMs, activeShopper])
 
   const justAddedItem = useMemo(() => {
     if (!justAddedKey) return null
@@ -836,8 +859,9 @@ export function ShoppingList({
           setQuickInput(transcript)
         }
       }
-      recognition.onerror = () => {
+      recognition.onerror = (event) => {
         setIsListening(false)
+        if (event?.error === 'aborted' || event?.error === 'no-speech') return
         onNotifyToast('Spracheingabe beendet — prüfe Mikrofon-Freigabe')
       }
       recognition.onend = () => {
@@ -965,6 +989,7 @@ export function ShoppingList({
     <section
       aria-labelledby="shopping-heading"
       className={storeMode ? 'shopping-store-mode' : undefined}
+      style={storeMode ? { paddingBottom: 96 } : undefined}
     >
       {/* Calm 1-Line Header — ALWAYS identical controls (zero jump when checking off items!) */}
       <div className="page-head page-head-nowrap">
@@ -997,7 +1022,7 @@ export function ShoppingList({
             id="btn-shopping-more"
             className="btn btn-secondary btn-icon"
             aria-label="Weitere Einkaufs-Optionen"
-            title="Ansicht, Katalog, Teilen & Listen"
+            title="Ansicht, Katalog, Kassenbon, Teilen & Listen"
             onClick={() => setMoreMenuOpen(true)}
           >
             <MoreHorizontal size={18} />
@@ -1005,9 +1030,30 @@ export function ShoppingList({
         </div>
       </div>
 
-      {/* 3 Crystal-Clear Labeled Action Pills (hidden in Laden-Modus, where store bar + bottom dock take over) */}
+      {/* 3 High-Value Action Pills: 1-Tap Go Shopping, Loyalty Card (with supermarket match dot), Family Ping */}
       {!storeMode && (
         <div className="shopping-action-bar" role="toolbar" aria-label="Schnellaktionen">
+          <button
+            type="button"
+            id="btn-go-shopping"
+            className={`shopping-action-pill ${activeShopper ? 'active' : ''}`}
+            aria-pressed={Boolean(activeShopper)}
+            onClick={() => {
+              onToggleShoppingNow()
+              if (!activeShopper) {
+                setStoreModeState(checkedInListCount > 0 ? 'auto' : 'manual')
+              }
+            }}
+            title={
+              activeShopper
+                ? 'Einkaufs-Status beenden'
+                : 'Familie per Push informieren & Laden-Modus starten'
+            }
+          >
+            <ShoppingCart size={15} />
+            <span>{activeShopper ? 'Im Laden ✓' : 'Los geht’s'}</span>
+          </button>
+
           <button
             type="button"
             id="btn-loyalty-cards"
@@ -1016,16 +1062,13 @@ export function ShoppingList({
           >
             <CreditCard size={15} />
             <span>Kundenkarte</span>
-          </button>
-
-          <button
-            type="button"
-            id="btn-scan-receipt"
-            className="shopping-action-pill"
-            onClick={() => setCheckoutOpen(true)}
-          >
-            <Receipt size={15} />
-            <span>Kassenbon</span>
+            {hasMatchingLoyaltyCard && (
+              <span
+                className="shopping-action-dot"
+                aria-hidden="true"
+                title="Passende Karte für diesen Markt gespeichert"
+              />
+            )}
           </button>
 
           <button
@@ -1218,6 +1261,18 @@ export function ShoppingList({
           )}
 
           <div className="store-mode-actions-row">
+            {!activeShopper && (
+              <button
+                type="button"
+                className="store-mode-action-pill"
+                onClick={onToggleShoppingNow}
+                title="Familie per Push informieren, dass du einkaufen bist"
+              >
+                <ShoppingCart size={14} />
+                <span>Bin im Laden</span>
+              </button>
+            )}
+
             <button
               type="button"
               id="btn-store-ping"
@@ -1578,12 +1633,18 @@ export function ShoppingList({
       {openItems.length === 0 ? (
         <div className="empty-state" style={{ marginBottom: 18 }}>
           <p style={{ margin: '0 0 4px', fontSize: '0.98rem', fontWeight: 700 }}>
-            {checkedItems.length > 0 ? 'Alles im Wagen!' : 'Einkaufsliste ist leer'}
+            {checkedItems.length > 0
+              ? 'Alles im Wagen!'
+              : activeCustomList
+                ? `„${activeCustomList.name}“ ist leer`
+                : 'Einkaufsliste ist leer'}
           </p>
           <p className="muted-note">
             {checkedItems.length > 0
               ? 'Schließe den Einkauf ab oder scanne direkt den Kassenbon.'
-              : 'Tippe unten auf deine Basics oder plane Gerichte ein.'}
+              : activeCustomList
+                ? 'Tippe oben Artikel ein oder nutze das Mikrofon.'
+                : 'Tippe unten auf deine Basics oder plane Gerichte ein.'}
           </p>
         </div>
       ) : (
@@ -1928,7 +1989,7 @@ export function ShoppingList({
       {/* 3-5. PLANNING, BASICS & ANALYTICS PANELS (main list only; tucked cleanly away in Laden-Modus unless requested) */}
       {!resolvedActiveListId &&
         (storeMode && !showPlanningInStore ? (
-          <div style={{ display: 'flex', justifyContent: 'center', margin: '10px 0 88px' }}>
+          <div style={{ display: 'flex', justifyContent: 'center', margin: '10px 0 18px' }}>
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -1938,25 +1999,23 @@ export function ShoppingList({
             </button>
           </div>
         ) : (
-          <div style={storeMode ? { paddingBottom: 88 } : undefined}>
-            <ShoppingPlanningPanels
-              items={listScopedItems}
-              openKeys={openKeys}
-              weeklyBasics={weeklyBasics}
-              basicCollections={basicCollections}
-              customItems={customItems}
-              purchaseHistory={purchaseHistory}
-              pantry={pantry}
-              onTriggerAddItem={triggerAddItem}
-              onDeleteCustomItem={onDeleteCustomItem}
-              onSaveBasicItem={onSaveBasicItem}
-              onDeleteBasicItem={onDeleteBasicItem}
-              onAddEntireCollection={onAddEntireCollection}
-              onDeleteCollection={onDeleteCollection}
-              onOpenBasicModal={setBasicModal}
-              onOpenCollectionModal={setColModal}
-            />
-          </div>
+          <ShoppingPlanningPanels
+            items={listScopedItems}
+            openKeys={openKeys}
+            weeklyBasics={weeklyBasics}
+            basicCollections={basicCollections}
+            customItems={customItems}
+            purchaseHistory={purchaseHistory}
+            pantry={pantry}
+            onTriggerAddItem={triggerAddItem}
+            onDeleteCustomItem={onDeleteCustomItem}
+            onSaveBasicItem={onSaveBasicItem}
+            onDeleteBasicItem={onDeleteBasicItem}
+            onAddEntireCollection={onAddEntireCollection}
+            onDeleteCollection={onDeleteCollection}
+            onOpenBasicModal={setBasicModal}
+            onOpenCollectionModal={setColModal}
+          />
         ))}
 
       {/* One-Thumb Sticky Bottom Dock in Laden-Modus (3 crystal-clear non-duplicate buttons) */}
@@ -2129,6 +2188,26 @@ export function ShoppingList({
             {!resolvedActiveListId && (
               <button
                 type="button"
+                id="btn-scan-receipt"
+                className="more-menu-row"
+                onClick={() => {
+                  setMoreMenuOpen(false)
+                  setCheckoutOpen(true)
+                }}
+              >
+                <span className="more-menu-icon">
+                  <Receipt size={18} />
+                </span>
+                <span className="more-menu-text">
+                  <strong>Kassenbon scannen</strong>
+                  <span>Bon per KI auslesen, Ausgaben erfassen &amp; Küche aktualisieren</span>
+                </span>
+              </button>
+            )}
+
+            {!resolvedActiveListId && (
+              <button
+                type="button"
                 className="more-menu-row"
                 onClick={() => {
                   setMoreMenuOpen(false)
@@ -2167,27 +2246,6 @@ export function ShoppingList({
                 </span>
               </button>
             )}
-
-            {checkedInListCount > 0 && (
-              <button
-                type="button"
-                className="more-menu-row"
-                onClick={() => {
-                  setMoreMenuOpen(false)
-                  handleCancelShopping()
-                }}
-              >
-                <span className="more-menu-icon" style={{ color: 'var(--terracotta)' }}>
-                  <RotateCcw size={18} />
-                </span>
-                <span className="more-menu-text">
-                  <strong>Einkauf abbrechen</strong>
-                  <span>
-                    Alle {checkedInListCount} Artikel aus dem Wagen zurück auf die Liste legen
-                  </span>
-                </span>
-              </button>
-            )}
           </div>
         </ModalSheet>
       )}
@@ -2199,6 +2257,7 @@ export function ShoppingList({
           isPinnedBasic={weeklyBasics.some(
             (b) => normalizeKey(b.name) === editingItem.normalizedKey
           )}
+          householdCode={householdCode}
           customLists={customLists}
           onChange={setEditingItem}
           onPinToBasics={() => {
@@ -2260,9 +2319,10 @@ export function ShoppingList({
         {loyaltyOpen && (
           <LoyaltyWalletModal
             cards={loyaltyCards}
+            activeSupermarket={supermarket}
+            householdCode={householdCode}
             onSaveCard={onSaveLoyaltyCard}
             onDeleteCard={onDeleteLoyaltyCard}
-            onNotifyToast={onNotifyToast}
             onClose={() => setLoyaltyOpen(false)}
           />
         )}
@@ -2316,13 +2376,13 @@ export function ShoppingList({
           allShoppingItems={listScopedItems}
           customItems={customItems}
           geminiApiKey={geminiApiKey}
+          onOpenGeminiSetup={onOpenGeminiSetup}
           onClose={() => setCheckoutOpen(false)}
           onConfirm={(spend) => {
             onCompleteShopping(spend, resolvedActiveListId ?? undefined)
             setCheckoutOpen(false)
             exitStoreMode()
           }}
-          onCancelShopping={handleCancelShopping}
           onApplyReceiptScan={(payload) => {
             onApplyReceiptScan(payload)
             setCheckoutOpen(false)

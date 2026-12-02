@@ -19,7 +19,6 @@ import { createId } from '../utils/id'
 import { compressImageFile } from '../utils/image'
 import {
   buildCanonicalKeySet,
-  getCatalogItemByNormKey,
   inferItemMeta,
   isExactCatalogMatch,
   isLongLastingIngredient,
@@ -30,6 +29,7 @@ import {
   analyzeKitchenPhotoWithGemini,
   buildDynamicFridgeRecipe,
   matchRecipesToKitchen,
+  prettyLabelForKey,
   type DetectedKitchenItem,
 } from '../utils/kitchenMatcher'
 import {
@@ -52,6 +52,7 @@ interface KitchenHubProps {
   onToggleDryStaple: (name: string) => void
   onToggleFridgeItem: (name: string) => void
   onAddPantryItemsBulk: (payload: { fridge?: string[]; dry?: string[] }) => void
+  onMarkEmptyAndBuy?: (name: string, from: 'dry' | 'fridge') => void
   onAddMissingToShopping: (names: string[]) => void
   onOpenRecipeDetail: (recipe: Recipe) => void
   onOpenCookMode?: (recipe: Recipe) => void
@@ -67,24 +68,6 @@ const GOALS: Array<{ id: CookingGoal; label: string; emoji: string }> = [
   { id: 'veggie', label: 'Veggie', emoji: '🥦' },
 ]
 
-const DRY_DRAWER_BY_KEY = new Map(DRY_DRAWER_STAPLES.map((d) => [normalizeKey(d.name), d]))
-
-function prettyLabelForKey(key: string): { name: string; label: string; icon: string } {
-  const catMatch = getCatalogItemByNormKey(key) ?? getCatalogItemByNormKey(resolveCanonicalCatalogKey(key))
-  if (catMatch) return { name: catMatch.name, label: catMatch.shortLabel ?? catMatch.name, icon: catMatch.icon }
-  const dryMatch = DRY_DRAWER_BY_KEY.get(key)
-  if (dryMatch) return { name: dryMatch.name, label: dryMatch.shortLabel ?? dryMatch.name, icon: dryMatch.icon }
-
-  const readable = key
-    .replace(/ae/g, 'ä')
-    .replace(/oe/g, 'ö')
-    .replace(/ue/g, 'ü')
-    .replace(/-/g, ' ')
-    .trim()
-  const capitalized = readable ? readable.charAt(0).toUpperCase() + readable.slice(1) : key
-  return { name: capitalized, label: capitalized, icon: inferItemMeta(capitalized).icon }
-}
-
 export function KitchenHub({
   pantry,
   recipes,
@@ -95,6 +78,7 @@ export function KitchenHub({
   onToggleDryStaple,
   onToggleFridgeItem,
   onAddPantryItemsBulk,
+  onMarkEmptyAndBuy,
   onAddMissingToShopping,
   onOpenRecipeDetail,
   onOpenCookMode,
@@ -104,6 +88,7 @@ export function KitchenHub({
 }: KitchenHubProps) {
   const [subTab, setSubTab] = useState<KitchenSubTab>(loadKitchenSubTab)
   const [goals, setGoals] = useState<CookingGoal[]>(['leftovers'])
+  const [showAllMatches, setShowAllMatches] = useState(false)
   const [customFridgeInput, setCustomFridgeInput] = useState('')
   const [customDryInput, setCustomDryInput] = useState('')
 
@@ -138,15 +123,26 @@ export function KitchenHub({
   const fridgeSet = useMemo(() => buildCanonicalKeySet(pantry.fridgeKeys), [pantry.fridgeKeys])
   const drySet = useMemo(() => buildCanonicalKeySet(pantry.dryStapleKeys), [pantry.dryStapleKeys])
 
+  const fridgeQuery = customFridgeInput.trim().toLowerCase()
+  const dryQuery = customDryInput.trim().toLowerCase()
+
   const freshGroups = useMemo(() => {
-    const fresh = GROCERY_CATALOG.filter((c) => c.isFresh)
+    const fresh = GROCERY_CATALOG.filter((c) => {
+      if (!c.isFresh) return false
+      if (!fridgeQuery) return true
+      return (
+        c.name.toLowerCase().includes(fridgeQuery) ||
+        (c.shortLabel?.toLowerCase().includes(fridgeQuery) ?? false) ||
+        Boolean(c.keywords?.some((kw) => kw.toLowerCase().includes(fridgeQuery)))
+      )
+    })
     return [
       { id: 'gemuese', title: 'Gemüse & Kräuter', items: fresh.filter((i) => i.fridgeGroup === 'gemuese') },
       { id: 'obst', title: 'Obst', items: fresh.filter((i) => i.fridgeGroup === 'obst') },
       { id: 'kuehlung', title: 'Kühlregal', items: fresh.filter((i) => i.fridgeGroup === 'kuehlung') },
       { id: 'protein', title: 'Proteine', items: fresh.filter((i) => i.fridgeGroup === 'protein') },
-    ]
-  }, [])
+    ].filter((g) => g.items.length > 0)
+  }, [fridgeQuery])
 
   const extraFridgeItems = useMemo(() => {
     const presetKeys = buildCanonicalKeySet(
@@ -155,31 +151,50 @@ export function KitchenHub({
     return pantry.fridgeKeys
       .filter((k) => !presetKeys.has(k) && !presetKeys.has(resolveCanonicalCatalogKey(k)))
       .map((k) => ({ key: k, ...prettyLabelForKey(k) }))
-  }, [pantry.fridgeKeys])
+      .filter(
+        (item) =>
+          !fridgeQuery ||
+          item.name.toLowerCase().includes(fridgeQuery) ||
+          item.label.toLowerCase().includes(fridgeQuery)
+      )
+  }, [pantry.fridgeKeys, fridgeQuery])
 
-  const drawerGroups = useMemo(
-    () => [
-      { id: 'gewuerze', title: 'Gewürze', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'gewuerze') },
-      { id: 'oele', title: 'Öle & Saucen', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'oele') },
-      { id: 'backen', title: 'Backen & Süßes', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'backen') },
-    ],
-    []
-  )
+  const drawerGroups = useMemo(() => {
+    const matchesDry = (d: (typeof DRY_DRAWER_STAPLES)[number]) =>
+      !dryQuery ||
+      d.name.toLowerCase().includes(dryQuery) ||
+      (d.shortLabel?.toLowerCase().includes(dryQuery) ?? false)
+    return [
+      { id: 'gewuerze', title: 'Gewürze', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'gewuerze' && matchesDry(i)) },
+      { id: 'oele', title: 'Öle & Saucen', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'oele' && matchesDry(i)) },
+      { id: 'backen', title: 'Backen & Süßes', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'backen' && matchesDry(i)) },
+    ].filter((g) => g.items.length > 0)
+  }, [dryQuery])
 
   const extraDryItems = useMemo(() => {
     const presetKeys = buildCanonicalKeySet(DRY_DRAWER_STAPLES.map((d) => normalizeKey(d.name)))
     return pantry.dryStapleKeys
       .filter((k) => !presetKeys.has(k) && !presetKeys.has(resolveCanonicalCatalogKey(k)))
       .map((k) => ({ key: k, ...prettyLabelForKey(k) }))
-  }, [pantry.dryStapleKeys])
+      .filter(
+        (item) =>
+          !dryQuery ||
+          item.name.toLowerCase().includes(dryQuery) ||
+          item.label.toLowerCase().includes(dryQuery)
+      )
+  }, [pantry.dryStapleKeys, dryQuery])
 
-  const matches = useMemo(
+  const allMatches = useMemo(
     () =>
       matchRecipesToKitchen(recipes, pantry, goals, {
         purchaseHistory,
         shoppingItems: openShoppingItems,
-      }).slice(0, 6),
+      }),
     [recipes, pantry, goals, purchaseHistory, openShoppingItems]
+  )
+  const matches = useMemo(
+    () => (showAllMatches ? allMatches : allMatches.slice(0, 6)),
+    [allMatches, showAllMatches]
   )
 
   const dynamicIdea = useMemo(
@@ -677,13 +692,18 @@ export function KitchenHub({
                 </span>
               </div>
 
-              <div>
-                <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.1rem' }}>
-                  {dynamicIdea.coverEmoji} {dynamicIdea.title}
-                </h2>
-                <p className="muted-note" style={{ marginTop: 4 }}>
-                  {dynamicIdea.ingredients.map((i) => i.name).join(' · ')}
-                </p>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div className="flexible-meal-thumb" style={{ flexShrink: 0 }}>
+                  <DishCover recipe={dynamicIdea} compact />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.08rem' }}>
+                    {dynamicIdea.title}
+                  </h2>
+                  <p className="muted-note" style={{ marginTop: 4 }}>
+                    {dynamicIdea.ingredients.map((i) => i.name).join(' · ')}
+                  </p>
+                </div>
               </div>
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -781,6 +801,19 @@ export function KitchenHub({
                 </div>
               )
             })}
+
+            {allMatches.length > 6 && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ alignSelf: 'center', marginTop: 4 }}
+                onClick={() => setShowAllMatches((v) => !v)}
+              >
+                {showAllMatches
+                  ? 'Weniger anzeigen'
+                  : `Alle ${allMatches.length} Gerichte anzeigen`}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -794,23 +827,45 @@ export function KitchenHub({
               const clean = customFridgeInput.trim()
               if (!clean) return
               const key = normalizeKey(clean)
-              if (!fridgeSet.has(key) && !fridgeSet.has(resolveCanonicalCatalogKey(key))) {
+              if (fridgeSet.has(key) || fridgeSet.has(resolveCanonicalCatalogKey(key))) {
+                onNotifyToast(`„${clean}“ ist schon im Vorrat`)
+              } else {
                 onToggleFridgeItem(clean)
               }
               setCustomFridgeInput('')
             }}
           >
-            <input
-              type="text"
-              className="text-input"
-              placeholder="Vorrat ergänzen (z. B. Paprika)…"
-              value={customFridgeInput}
-              onChange={(e) => setCustomFridgeInput(e.target.value)}
-            />
+            <div style={{ position: 'relative', flex: 1, display: 'flex' }}>
+              <input
+                type="text"
+                className="text-input"
+                style={customFridgeInput ? { paddingRight: 34 } : undefined}
+                placeholder="Vorrat suchen oder ergänzen (z. B. Paprika)…"
+                value={customFridgeInput}
+                onChange={(e) => setCustomFridgeInput(e.target.value)}
+              />
+              {customFridgeInput && (
+                <button
+                  type="button"
+                  className="quick-input-clear"
+                  aria-label="Suche leeren"
+                  onClick={() => setCustomFridgeInput('')}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
             <button type="submit" className="btn btn-secondary btn-icon" aria-label="Ergänzen">
               <Plus size={18} />
             </button>
           </form>
+
+          {onMarkEmptyAndBuy && pantry.fridgeKeys.length > 0 && (
+            <p className="muted-note" style={{ margin: '0 0 10px', fontSize: '0.76rem' }}>
+              Tipp: Mit <ShoppingBasket size={12} style={{ verticalAlign: '-2px' }} /> setzt du
+              etwas Leeres direkt auf die Einkaufsliste.
+            </p>
+          )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {extraFridgeItems.length > 0 && (
@@ -818,16 +873,28 @@ export function KitchenHub({
                 <h2 style={{ margin: '0 0 10px', fontSize: '0.92rem' }}>Eigene</h2>
                 <div className="pantry-fixed-grid">
                   {extraFridgeItems.map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      className="pantry-tile in-stock"
-                      aria-pressed={true}
-                      onClick={() => onToggleFridgeItem(item.name)}
-                    >
-                      <ItemIcon name={item.name} fallback={item.icon} size={18} />
-                      <span className="pantry-tile-name">{item.label}</span>
-                    </button>
+                    <div key={item.key} className="pantry-tile-wrap">
+                      <button
+                        type="button"
+                        className={`pantry-tile in-stock ${onMarkEmptyAndBuy ? 'has-buy-btn' : ''}`}
+                        aria-pressed={true}
+                        onClick={() => onToggleFridgeItem(item.name)}
+                      >
+                        <ItemIcon name={item.name} fallback={item.icon} size={18} />
+                        <span className="pantry-tile-name">{item.label}</span>
+                      </button>
+                      {onMarkEmptyAndBuy && (
+                        <button
+                          type="button"
+                          className="pantry-empty-buy-btn"
+                          aria-label={`${item.name} leer — auf Einkaufsliste`}
+                          title="Leer → auf Einkaufsliste"
+                          onClick={() => onMarkEmptyAndBuy(item.name, 'fridge')}
+                        >
+                          <ShoppingBasket size={13} />
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               </div>
@@ -842,21 +909,45 @@ export function KitchenHub({
                     const canon = resolveCanonicalCatalogKey(key)
                     const active = fridgeSet.has(key) || fridgeSet.has(canon)
                     return (
-                      <button
-                        key={item.name}
-                        type="button"
-                        className={`pantry-tile ${active ? 'in-stock' : ''}`}
-                        aria-pressed={active}
-                        onClick={() => onToggleFridgeItem(item.name)}
-                      >
-                        <ItemIcon name={item.name} fallback={item.icon} size={18} />
-                        <span className="pantry-tile-name">{item.shortLabel ?? item.name}</span>
-                      </button>
+                      <div key={item.name} className="pantry-tile-wrap">
+                        <button
+                          type="button"
+                          className={`pantry-tile ${active ? 'in-stock' : ''} ${active && onMarkEmptyAndBuy ? 'has-buy-btn' : ''}`}
+                          aria-pressed={active}
+                          onClick={() => onToggleFridgeItem(item.name)}
+                        >
+                          <ItemIcon name={item.name} fallback={item.icon} size={18} />
+                          <span className="pantry-tile-name">{item.shortLabel ?? item.name}</span>
+                        </button>
+                        {active && onMarkEmptyAndBuy && (
+                          <button
+                            type="button"
+                            className="pantry-empty-buy-btn"
+                            aria-label={`${item.name} leer — auf Einkaufsliste`}
+                            title="Leer → auf Einkaufsliste"
+                            onClick={() => onMarkEmptyAndBuy(item.name, 'fridge')}
+                          >
+                            <ShoppingBasket size={13} />
+                          </button>
+                        )}
+                      </div>
                     )
                   })}
                 </div>
               </div>
             ))}
+
+            {fridgeQuery && freshGroups.length === 0 && extraFridgeItems.length === 0 && (
+              <div className="empty-state">
+                <p style={{ margin: '0 0 4px', fontWeight: 700 }}>
+                  Nichts zu „{customFridgeInput.trim()}“ gefunden
+                </p>
+                <p className="muted-note">
+                  Tippe rechts auf <strong>+</strong>, um „{customFridgeInput.trim()}“ direkt als
+                  eigenen Vorrat hinzuzufügen.
+                </p>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -870,23 +961,45 @@ export function KitchenHub({
               const clean = customDryInput.trim()
               if (!clean) return
               const key = normalizeKey(clean)
-              if (!drySet.has(key) && !drySet.has(resolveCanonicalCatalogKey(key))) {
+              if (drySet.has(key) || drySet.has(resolveCanonicalCatalogKey(key))) {
+                onNotifyToast(`„${clean}“ ist schon im Gewürzregal`)
+              } else {
                 onToggleDryStaple(clean)
               }
               setCustomDryInput('')
             }}
           >
-            <input
-              type="text"
-              className="text-input"
-              placeholder="Gewürz oder Öl ergänzen (z. B. Kurkuma)…"
-              value={customDryInput}
-              onChange={(e) => setCustomDryInput(e.target.value)}
-            />
+            <div style={{ position: 'relative', flex: 1, display: 'flex' }}>
+              <input
+                type="text"
+                className="text-input"
+                style={customDryInput ? { paddingRight: 34 } : undefined}
+                placeholder="Gewürz oder Öl suchen bzw. ergänzen…"
+                value={customDryInput}
+                onChange={(e) => setCustomDryInput(e.target.value)}
+              />
+              {customDryInput && (
+                <button
+                  type="button"
+                  className="quick-input-clear"
+                  aria-label="Suche leeren"
+                  onClick={() => setCustomDryInput('')}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
             <button type="submit" className="btn btn-secondary btn-icon" aria-label="Ergänzen">
               <Plus size={18} />
             </button>
           </form>
+
+          {onMarkEmptyAndBuy && pantry.dryStapleKeys.length > 0 && (
+            <p className="muted-note" style={{ margin: '0 0 10px', fontSize: '0.76rem' }}>
+              Tipp: Mit <ShoppingBasket size={12} style={{ verticalAlign: '-2px' }} /> setzt du ein
+              leeres Gewürz oder Öl direkt auf die Einkaufsliste.
+            </p>
+          )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {extraDryItems.length > 0 && (
@@ -894,16 +1007,28 @@ export function KitchenHub({
                 <h2 style={{ margin: '0 0 10px', fontSize: '0.92rem' }}>Eigene</h2>
                 <div className="pantry-fixed-grid">
                   {extraDryItems.map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      className="pantry-tile in-stock"
-                      aria-pressed={true}
-                      onClick={() => onToggleDryStaple(item.name)}
-                    >
-                      <span className="pantry-tile-emoji">{item.icon}</span>
-                      <span className="pantry-tile-name">{item.label}</span>
-                    </button>
+                    <div key={item.key} className="pantry-tile-wrap">
+                      <button
+                        type="button"
+                        className={`pantry-tile in-stock ${onMarkEmptyAndBuy ? 'has-buy-btn' : ''}`}
+                        aria-pressed={true}
+                        onClick={() => onToggleDryStaple(item.name)}
+                      >
+                        <span className="pantry-tile-emoji">{item.icon}</span>
+                        <span className="pantry-tile-name">{item.label}</span>
+                      </button>
+                      {onMarkEmptyAndBuy && (
+                        <button
+                          type="button"
+                          className="pantry-empty-buy-btn"
+                          aria-label={`${item.name} leer — auf Einkaufsliste`}
+                          title="Leer → auf Einkaufsliste"
+                          onClick={() => onMarkEmptyAndBuy(item.name, 'dry')}
+                        >
+                          <ShoppingBasket size={13} />
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               </div>
@@ -917,21 +1042,45 @@ export function KitchenHub({
                     const key = normalizeKey(item.name)
                     const active = drySet.has(key) || drySet.has(resolveCanonicalCatalogKey(key))
                     return (
-                      <button
-                        key={item.name}
-                        type="button"
-                        className={`pantry-tile ${active ? 'in-stock' : ''}`}
-                        aria-pressed={active}
-                        onClick={() => onToggleDryStaple(item.name)}
-                      >
-                        <span className="pantry-tile-emoji">{item.icon}</span>
-                        <span className="pantry-tile-name">{item.shortLabel ?? item.name}</span>
-                      </button>
+                      <div key={item.name} className="pantry-tile-wrap">
+                        <button
+                          type="button"
+                          className={`pantry-tile ${active ? 'in-stock' : ''} ${active && onMarkEmptyAndBuy ? 'has-buy-btn' : ''}`}
+                          aria-pressed={active}
+                          onClick={() => onToggleDryStaple(item.name)}
+                        >
+                          <span className="pantry-tile-emoji">{item.icon}</span>
+                          <span className="pantry-tile-name">{item.shortLabel ?? item.name}</span>
+                        </button>
+                        {active && onMarkEmptyAndBuy && (
+                          <button
+                            type="button"
+                            className="pantry-empty-buy-btn"
+                            aria-label={`${item.name} leer — auf Einkaufsliste`}
+                            title="Leer → auf Einkaufsliste"
+                            onClick={() => onMarkEmptyAndBuy(item.name, 'dry')}
+                          >
+                            <ShoppingBasket size={13} />
+                          </button>
+                        )}
+                      </div>
                     )
                   })}
                 </div>
               </div>
             ))}
+
+            {dryQuery && drawerGroups.length === 0 && extraDryItems.length === 0 && (
+              <div className="empty-state">
+                <p style={{ margin: '0 0 4px', fontWeight: 700 }}>
+                  Nichts zu „{customDryInput.trim()}“ gefunden
+                </p>
+                <p className="muted-note">
+                  Tippe rechts auf <strong>+</strong>, um „{customDryInput.trim()}“ direkt ins
+                  Gewürzregal aufzunehmen.
+                </p>
+              </div>
+            )}
           </div>
         </div>
       )}

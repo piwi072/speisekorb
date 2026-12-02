@@ -40,6 +40,7 @@ import {
   formatTimerCountdown,
   matchStepIngredients,
   playTimerChime,
+  unlockTimerAudio,
 } from '../utils/cookingTimers'
 import { createId } from '../utils/id'
 import {
@@ -88,6 +89,7 @@ interface DishDetailSheetProps {
   }) => void
   onRemovePlan: (mealId: string) => void
   onToggleMealCooked?: (mealId: string) => void
+  onMarkRecipeCooked?: (recipeId: string) => void
   onToggleDryStaple: (ingredientName: string) => void
   onToggleFavorite: (recipeId: string) => void
   onUpdateFamilyNote?: (recipeId: string, familyNote: string) => void
@@ -116,6 +118,7 @@ export function DishDetailSheet({
   onSavePlan,
   onRemovePlan,
   onToggleMealCooked,
+  onMarkRecipeCooked,
   onToggleDryStaple,
   onToggleFavorite,
   onUpdateFamilyNote,
@@ -213,6 +216,7 @@ export function DishDetailSheet({
   }, [hasRunningTimers, recipe.title])
 
   const startStepTimer = (stepNumber: number, label: string, seconds: number) => {
+    unlockTimerAudio()
     const curr = Date.now()
     setNowMs(curr)
     setTimers((prev) => [
@@ -229,6 +233,7 @@ export function DishDetailSheet({
   }
 
   const togglePauseTimer = (timerId: string) => {
+    unlockTimerAudio()
     const curr = Date.now()
     setNowMs(curr)
     setTimers((prev) =>
@@ -244,6 +249,7 @@ export function DishDetailSheet({
   }
 
   const addMinuteToTimer = (timerId: string) => {
+    unlockTimerAudio()
     const curr = Date.now()
     setNowMs(curr)
     setTimers((prev) =>
@@ -348,8 +354,10 @@ export function DishDetailSheet({
     }
     if (existingPlan && !existingPlan.cooked && onToggleMealCooked) {
       onToggleMealCooked(existingPlan.id)
-      onClose()
+    } else if (onMarkRecipeCooked) {
+      onMarkRecipeCooked(recipe.id)
     }
+    onClose()
   }
 
   return (

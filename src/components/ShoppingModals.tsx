@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -8,7 +8,7 @@ import {
   Image as ImageIcon,
   Plus,
   Receipt,
-  RotateCcw,
+  Settings2,
   Share2,
   Sparkles,
   Trash2,
@@ -30,6 +30,7 @@ import { createId } from '../utils/id'
 import { formatAmount, inferItemMeta, normalizeKey } from '../utils/ingredients'
 import { compressImageFile } from '../utils/image'
 import { shareTextOrCopy } from '../utils/notifications'
+import { uploadHouseholdPhotoIfPossible } from '../utils/photoStorage'
 import {
   extractReceiptWithGemini,
   matchReceiptItemToShoppingList,
@@ -39,7 +40,21 @@ import { QUICK_ICON_PALETTE } from '../utils/smartItemMeta'
 import { ItemIcon } from './ItemIcon'
 import { ModalSheet } from './ModalSheet'
 
-const UNITS: Unit[] = ['Stk', 'Pack.', 'Becher', 'Dose', 'g', 'kg', 'ml', 'l', 'Bund']
+const UNITS: Unit[] = [
+  'Stk',
+  'Pack.',
+  'Becher',
+  'Dose',
+  'g',
+  'kg',
+  'ml',
+  'l',
+  'Bund',
+  'EL',
+  'TL',
+  'Scheiben',
+  'Prise',
+]
 
 export interface BasicModalState {
   open: boolean
@@ -61,6 +76,7 @@ export interface CollectionModalState {
 export function EditShoppingItemModal({
   item,
   isPinnedBasic,
+  householdCode,
   customLists = [],
   onChange,
   onPinToBasics,
@@ -70,6 +86,7 @@ export function EditShoppingItemModal({
 }: {
   item: ShoppingItem
   isPinnedBasic?: boolean
+  householdCode?: string
   customLists?: Array<{ id: string; name: string; emoji: string }>
   onChange: (next: ShoppingItem) => void
   onPinToBasics?: () => void
@@ -79,16 +96,21 @@ export function EditShoppingItemModal({
 }) {
   const itemCameraRef = useRef<HTMLInputElement | null>(null)
   const itemGalleryRef = useRef<HTMLInputElement | null>(null)
+  const [uploadingPhoto, setUploadingPhoto] = useState(false)
 
   const handleItemPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
+    setUploadingPhoto(true)
     try {
       const compressed = await compressImageFile(file, 520, 0.72)
-      onChange({ ...item, photo: compressed })
+      const storedUrl = await uploadHouseholdPhotoIfPossible(compressed, householdCode, 'item')
+      onChange({ ...item, photo: storedUrl })
     } catch {
       // ignore
+    } finally {
+      setUploadingPhoto(false)
     }
   }
 
@@ -99,7 +121,12 @@ export function EditShoppingItemModal({
             <ItemIcon name={item.name} fallback={item.icon} size={28} />
             <span>{item.name}</span>
           </h2>
-          <button type="button" className="btn btn-secondary btn-icon" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={onClose}
+            aria-label="Schließen"
+          >
             <X size={18} />
           </button>
         </div>
@@ -220,14 +247,16 @@ export function EditShoppingItemModal({
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
+                    disabled={uploadingPhoto}
                     onClick={() => itemCameraRef.current?.click()}
                   >
-                    <Camera size={14} /> Neues Foto
+                    <Camera size={14} /> {uploadingPhoto ? 'Speichere…' : 'Neues Foto'}
                   </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
                     style={{ color: 'var(--terracotta)' }}
+                    disabled={uploadingPhoto}
                     onClick={() => onChange({ ...item, photo: undefined })}
                   >
                     <Trash2 size={13} /> Foto entfernen
@@ -239,13 +268,15 @@ export function EditShoppingItemModal({
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
+                  disabled={uploadingPhoto}
                   onClick={() => itemCameraRef.current?.click()}
                 >
-                  <Camera size={14} /> Foto machen
+                  <Camera size={14} /> {uploadingPhoto ? 'Speichere…' : 'Foto machen'}
                 </button>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
+                  disabled={uploadingPhoto}
                   onClick={() => itemGalleryRef.current?.click()}
                 >
                   <ImageIcon size={14} /> Aus Galerie
@@ -377,13 +408,43 @@ export function BasicBoardModal({
   onSave: () => void
   onDelete: (id: string) => void
 }) {
+  const [touched, setTouched] = useState<{
+    category: boolean
+    store: boolean
+    amount: boolean
+    unit: boolean
+  }>(() => ({
+    category: Boolean(modal.editingId),
+    store: Boolean(modal.editingId),
+    amount: Boolean(modal.editingId),
+    unit: Boolean(modal.editingId),
+  }))
+  const [amountInput, setAmountInput] = useState(() => String(modal.amount))
+
+  useEffect(() => {
+    setTouched({
+      category: Boolean(modal.editingId),
+      store: Boolean(modal.editingId),
+      amount: Boolean(modal.editingId),
+      unit: Boolean(modal.editingId),
+    })
+    setAmountInput(String(modal.amount))
+    // Reset touched state only when switching between different edited/new basics
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modal.editingId])
+
   return (
     <ModalSheet onClose={onClose}>
         <div className="modal-header">
           <h2 className="modal-title">
             {modal.editingId ? 'Basic bearbeiten' : 'Neues Basic hinzufügen'}
           </h2>
-          <button type="button" className="btn btn-secondary btn-icon" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={onClose}
+            aria-label="Schließen"
+          >
             <X size={18} />
           </button>
         </div>
@@ -397,14 +458,20 @@ export function BasicBoardModal({
               value={modal.name}
               onChange={(e) => {
                 const val = e.target.value
-                const meta = inferItemMeta(val)
+                const canInfer = val.trim().length >= 2
+                const meta = canInfer ? inferItemMeta(val) : null
+                const nextAmount =
+                  canInfer && meta && !touched.amount ? meta.defaultAmount : modal.amount
+                if (canInfer && meta && !touched.amount) {
+                  setAmountInput(String(meta.defaultAmount))
+                }
                 onChange({
                   ...modal,
                   name: val,
-                  category: val.trim().length >= 2 ? meta.category : modal.category,
-                  store: val.trim().length >= 2 ? meta.store : modal.store,
-                  amount: !modal.editingId && val.trim().length >= 2 ? meta.defaultAmount : modal.amount,
-                  unit: !modal.editingId && val.trim().length >= 2 ? meta.defaultUnit : modal.unit,
+                  category: canInfer && meta && !touched.category ? meta.category : modal.category,
+                  store: canInfer && meta && !touched.store ? meta.store : modal.store,
+                  amount: nextAmount,
+                  unit: canInfer && meta && !touched.unit ? meta.defaultUnit : modal.unit,
                 })
               }}
               autoFocus
@@ -415,12 +482,25 @@ export function BasicBoardModal({
             <label className="form-field">
               <span className="form-label">Standard-Menge</span>
               <input
-                type="number"
-                step="any"
-                min={0.5}
+                type="text"
+                inputMode="decimal"
                 className="text-input"
-                value={modal.amount}
-                onChange={(e) => onChange({ ...modal, amount: Number(e.target.value) })}
+                value={amountInput}
+                onChange={(e) => {
+                  const raw = e.target.value
+                  setAmountInput(raw)
+                  setTouched((prev) => ({ ...prev, amount: true }))
+                  const parsed = Number(raw.replace(',', '.'))
+                  if (Number.isFinite(parsed) && parsed > 0) {
+                    onChange({ ...modal, amount: parsed })
+                  }
+                }}
+                onBlur={() => {
+                  const parsed = Number(amountInput.replace(',', '.'))
+                  const safe = Number.isFinite(parsed) && parsed > 0 ? parsed : 1
+                  setAmountInput(String(safe))
+                  if (safe !== modal.amount) onChange({ ...modal, amount: safe })
+                }}
               />
             </label>
             <label className="form-field">
@@ -428,7 +508,10 @@ export function BasicBoardModal({
               <select
                 className="select-input"
                 value={modal.unit}
-                onChange={(e) => onChange({ ...modal, unit: e.target.value as Unit })}
+                onChange={(e) => {
+                  setTouched((prev) => ({ ...prev, unit: true }))
+                  onChange({ ...modal, unit: e.target.value as Unit })
+                }}
               >
                 {UNITS.map((u) => (
                   <option key={u} value={u}>
@@ -456,7 +539,10 @@ export function BasicBoardModal({
               <select
                 className="select-input"
                 value={modal.store}
-                onChange={(e) => onChange({ ...modal, store: e.target.value as StoreType })}
+                onChange={(e) => {
+                  setTouched((prev) => ({ ...prev, store: true }))
+                  onChange({ ...modal, store: e.target.value as StoreType })
+                }}
               >
                 {Object.entries(STORE_LABELS).map(([id, meta]) => (
                   <option key={id} value={id}>
@@ -470,7 +556,10 @@ export function BasicBoardModal({
               <select
                 className="select-input"
                 value={modal.category}
-                onChange={(e) => onChange({ ...modal, category: e.target.value as CategoryId })}
+                onChange={(e) => {
+                  setTouched((prev) => ({ ...prev, category: true }))
+                  onChange({ ...modal, category: e.target.value as CategoryId })
+                }}
               >
                 {Object.values(CATEGORIES).map((c) => (
                   <option key={c.id} value={c.id}>
@@ -520,18 +609,18 @@ export function CheckoutModal({
   allShoppingItems,
   customItems,
   geminiApiKey,
+  onOpenGeminiSetup,
   onClose,
   onConfirm,
-  onCancelShopping,
   onApplyReceiptScan,
 }: {
   checkedCount: number
   allShoppingItems: ShoppingItem[]
   customItems?: CustomItemTemplate[]
   geminiApiKey: string
+  onOpenGeminiSetup?: () => void
   onClose: () => void
   onConfirm: (spend?: number) => void
-  onCancelShopping?: () => void
   onApplyReceiptScan: (payload: ReceiptScanCommitPayload) => void
 }) {
   const [spendInput, setSpendInput] = useState('')
@@ -642,6 +731,14 @@ export function CheckoutModal({
 
   const selectedItems = scannedItems.filter((i) => i.selected)
   const matchedListCount = selectedItems.filter((i) => i.matchedShoppingItemIds.length > 0).length
+  const affectedListIds = new Set<string>()
+  for (const item of allShoppingItems) {
+    if (item.checked) affectedListIds.add(item.id)
+  }
+  for (const item of selectedItems) {
+    for (const id of item.matchedShoppingItemIds) affectedListIds.add(id)
+  }
+  const uniqueAffectedListCount = affectedListIds.size
   const kitchenCount = selectedItems.filter((i) => i.goesToKitchen).length
   const hasScanResults = scannedItems.length > 0
 
@@ -684,7 +781,12 @@ export function CheckoutModal({
             <Receipt size={19} color="var(--sage)" />
             <span>{checkedCount > 0 ? 'Einkauf & Kassenbon' : 'Kassenbon scannen'}</span>
           </h2>
-          <button type="button" className="btn btn-secondary btn-icon" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={onClose}
+            aria-label="Schließen"
+          >
             <X size={18} />
           </button>
         </div>
@@ -756,10 +858,25 @@ export function CheckoutModal({
             </div>
 
             {!hasGemini && (
-              <p className="muted-note" style={{ margin: 0 }}>
-                Hinweis: Bitte hinterlege einmal euren kostenlosen Gemini-Key oben rechts unter{' '}
-                <strong>Profil &amp; Haushalt → Admin</strong>.
-              </p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <p className="muted-note" style={{ margin: 0 }}>
+                  Für den automatischen Kassenbon-Scan einmal euren kostenlosen Gemini API-Key hinterlegen.
+                </p>
+                {onOpenGeminiSetup && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ alignSelf: 'flex-start' }}
+                    onClick={() => {
+                      onClose()
+                      onOpenGeminiSetup()
+                    }}
+                  >
+                    <Settings2 size={14} />
+                    <span>KI jetzt einrichten</span>
+                  </button>
+                )}
+              </div>
             )}
 
             {receiptThumbs.length > 0 && (
@@ -879,8 +996,8 @@ export function CheckoutModal({
                   />
                   <span>
                     <strong>Einkaufsliste</strong> aktualisieren (
-                    {matchedListCount + checkedCount > 0
-                      ? `${matchedListCount + checkedCount} Artikel abhaken`
+                    {uniqueAffectedListCount > 0
+                      ? `${uniqueAffectedListCount} Artikel abhaken`
                       : 'gekaufte Artikel abgleichen'}
                     )
                   </span>
@@ -901,25 +1018,6 @@ export function CheckoutModal({
               onChange={(e) => setSpendInput(e.target.value)}
             />
           </label>
-
-          {checkedCount > 0 && !hasScanResults && onCancelShopping && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{
-                alignSelf: 'flex-start',
-                color: 'var(--terracotta)',
-                paddingLeft: 4,
-              }}
-              onClick={() => {
-                onCancelShopping()
-                onClose()
-              }}
-            >
-              <RotateCcw size={14} />
-              Einkauf abbrechen (alle {checkedCount} zurück auf Liste)
-            </button>
-          )}
         </div>
 
         <div className="modal-footer">
@@ -960,7 +1058,12 @@ export function CollectionEditorModal({
           <h2 className="modal-title">
             {modal.editingId ? 'Sammlung bearbeiten' : 'Eigene Basics-Sammlung'}
           </h2>
-          <button type="button" className="btn btn-secondary btn-icon" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={onClose}
+            aria-label="Schließen"
+          >
             <X size={18} />
           </button>
         </div>
@@ -1041,7 +1144,12 @@ export function ShareListModal({
     <ModalSheet onClose={onClose}>
         <div className="modal-header">
           <h2 className="modal-title">Liste teilen &amp; exportieren</h2>
-          <button type="button" className="btn btn-secondary btn-icon" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={onClose}
+            aria-label="Schließen"
+          >
             <X size={18} />
           </button>
         </div>
@@ -1113,7 +1221,12 @@ export function AisleOrderModal({
     <ModalSheet onClose={onClose}>
         <div className="modal-header">
           <h2 className="modal-title">Eigene Laufweg-Reihenfolge</h2>
-          <button type="button" className="btn btn-secondary btn-icon" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={onClose}
+            aria-label="Schließen"
+          >
             <X size={18} />
           </button>
         </div>

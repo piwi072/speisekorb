@@ -19,12 +19,14 @@ import {
   ZoomIn,
 } from 'lucide-react'
 import { CATEGORIES, GROCERY_CATALOG } from '../data/catalog'
+import { useEscapeClose, useOverlayBackGuard } from '../hooks/useEscapeClose'
 import type {
   CategoryId,
   CustomShoppingList,
   LoyaltyCard,
   ShoppingItem,
   StoreType,
+  SupermarketId,
   Unit,
 } from '../types'
 import {
@@ -32,6 +34,8 @@ import {
   formatCardNumberGroups,
   isValidEan13,
   isValidEan8,
+  scoreLoyaltyCardForSupermarket,
+  sortLoyaltyCardsForSupermarket,
   type BarcodeFormatPreference,
 } from '../utils/barcode'
 import { createId } from '../utils/id'
@@ -44,6 +48,7 @@ import {
 } from '../utils/image'
 import { normalizeKey } from '../utils/ingredients'
 import { getPushDiagnostics, shareTextOrCopy } from '../utils/notifications'
+import { uploadHouseholdPhotoIfPossible } from '../utils/photoStorage'
 import { ItemIcon } from './ItemIcon'
 import { ModalSheet } from './ModalSheet'
 
@@ -656,21 +661,24 @@ function LoyaltyPhotoCropper({
 
 export function LoyaltyWalletModal({
   cards,
+  activeSupermarket,
+  householdCode,
   onSaveCard,
   onDeleteCard,
-  onNotifyToast,
   onClose,
 }: {
   cards: LoyaltyCard[]
+  activeSupermarket?: SupermarketId
+  householdCode?: string
   onSaveCard: (card: LoyaltyCard) => void
   onDeleteCard: (id: string) => void
-  onNotifyToast?: (msg: string) => void
   onClose: () => void
 }) {
   const [activeCard, setActiveCard] = useState<LoyaltyCard | null>(null)
   const [editingCardId, setEditingCardId] = useState<string | null>(null)
   const [quickCropMode, setQuickCropMode] = useState(false)
   const [formOpen, setFormOpen] = useState(cards.length === 0)
+  const [savingCard, setSavingCard] = useState(false)
   const [name, setName] = useState(CARD_PRESETS[0].name)
   const [cardNumber, setCardNumber] = useState('')
   const [color, setColor] = useState(CARD_PRESETS[0].color)
@@ -681,6 +689,11 @@ export function LoyaltyWalletModal({
 
   const photoCameraRef = useRef<HTMLInputElement | null>(null)
   const photoGalleryRef = useRef<HTMLInputElement | null>(null)
+
+  const sortedCards = useMemo(
+    () => sortLoyaltyCardsForSupermarket(cards, activeSupermarket),
+    [cards, activeSupermarket]
+  )
 
   const openNewForm = () => {
     setActiveCard(null)
@@ -710,22 +723,35 @@ export function LoyaltyWalletModal({
     setFormOpen(true)
   }
 
-  // Keep phone screen awake while showing a barcode/QR at the checkout register
+  // Keep phone screen awake while showing a barcode/QR at the checkout register,
+  // re-acquiring automatically if the screen is unlocked again.
   useEffect(() => {
     if (!activeCard || typeof navigator === 'undefined' || !('wakeLock' in navigator)) return
     let sentinel: WakeLockSentinel | null = null
     let cancelled = false
-    navigator.wakeLock
-      .request('screen')
-      .then((lock) => {
-        if (cancelled) void lock.release()
-        else sentinel = lock
-      })
-      .catch(() => {
-        // ignore
-      })
+
+    const acquire = () => {
+      if (cancelled || document.visibilityState === 'hidden') return
+      navigator.wakeLock
+        .request('screen')
+        .then((lock) => {
+          if (cancelled) void lock.release()
+          else sentinel = lock
+        })
+        .catch(() => {
+          // ignore
+        })
+    }
+
+    acquire()
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') acquire()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
     return () => {
       cancelled = true
+      document.removeEventListener('visibilitychange', onVisibility)
       if (sentinel) void sentinel.release()
     }
   }, [activeCard])
@@ -760,20 +786,33 @@ export function LoyaltyWalletModal({
     }
   }
 
-  const handleSubmitCard = (e: React.FormEvent) => {
-    e.preventDefault()
-    const saved = buildCurrentCard()
-    if (!saved) return
-    onSaveCard(saved)
-    onNotifyToast?.('Karte gespeichert')
-    setEditingCardId(null)
-    setQuickCropMode(false)
-    setCropSource(null)
-    setFormOpen(false)
-    setActiveCard(saved)
+  const maybeUploadCardPhoto = async (rawPhoto?: string): Promise<string | undefined> => {
+    if (!rawPhoto) return undefined
+    if (!rawPhoto.startsWith('data:')) return rawPhoto
+    return uploadHouseholdPhotoIfPossible(rawPhoto, householdCode, 'card')
   }
 
-  const handleApplyCrop = (cropped: string, detectedBarcodeDigits?: string) => {
+  const handleSubmitCard = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (savingCard) return
+    const draft = buildCurrentCard()
+    if (!draft) return
+    setSavingCard(true)
+    try {
+      const uploadedPhoto = await maybeUploadCardPhoto(draft.photo)
+      const saved: LoyaltyCard = { ...draft, photo: uploadedPhoto }
+      onSaveCard(saved)
+      setEditingCardId(null)
+      setQuickCropMode(false)
+      setCropSource(null)
+      setFormOpen(false)
+      setActiveCard(saved)
+    } finally {
+      setSavingCard(false)
+    }
+  }
+
+  const handleApplyCrop = async (cropped: string, detectedBarcodeDigits?: string) => {
     const nextNumber = detectedBarcodeDigits && !cardNumber.trim() ? detectedBarcodeDigits : cardNumber
     setPhoto(cropped)
     if (detectedBarcodeDigits && !cardNumber.trim()) {
@@ -783,10 +822,11 @@ export function LoyaltyWalletModal({
 
     // When editing or quick-cropping an existing card, persist the cropped image immediately!
     if (editingCardId) {
-      const updated = buildCurrentCard({ photo: cropped, cardNumber: nextNumber })
+      const uploadedPhoto = await maybeUploadCardPhoto(cropped)
+      setPhoto(uploadedPhoto)
+      const updated = buildCurrentCard({ photo: uploadedPhoto, cardNumber: nextNumber })
       if (updated) {
         onSaveCard(updated)
-        onNotifyToast?.('Ausschnitt gespeichert')
         if (quickCropMode) {
           setQuickCropMode(false)
           setEditingCardId(null)
@@ -815,9 +855,27 @@ export function LoyaltyWalletModal({
   }
 
   const isCropping = Boolean(formOpen && cropSource)
+  const hasSubView = Boolean(isCropping || activeCard || (formOpen && cards.length > 0))
+
+  const handleStepBack = () => {
+    if (isCropping) {
+      handleCancelCrop()
+    } else if (activeCard) {
+      setActiveCard(null)
+    } else if (formOpen && cards.length > 0) {
+      setEditingCardId(null)
+      setQuickCropMode(false)
+      setFormOpen(false)
+    } else {
+      onClose()
+    }
+  }
+
+  useEscapeClose(handleStepBack, hasSubView)
+  useOverlayBackGuard(hasSubView, handleStepBack)
 
   return (
-    <ModalSheet onClose={onClose}>
+    <ModalSheet onClose={hasSubView ? handleStepBack : onClose}>
       <div className="modal-header">
         <h2 className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <CreditCard size={19} color="var(--terracotta)" style={{ flexShrink: 0 }} />
@@ -926,14 +984,18 @@ export function LoyaltyWalletModal({
           sourceDataUrl={cropSource}
           cancelLabel={quickCropMode || cropSource === photo ? 'Abbrechen' : 'Ohne Zuschnitt'}
           onCancel={handleCancelCrop}
-          onApply={handleApplyCrop}
+          onApply={(cropped, detectedDigits) => {
+            void handleApplyCrop(cropped, detectedDigits)
+          }}
         />
       ) : formOpen ? (
         <>
           <div className="modal-body" style={{ gap: 14 }}>
             <form
               id="loyalty-card-form"
-              onSubmit={handleSubmitCard}
+              onSubmit={(e) => {
+                void handleSubmitCard(e)
+              }}
               style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
             >
               <div className="form-field">
@@ -1102,9 +1164,9 @@ export function LoyaltyWalletModal({
                 type="submit"
                 form="loyalty-card-form"
                 className="btn btn-primary btn-sm"
-                disabled={!name.trim() || (!cardNumber.trim() && !photo)}
+                disabled={savingCard || !name.trim() || (!cardNumber.trim() && !photo)}
               >
-                <Check size={14} /> Speichern
+                <Check size={14} /> {savingCard ? 'Speichere…' : 'Speichern'}
               </button>
             </div>
           </div>
@@ -1112,42 +1174,63 @@ export function LoyaltyWalletModal({
       ) : (
         <div className="modal-body" style={{ gap: 14 }}>
           <div className="loyalty-cards-grid">
-            {cards.map((card) => (
-              <div
-                key={card.id}
-                role="button"
-                tabIndex={0}
-                className="loyalty-card-tile"
-                style={{ background: card.color }}
-                onClick={() => setActiveCard(card)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    setActiveCard(card)
-                  }
-                }}
-              >
-                <button
-                  type="button"
-                  className="loyalty-card-edit-btn"
-                  aria-label={`${card.name} bearbeiten`}
-                  title="Karte bearbeiten oder QR-Code zuschneiden"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    openEditForm(card)
+            {sortedCards.map((card) => {
+              const isMatch = scoreLoyaltyCardForSupermarket(card.name, activeSupermarket) > 0
+              return (
+                <div
+                  key={card.id}
+                  role="button"
+                  tabIndex={0}
+                  className="loyalty-card-tile"
+                  style={{ background: card.color }}
+                  onClick={() => setActiveCard(card)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      setActiveCard(card)
+                    }
                   }}
                 >
-                  <Pencil size={12} />
-                </button>
-                <span className="loyalty-card-emoji">{card.emoji}</span>
-                <span className="loyalty-card-name">{card.name}</span>
-                <span className="loyalty-card-sub">
-                  {card.cardNumber
-                    ? `••• ${card.cardNumber.replace(/\s+/g, '').slice(-4)}`
-                    : 'QR / Bild'}
-                </span>
-              </div>
-            ))}
+                  {isMatch && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: 7,
+                        left: 7,
+                        padding: '2px 6px',
+                        borderRadius: 999,
+                        background: 'rgba(255, 255, 255, 0.92)',
+                        color: '#1f2321',
+                        fontSize: '0.64rem',
+                        fontWeight: 800,
+                        letterSpacing: '0.02em',
+                      }}
+                    >
+                      Passend
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="loyalty-card-edit-btn"
+                    aria-label={`${card.name} bearbeiten`}
+                    title="Karte bearbeiten oder QR-Code zuschneiden"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      openEditForm(card)
+                    }}
+                  >
+                    <Pencil size={12} />
+                  </button>
+                  <span className="loyalty-card-emoji">{card.emoji}</span>
+                  <span className="loyalty-card-name">{card.name}</span>
+                  <span className="loyalty-card-sub">
+                    {card.cardNumber
+                      ? `••• ${card.cardNumber.replace(/\s+/g, '').slice(-4)}`
+                      : 'QR / Bild'}
+                  </span>
+                </div>
+              )
+            })}
           </div>
         </div>
       )}

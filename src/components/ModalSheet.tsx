@@ -72,11 +72,10 @@ export function ModalSheet({
       const target = e.target as HTMLElement | null
       if (!target) return
 
-      // Never hijack interactive controls like sliders or custom image cropper canvas
+      // Never hijack interactive controls like inputs, textareas, selects, sliders, or custom image cropper canvas
       if (
         target.closest('[data-no-sheet-drag="true"]') ||
-        target.closest('input[type="range"]') ||
-        target.tagName === 'SELECT'
+        target.closest('input, textarea, select, [contenteditable="true"]')
       ) {
         tracking = false
         return

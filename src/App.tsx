@@ -383,6 +383,7 @@ export function App() {
               onToggleDryStaple={store.toggleDryStaple}
               onToggleFridgeItem={store.toggleFridgeItem}
               onAddPantryItemsBulk={store.addPantryItemsBulk}
+              onMarkEmptyAndBuy={store.markEmptyAndBuy}
               onAddMissingToShopping={(names) => store.addShoppingItemsBulk(names, 'recipe')}
               onOpenRecipeDetail={(recipe) => setDetailTarget({ recipe })}
               onOpenCookMode={(recipe) => setDetailTarget({ recipe, initialViewMode: 'cook' })}
@@ -400,6 +401,7 @@ export function App() {
             customLists={store.liveCustomLists}
             loyaltyCards={store.liveLoyaltyCards}
             latestPing={store.state.household.latestPing ?? null}
+            householdCode={store.state.household.code}
             supermarket={store.state.settings.supermarket}
             customAisleOrder={store.state.settings.customAisleOrder}
             weeklyBasics={store.liveWeeklyBasics}
@@ -444,6 +446,7 @@ export function App() {
             onSendHouseholdPing={store.sendHouseholdPing}
             onApplyReceiptScan={store.applyReceiptScan}
             onToggleShoppingNow={store.toggleShoppingNow}
+            onOpenGeminiSetup={openGeminiSetup}
             onNotifyToast={(msg) => store.showToast(msg)}
           />
         )}
@@ -553,11 +556,23 @@ export function App() {
             pantry={store.state.pantry}
             openShoppingItems={store.liveShoppingItems}
             onClose={() => setDetailTarget(null)}
-            onSavePlan={store.savePlanFromDetail}
+            onSavePlan={(payload) => {
+              if (!store.liveRecipes.some((r) => r.id === detailTarget.recipe.id)) {
+                store.saveRecipe(detailTarget.recipe, { silent: true })
+              }
+              store.savePlanFromDetail(payload)
+            }}
             onRemovePlan={store.removePlannedMeal}
             onToggleMealCooked={store.toggleMealCooked}
+            onMarkRecipeCooked={store.markRecipeCooked}
             onToggleDryStaple={store.toggleDryStaple}
-            onToggleFavorite={store.toggleFavorite}
+            onToggleFavorite={(recipeId) => {
+              if (!store.liveRecipes.some((r) => r.id === recipeId)) {
+                store.saveRecipe({ ...detailTarget.recipe, favorite: true }, { silent: true })
+                return
+              }
+              store.toggleFavorite(recipeId)
+            }}
             onUpdateFamilyNote={store.updateRecipeFamilyNote}
             onEditRecipe={(r) => {
               setDetailTarget(null)
@@ -580,6 +595,10 @@ export function App() {
             initialTab={editorTarget.initialTab}
             householdCode={store.state.household.code}
             geminiApiKey={store.effectiveGeminiKey}
+            onOpenGeminiSetup={() => {
+              setEditorTarget({ open: false, recipe: null, shareDraft: null })
+              openGeminiSetup()
+            }}
             onClose={() => setEditorTarget({ open: false, recipe: null, shareDraft: null })}
             onSave={store.saveRecipe}
           />

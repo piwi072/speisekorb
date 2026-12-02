@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   Link2,
   Plus,
+  Settings2,
   Sparkles,
   Trash2,
   Video,
@@ -54,12 +55,18 @@ export interface SharedRecipePayload {
 
 export type RecipeEditorTab = 'edit' | 'instagram' | 'url' | 'text' | 'photo'
 
+type IngredientDraft = IngredientSpec & {
+  amountText?: string
+  categoryLocked?: boolean
+}
+
 interface RecipeEditorModalProps {
   initialRecipe?: Recipe | null
   initialShareDraft?: SharedRecipePayload | null
   initialTab?: RecipeEditorTab
   householdCode?: string
   geminiApiKey?: string
+  onOpenGeminiSetup?: () => void
   onClose: () => void
   onSave: (recipe: Recipe) => void
 }
@@ -151,6 +158,7 @@ export function RecipeEditorModal({
   initialTab,
   householdCode,
   geminiApiKey,
+  onOpenGeminiSetup,
   onClose,
   onSave,
 }: RecipeEditorModalProps) {
@@ -186,8 +194,14 @@ export function RecipeEditorModal({
     }
     return 'auto'
   })
-  const [prepMinutes, setPrepMinutes] = useState(initialRecipe?.prepMinutes ?? 25)
-  const [defaultServings, setDefaultServings] = useState(initialRecipe?.defaultServings ?? 4)
+  const [prepMinutesInput, setPrepMinutesInput] = useState(
+    String(initialRecipe?.prepMinutes ?? 25)
+  )
+  const [defaultServingsInput, setDefaultServingsInput] = useState(
+    String(initialRecipe?.defaultServings ?? 4)
+  )
+  const prepMinutes = Math.max(5, Number(prepMinutesInput) || 25)
+  const defaultServings = Math.max(1, Math.min(12, Number(defaultServingsInput) || 4))
   const [nutritionLabels, setNutritionLabels] = useState<NutritionLabel[]>(() => {
     if (initialRecipe?.nutritionLabels && initialRecipe.nutritionLabels.length > 0) {
       return initialRecipe.nutritionLabels
@@ -224,8 +238,14 @@ export function RecipeEditorModal({
     (initialRecipe?.tags ?? []).filter((t) => !LEGACY_NON_FOOD_TAGS.has(t))
   )
   const [sourceUrl, setSourceUrl] = useState(initialRecipe?.sourceUrl ?? '')
-  const [ingredients, setIngredients] = useState<IngredientSpec[]>(
-    initialRecipe?.ingredients ?? [{ name: '', amount: 1, unit: 'Stk', category: 'produce' }]
+  const [ingredients, setIngredients] = useState<IngredientDraft[]>(() =>
+    initialRecipe?.ingredients
+      ? initialRecipe.ingredients.map((i) => ({
+          ...i,
+          amountText: String(i.amount),
+          categoryLocked: true,
+        }))
+      : [{ name: '', amount: 1, amountText: '1', unit: 'Stk', category: 'produce' }]
   )
   const [stepsText, setStepsText] = useState(initialRecipe?.steps.join('\n') ?? '')
 
@@ -249,8 +269,8 @@ export function RecipeEditorModal({
   const applyImportedDraft = (draft: ImportedRecipeDraft, fallbackUrl?: string) => {
     setTitle(draft.title)
     setSubtitle(draft.subtitle)
-    setPrepMinutes(draft.prepMinutes)
-    setDefaultServings(draft.defaultServings)
+    setPrepMinutesInput(String(draft.prepMinutes))
+    setDefaultServingsInput(String(draft.defaultServings))
     if (draft.tier) setTier(draft.tier)
     if (draft.tags) {
       setTags(draft.tags.filter((t) => !LEGACY_NON_FOOD_TAGS.has(t)))
@@ -267,8 +287,12 @@ export function RecipeEditorModal({
     }
     setIngredients(
       draft.ingredients.length > 0
-        ? draft.ingredients
-        : [{ name: '', amount: 1, unit: 'Stk', category: 'produce' }]
+        ? draft.ingredients.map((i) => ({
+            ...i,
+            amountText: String(i.amount),
+            categoryLocked: true,
+          }))
+        : [{ name: '', amount: 1, amountText: '1', unit: 'Stk', category: 'produce' }]
     )
     setStepsText(draft.steps.join('\n'))
     const resolvedUrl = normalizeRecipeUrl(draft.sourceUrl || fallbackUrl || '')
@@ -524,12 +548,14 @@ export function RecipeEditorModal({
     }
   }
 
-  const updateIngredient = (idx: number, patch: Partial<IngredientSpec>) => {
+  const updateIngredient = (idx: number, patch: Partial<IngredientDraft>) => {
     setIngredients((prev) =>
       prev.map((item, i) => {
         if (i !== idx) return item
-        const updated = { ...item, ...patch }
-        if (patch.name !== undefined && !patch.category) {
+        const updated: IngredientDraft = { ...item, ...patch }
+        if (patch.category !== undefined) {
+          updated.categoryLocked = true
+        } else if (patch.name !== undefined && !item.categoryLocked && patch.name.trim().length >= 2) {
           updated.category = inferItemMeta(patch.name).category
         }
         return updated
@@ -551,13 +577,20 @@ export function RecipeEditorModal({
     const cleanTitle = title.trim()
     const cleanSourceUrl = normalizeRecipeUrl(sourceUrl)
     const hasLink = /^https?:\/\//i.test(cleanSourceUrl)
-    const validIngredients = ingredients
+    const validIngredients: IngredientSpec[] = ingredients
       .filter((i) => i.name.trim().length > 0)
-      .map((i) => ({
-        ...i,
-        name: i.name.trim(),
-        amount: Number(i.amount) > 0 ? Number(i.amount) : 1,
-      }))
+      .map((i) => {
+        const parsedFromText =
+          i.amountText !== undefined ? Number(i.amountText.replace(',', '.')) : i.amount
+        const safeAmount = Number.isFinite(parsedFromText) && parsedFromText > 0 ? parsedFromText : 1
+        return {
+          name: i.name.trim(),
+          amount: safeAmount,
+          unit: i.unit,
+          category: i.category,
+          optional: i.optional,
+        }
+      })
 
     if (!cleanTitle || (validIngredients.length === 0 && !hasLink)) {
       setImportError(
@@ -606,19 +639,27 @@ export function RecipeEditorModal({
           ? 'Instagram-Rezept — Original-Video verlinkt'
           : 'Verlinktes Rezept'
 
+    const resolvedMealTypes = initialRecipe?.mealTypes?.length
+      ? tags.includes('Frühstück') && !initialRecipe.mealTypes.includes('breakfast')
+        ? (['breakfast', ...initialRecipe.mealTypes] as Recipe['mealTypes'])
+        : initialRecipe.mealTypes
+      : tags.includes('Frühstück')
+        ? (['breakfast', 'main'] as Recipe['mealTypes'])
+        : (['main', 'lunch', 'dinner'] as Recipe['mealTypes'])
+
     const recipe: Recipe = {
       id: initialRecipe?.id ?? createId('custom'),
       title: cleanTitle,
       subtitle: subtitle.trim() || fallbackSubtitle,
       image,
       coverEmoji: artChoice === 'auto' ? undefined : `art:${artChoice}`,
-      prepMinutes: Math.max(5, Number(prepMinutes) || 25),
-      defaultServings: Math.max(1, Math.min(12, Number(defaultServings) || 4)),
+      prepMinutes,
+      defaultServings,
       proteinGrams: computedProteinGrams,
       nutritionLabels: finalLabels.length > 0 ? finalLabels : undefined,
       nutrition,
       tier,
-      mealTypes: tags.includes('Frühstück') ? ['breakfast', 'main'] : ['main', 'lunch', 'dinner'],
+      mealTypes: resolvedMealTypes,
       tags: tags.filter((t) => !LEGACY_NON_FOOD_TAGS.has(t)),
       ingredients: validIngredients,
       steps:
@@ -656,7 +697,7 @@ export function RecipeEditorModal({
 
         <div className="modal-body">
           {!initialRecipe && (
-            <div className="segment-group" role="tablist">
+            <div className="segment-group segment-group-scroll" role="tablist">
               <button
                 type="button"
                 className={`segment-btn ${tab === 'edit' ? 'active' : ''}`}
@@ -915,9 +956,23 @@ export function RecipeEditorModal({
                 )}
 
                 {!hasGemini && (
-                  <p className="muted-note" style={{ margin: 0 }}>
-                    Hinweis: Für die Video- &amp; Screenshot-Umwandlung einmal den kostenlosen Gemini API-Key unter <strong>Haushalt → Admin</strong> hinterlegen. Direktes Speichern &amp; Caption-Erkennung funktionieren auch ohne Key!
-                  </p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <p className="muted-note" style={{ margin: 0 }}>
+                      Für Video- &amp; Screenshot-Umwandlung einmal euren kostenlosen Gemini API-Key
+                      hinterlegen. Direktes Speichern &amp; Caption-Erkennung funktionieren auch ohne Key!
+                    </p>
+                    {onOpenGeminiSetup && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ alignSelf: 'flex-start' }}
+                        onClick={onOpenGeminiSetup}
+                      >
+                        <Settings2 size={14} />
+                        <span>KI jetzt einrichten</span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -1019,9 +1074,22 @@ export function RecipeEditorModal({
                 {importLoading ? 'KI liest Foto aus…' : 'Rezept-Foto oder Screenshot wählen'}
               </button>
               {!hasGemini && (
-                <p className="muted-note">
-                  Hinweis: Hinterlege dafür einmal deinen kostenlosen Google AI Studio API-Key unter <strong>Haushalt → Einrichtung &amp; Admin</strong>.
-                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <p className="muted-note" style={{ margin: 0 }}>
+                    Für die Fotoerkennung einmal euren kostenlosen Gemini API-Key hinterlegen.
+                  </p>
+                  {onOpenGeminiSetup && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ alignSelf: 'flex-start' }}
+                      onClick={onOpenGeminiSetup}
+                    >
+                      <Settings2 size={14} />
+                      <span>KI jetzt einrichten</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -1079,23 +1147,23 @@ export function RecipeEditorModal({
                 <label className="form-field">
                   <span className="form-label">Portionen</span>
                   <input
-                    type="number"
-                    min={1}
-                    max={12}
+                    type="text"
+                    inputMode="numeric"
                     className="text-input"
-                    value={defaultServings}
-                    onChange={(e) => setDefaultServings(Number(e.target.value))}
+                    value={defaultServingsInput}
+                    onChange={(e) => setDefaultServingsInput(e.target.value.replace(/[^\d]/g, ''))}
+                    onBlur={() => setDefaultServingsInput(String(defaultServings))}
                   />
                 </label>
                 <label className="form-field">
                   <span className="form-label">Zeit (Min.)</span>
                   <input
-                    type="number"
-                    min={5}
-                    max={240}
+                    type="text"
+                    inputMode="numeric"
                     className="text-input"
-                    value={prepMinutes}
-                    onChange={(e) => setPrepMinutes(Number(e.target.value))}
+                    value={prepMinutesInput}
+                    onChange={(e) => setPrepMinutesInput(e.target.value.replace(/[^\d]/g, ''))}
+                    onBlur={() => setPrepMinutesInput(String(prepMinutes))}
                   />
                 </label>
               </div>
@@ -1267,7 +1335,7 @@ export function RecipeEditorModal({
                     onClick={() =>
                       setIngredients((prev) => [
                         ...prev,
-                        { name: '', amount: 1, unit: 'Stk', category: 'produce' },
+                        { name: '', amount: 1, amountText: '1', unit: 'Stk', category: 'produce' },
                       ])
                     }
                   >
@@ -1287,13 +1355,19 @@ export function RecipeEditorModal({
                       }}
                     >
                       <input
-                        type="number"
-                        step="any"
-                        min={0.1}
+                        type="text"
+                        inputMode="decimal"
                         className="text-input"
                         style={{ padding: '8px 8px' }}
-                        value={ing.amount}
-                        onChange={(e) => updateIngredient(idx, { amount: Number(e.target.value) })}
+                        value={ing.amountText ?? String(ing.amount)}
+                        onChange={(e) => {
+                          const raw = e.target.value
+                          const parsed = Number(raw.replace(',', '.'))
+                          updateIngredient(idx, {
+                            amountText: raw,
+                            ...(Number.isFinite(parsed) && parsed > 0 ? { amount: parsed } : {}),
+                          })
+                        }}
                         aria-label="Menge"
                       />
                       <select
