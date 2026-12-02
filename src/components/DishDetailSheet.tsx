@@ -82,6 +82,7 @@ interface DishDetailSheetProps {
     recipeId: string
     servings: number
     dayIndex: number
+    weekKey?: string
     slot: MealSlot
     note: string
     ownedIngredientKeys?: string[]
@@ -1389,6 +1390,7 @@ export function DishDetailSheet({
                     recipeId: recipe.id,
                     servings,
                     dayIndex,
+                    weekKey: existingPlan?.weekKey,
                     slot: mealMode === 'single' ? 'main' : slot,
                     note: note.trim(),
                     ownedIngredientKeys: ownedKeys,

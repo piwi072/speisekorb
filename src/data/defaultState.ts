@@ -36,8 +36,8 @@ export const DEFAULT_WEEK_TEMPLATES: WeekTemplate[] = [
     updatedAt: '2026-01-01T00:00:00.000Z',
     meals: [
       { recipeId: 'tomaten-sahne-pasta', dayIndex: 0, slot: 'main', servings: 4 },
-      { recipeId: 'kartoffelsuppe', dayIndex: 1, slot: 'main', servings: 8, note: 'Für 2 Tage gekocht' },
-      { recipeId: 'kartoffelsuppe', dayIndex: 2, slot: 'main', servings: 4, isLeftover: true, note: 'Reste vom Vortag' },
+      { recipeId: 'kartoffelsuppe', dayIndex: 1, slot: 'main', servings: 4 },
+      { recipeId: 'linsen-dal', dayIndex: 2, slot: 'main', servings: 4 },
       { recipeId: 'gebratener-eierreis', dayIndex: 3, slot: 'main', servings: 4 },
     ],
   },

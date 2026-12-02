@@ -46,6 +46,7 @@ import {
   type SyncStatus,
 } from '../utils/sync'
 import { buildVoiceAssistantUrls } from '../utils/voiceAssistant'
+import { APP_VERSION } from '../version'
 
 interface HouseholdHubProps {
   state: AppState
@@ -106,6 +107,8 @@ export function HouseholdHub({
   const [joinCode, setJoinCode] = useState('')
   const [voiceOpen, setVoiceOpen] = useState(false)
   const [adminOpen, setAdminOpen] = useState(defaultOpenAdmin)
+  const [householdNameDraft, setHouseholdNameDraft] = useState<string | null>(null)
+  const [reminderLabelDrafts, setReminderLabelDrafts] = useState<Record<string, string>>({})
   const [sbUrl, setSbUrl] = useState(existingCfg?.url ?? '')
   const [sbKey, setSbKey] = useState(existingCfg?.anonKey ?? '')
   const [geminiKeyDraft, setGeminiKeyDraft] = useState<string | null>(null)
@@ -688,8 +691,7 @@ export function HouseholdHub({
                 <p className="muted-note" style={{ margin: 0, lineHeight: 1.45 }}>
                   Für echtes Hinzufügen &amp; Vorlesen im Hintergrund (Android:{' '}
                   <em>HTTP Shortcuts</em> / <em>MacroDroid</em> + Google Assistant; iPhone:{' '}
-                  <em>Kurzbefehle → Inhalte von URL abrufen → Text sprechen</em>). Einmalig per CLI{' '}
-                  <code>supabase functions deploy household-voice --no-verify-jwt</code> aktivieren:
+                  <em>Kurzbefehle → Inhalte von URL abrufen → Text sprechen</em>).
                 </p>
                 <div className="voice-url-grid">
                   <button
@@ -711,6 +713,15 @@ export function HouseholdHub({
                     <Copy size={13} /> Webhook Vorlesen
                   </button>
                 </div>
+                <details style={{ marginTop: 4, fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
+                  <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                    Technik &amp; Setup (einmalige Einrichtung)
+                  </summary>
+                  <p style={{ margin: '6px 0 0', lineHeight: 1.45 }}>
+                    Einmalig per Supabase CLI aktivieren:{' '}
+                    <code>supabase functions deploy household-voice --no-verify-jwt</code>
+                  </p>
+                </details>
               </div>
             )}
           </div>
@@ -723,6 +734,7 @@ export function HouseholdHub({
           type="button"
           id="btn-toggle-admin-setup"
           className="admin-accordion-btn"
+          aria-expanded={adminOpen}
           onClick={() => setAdminOpen((v) => !v)}
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -739,8 +751,21 @@ export function HouseholdHub({
               <input
                 type="text"
                 className="text-input"
-                value={state.household.name}
-                onChange={(e) => onUpdateHouseholdName(e.target.value)}
+                value={householdNameDraft ?? state.household.name}
+                onChange={(e) => setHouseholdNameDraft(e.target.value)}
+                onBlur={() => {
+                  if (householdNameDraft === null) return
+                  const next = householdNameDraft.trim()
+                  if (next && next !== state.household.name) {
+                    onUpdateHouseholdName(next)
+                  }
+                  setHouseholdNameDraft(null)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur()
+                  }
+                }}
               />
             </label>
 
@@ -815,62 +840,83 @@ export function HouseholdHub({
                 </button>
               </div>
 
-              {state.reminders.map((rem) => (
-                <div key={rem.id} className="reminder-item-card">
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <input
-                      type="text"
-                      className="text-input"
-                      value={rem.label}
-                      onChange={(e) => onUpdateReminder(rem.id, { label: e.target.value })}
-                    />
-                    <input
-                      type="time"
-                      className="text-input"
-                      style={{ width: 108 }}
-                      value={rem.time}
-                      onChange={(e) => onUpdateReminder(rem.id, { time: e.target.value })}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-icon"
-                      onClick={() => onDeleteReminder(rem.id)}
-                      aria-label="Löschen"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      {[1, 2, 3, 4, 5, 6, 0].map((d) => {
-                        const active = rem.days.includes(d)
-                        return (
-                          <button
-                            key={d}
-                            type="button"
-                            className={`weekday-pill ${active ? 'active' : ''}`}
-                            onClick={() => {
-                              const next = active
-                                ? rem.days.filter((x) => x !== d)
-                                : [...rem.days, d]
-                              onUpdateReminder(rem.id, { days: next })
-                            }}
-                          >
-                            {WEEKDAYS_SHORT[d]}
-                          </button>
-                        )
-                      })}
+              {state.reminders.map((rem) => {
+                const draftVal = reminderLabelDrafts[rem.id]
+                const commitReminderLabel = () => {
+                  if (draftVal === undefined) return
+                  const clean = draftVal.trim()
+                  if (clean && clean !== rem.label) {
+                    onUpdateReminder(rem.id, { label: clean })
+                  }
+                  setReminderLabelDrafts((prev) => {
+                    const next = { ...prev }
+                    delete next[rem.id]
+                    return next
+                  })
+                }
+                return (
+                  <div key={rem.id} className="reminder-item-card">
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        className="text-input"
+                        value={draftVal ?? rem.label}
+                        onChange={(e) =>
+                          setReminderLabelDrafts((prev) => ({ ...prev, [rem.id]: e.target.value }))
+                        }
+                        onBlur={commitReminderLabel}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') e.currentTarget.blur()
+                        }}
+                      />
+                      <input
+                        type="time"
+                        className="text-input"
+                        style={{ width: 108 }}
+                        value={rem.time}
+                        onChange={(e) => onUpdateReminder(rem.id, { time: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon"
+                        onClick={() => onDeleteReminder(rem.id)}
+                        aria-label="Löschen"
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${rem.enabled ? 'btn-sage' : 'btn-secondary'}`}
-                      onClick={() => onUpdateReminder(rem.id, { enabled: !rem.enabled })}
-                    >
-                      {rem.enabled ? '✓ Aktiv' : 'Aus'}
-                    </button>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+                          const active = rem.days.includes(d)
+                          return (
+                            <button
+                              key={d}
+                              type="button"
+                              className={`weekday-pill ${active ? 'active' : ''}`}
+                              onClick={() => {
+                                const next = active
+                                  ? rem.days.filter((x) => x !== d)
+                                  : [...rem.days, d]
+                                onUpdateReminder(rem.id, { days: next })
+                              }}
+                            >
+                              {WEEKDAYS_SHORT[d]}
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${rem.enabled ? 'btn-sage' : 'btn-secondary'}`}
+                        onClick={() => onUpdateReminder(rem.id, { enabled: !rem.enabled })}
+                      >
+                        {rem.enabled ? '✓ Aktiv' : 'Aus'}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
 
             <div className="admin-box">
@@ -966,7 +1012,7 @@ export function HouseholdHub({
         className="muted-note"
         style={{ textAlign: 'center', margin: '14px 0 6px', fontSize: '0.74rem' }}
       >
-        Speisekorb v3.6
+        Speisekorb v{APP_VERSION}
       </p>
     </section>
   )

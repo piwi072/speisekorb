@@ -90,6 +90,7 @@ export function App() {
     recipe: Recipe
     dayIndex?: number
     slot?: MealSlot
+    weekKey?: string
   } | null>(null)
   const [editorTarget, setEditorTarget] = useState<{
     open: boolean
@@ -317,10 +318,9 @@ export function App() {
             votes={store.state.votes}
             members={store.state.household.members}
             currentMemberId={store.currentMember.id}
-            budgetTier={store.state.settings.budgetTier}
             onOpenDetail={(recipe) => {
               const existing = store.livePlannedMeals.find(
-                (m) => m.recipeId === recipe.id && !m.cooked && !m.isLeftover
+                (m) => m.recipeId === recipe.id && !m.cooked
               )
               setDetailTarget({ recipe, meal: existing })
             }}
@@ -347,6 +347,7 @@ export function App() {
             settings={store.state.settings}
             recipes={store.liveRecipes}
             plannedMeals={store.livePlannedMeals}
+            votes={store.state.votes}
             weekTemplates={store.liveWeekTemplates}
             onUpdateSettings={store.updateSettings}
             onApplyPeopleToAll={store.applyPeopleToAll}
@@ -354,9 +355,10 @@ export function App() {
             onOpenCookMode={(recipe, meal) =>
               setDetailTarget({ recipe, meal, initialViewMode: 'cook' })
             }
-            onSelectRecipeForCheck={(recipe, dayIndex, slot) =>
-              setQuickCheckTarget({ recipe, dayIndex, slot })
+            onSelectRecipeForCheck={(recipe, dayIndex, slot, weekKey) =>
+              setQuickCheckTarget({ recipe, dayIndex, slot, weekKey })
             }
+            onMoveMeal={store.movePlannedMeal}
             onToggleMealCooked={store.toggleMealCooked}
             onToggleFavorite={store.toggleFavorite}
             onUpdateFamilyNote={store.updateRecipeFamilyNote}
@@ -531,7 +533,10 @@ export function App() {
             store.livePlannedMeals.filter((m) => !m.cooked).length %
               Math.max(1, store.state.settings.daysCount)
           }
+          defaultWeekKey={quickCheckTarget.weekKey}
           defaultSlot={quickCheckTarget.slot}
+          planLayout={store.state.settings.planLayout}
+          daysCount={store.state.settings.daysCount}
           mealMode={store.state.settings.mealMode}
           pantry={store.state.pantry}
           openShoppingItems={store.liveShoppingItems}

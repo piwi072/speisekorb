@@ -89,13 +89,12 @@ export interface PlannedMeal {
   id: string
   recipeId: string
   dayIndex: number // 0 .. days-1 (used in 'days' layout)
+  weekKey?: string // ISO week e.g. "2026-W49" (omitted defaults to current week)
   slot: MealSlot
   servings: number
   note?: string
   addedBy?: string
   cooked?: boolean
-  isLeftover?: boolean // Second-day leftover portion (ingredients already covered by parent meal)
-  parentMealId?: string
   ownedIngredientKeys?: string[] // Ingredients user already has at home for THIS meal (e.g. Reis, Nudeln)
   updatedAt: string
   deletedAt?: string
@@ -107,7 +106,6 @@ export interface WeekTemplateMeal {
   slot: MealSlot
   servings: number
   note?: string
-  isLeftover?: boolean
 }
 
 export interface WeekTemplate {
@@ -253,6 +251,7 @@ export interface PlannerSettings {
   daysCount: number // 1 .. 14
   planLayout: PlanLayout
   mealMode: MealMode
+  includeNextWeekInShopping?: boolean // Opt-in: include next ISO week's planned meals in shopping list
   budgetEnabled: boolean
   weeklyBudget: number
   budgetTier: BudgetTier

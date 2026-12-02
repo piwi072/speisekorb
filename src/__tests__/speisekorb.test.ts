@@ -215,11 +215,11 @@ describe('Speisekorb v2.3 — Smart Shopping & Package Engine', () => {
     expect(basilItems[0].amount).toBe(1)
   })
 
-  it('supports 2-day cooking (leftover meal next day without double-buying ingredients)', () => {
-    let state = createInitialState('KORB-LEFTOVER')
+  it('scales planned servings accurately, reschedules meals cleanly, and removes ingredients when deleted', () => {
+    let state = createInitialState('KORB-PLAN-MOVE')
     state = { ...state, plannedMeals: [], shoppingItems: [] }
 
-    // Plan Spaghetti Bolognese for 2 days (8 total portions -> 4 today + 4 leftover tomorrow)
+    // Plan Spaghetti Bolognese for 8 servings (500 g per 4 servings -> 1000 g = 2 Pack.)
     state = applySavePlanFromDetail(
       state,
       {
@@ -228,25 +228,25 @@ describe('Speisekorb v2.3 — Smart Shopping & Package Engine', () => {
         dayIndex: 1,
         slot: 'main',
         note: '',
-        cookForTwoDays: true,
       },
       'Person 1'
     )
 
     const activeMeals = state.plannedMeals.filter((m) => !m.deletedAt)
-    expect(activeMeals).toHaveLength(2)
-    const mainMeal = activeMeals.find((m) => !m.isLeftover)!
-    const leftoverMeal = activeMeals.find((m) => m.isLeftover)!
-    expect(leftoverMeal.parentMealId).toBe(mainMeal.id)
-    expect(leftoverMeal.dayIndex).toBe(2)
+    expect(activeMeals).toHaveLength(1)
+    const mainMeal = activeMeals[0]
+    expect(mainMeal.dayIndex).toBe(1)
+    expect(mainMeal.weekKey).toMatch(/^\d{4}-W\d{2}$/)
 
-    // Spaghetti Bolognese needs 500 g Spaghetti for 4 servings -> 8 servings = 1000 g = 2 Pack. (NOT 3 Pack.!)
     const spaghetti = state.shoppingItems.find((i) => !i.deletedAt && i.normalizedKey === 'spaghetti')
     expect(spaghetti?.amount).toBe(2)
 
-    // Removing the main meal also removes its linked leftover meal
+    // Removing the meal clears it and its auto-generated shopping ingredients
     state = applyRemovePlannedMeal(state, mainMeal.id)
     expect(state.plannedMeals.filter((m) => !m.deletedAt)).toHaveLength(0)
+    expect(
+      state.shoppingItems.filter((i) => !i.deletedAt && i.normalizedKey === 'spaghetti')
+    ).toHaveLength(0)
   })
 })
 

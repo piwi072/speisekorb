@@ -3,6 +3,7 @@ import type {
   CategoryId,
   CustomItemTemplate,
   PantryInventory,
+  PlanLayout,
   PlannedMeal,
   Recipe,
   ShoppingItem,
@@ -10,6 +11,7 @@ import type {
   Unit,
 } from '../types'
 import { inferUnknownItemDetails } from './smartItemMeta'
+import { getIsoWeekKey, getWeekKeyForOffset, resolveMealWeekKey } from './weekCalendar'
 
 export function normalizeKey(name: string): string {
   return name
@@ -289,18 +291,33 @@ function convertToPackBase(
  * 4. Applies German supermarket package sizes (e.g. 250 g + 125 g Butter = 375 g -> 2 Pack., ~125 g Rest!).
  * 5. Respects learned Gewürzregal (dryStapleKeys) and Kühlschrank (fridgeKeys).
  */
+export interface ShoppingSyncOptions {
+  planLayout?: PlanLayout
+  includeNextWeekInShopping?: boolean
+  referenceDate?: Date
+}
+
 export function buildSyncedShoppingList(
   plannedMeals: PlannedMeal[],
   recipes: Recipe[],
   pantry: PantryInventory,
   existingItems: ShoppingItem[],
-  dismissedAutoKeys: string[]
+  dismissedAutoKeys: string[],
+  options?: ShoppingSyncOptions
 ): ShoppingItem[] {
   const drySet = buildCanonicalKeySet(pantry.dryStapleKeys)
   const fridgeSet = buildCanonicalKeySet(pantry.fridgeKeys)
   const dismissedSet = buildCanonicalKeySet(dismissedAutoKeys)
   const recipeMap = new Map(recipes.filter((r) => !r.deletedAt).map((r) => [r.id, r]))
   const nowIso = new Date().toISOString()
+
+  const filterByCalendarWeek = options?.planLayout === 'days'
+  const refDate = options?.referenceDate ?? new Date()
+  const currentWeekKey = filterByCalendarWeek ? getIsoWeekKey(refDate) : ''
+  const nextWeekKey =
+    filterByCalendarWeek && options?.includeNextWeekInShopping
+      ? getWeekKeyForOffset(1, refDate)
+      : ''
 
   const tombstones = existingItems.filter((i) => Boolean(i.deletedAt))
   const customListItems = existingItems.filter((i) => !i.deletedAt && Boolean(i.listId))
@@ -333,7 +350,13 @@ export function buildSyncedShoppingList(
   >()
 
   for (const meal of plannedMeals) {
-    if (meal.deletedAt || meal.cooked || meal.isLeftover) continue
+    if (meal.deletedAt || meal.cooked) continue
+    if (filterByCalendarWeek) {
+      const mealWeek = resolveMealWeekKey(meal, currentWeekKey)
+      if (mealWeek !== currentWeekKey && (!nextWeekKey || mealWeek !== nextWeekKey)) {
+        continue
+      }
+    }
     const recipe = recipeMap.get(meal.recipeId)
     if (!recipe) continue
     const mealOwnedSet = buildCanonicalKeySet(meal.ownedIngredientKeys ?? [])

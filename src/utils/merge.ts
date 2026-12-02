@@ -259,7 +259,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
   const recipeById = new Map(mergedRecipes.filter((r) => !r.deletedAt).map((r) => [r.id, r]))
   const reactivatedByNewerMeal = new Set<string>()
   for (const meal of mergedMeals) {
-    if (meal.deletedAt || meal.cooked || meal.isLeftover) continue
+    if (meal.deletedAt || meal.cooked) continue
     if ((meal.updatedAt ?? '') > olderUpdatedAt) {
       const recipe = recipeById.get(meal.recipeId)
       if (recipe) {
@@ -287,14 +287,6 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
           return true
         })
 
-  const reconciledShopping = buildSyncedShoppingList(
-    mergedMeals,
-    mergedRecipes,
-    mergedPantry,
-    rawMergedShopping,
-    mergedDismissed
-  )
-
   const pickBySectionTs = <T,>(
     localVal: T,
     remoteVal: T,
@@ -311,6 +303,25 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
       ? { value: remoteVal, ts: remoteTs }
       : { value: localVal, ts: localTs }
   }
+
+  const mergedSettings = pickBySectionTs(
+    local.settings,
+    remote.settings,
+    local.settingsUpdatedAt,
+    remote.settingsUpdatedAt
+  )
+
+  const reconciledShopping = buildSyncedShoppingList(
+    mergedMeals,
+    mergedRecipes,
+    mergedPantry,
+    rawMergedShopping,
+    mergedDismissed,
+    {
+      planLayout: mergedSettings.value.planLayout,
+      includeNextWeekInShopping: mergedSettings.value.includeNextWeekInShopping,
+    }
+  )
 
   const baseHousehold = remoteIsNewer ? remote.household : local.household
 
@@ -371,13 +382,6 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     geminiApiKey: mergedGeminiKey,
     geminiApiKeyUpdatedAt: mergedGeminiKeyTs,
   }
-
-  const mergedSettings = pickBySectionTs(
-    local.settings,
-    remote.settings,
-    local.settingsUpdatedAt,
-    remote.settingsUpdatedAt
-  )
 
   const mergedReminders = pickBySectionTs(
     local.reminders ?? remote.reminders,

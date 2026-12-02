@@ -872,7 +872,7 @@ export const STARTER_RECIPES: Recipe[] = [
     nutrition: { kcal: 420, protein: 12, carbs: 56, fat: 16 },
     tier: 'basic',
     mealTypes: ['main', 'lunch', 'dinner'],
-    tags: ['Pfanne', 'Vegetarisch', 'Schnell'],
+    tags: ['Pfanne', 'Schnell'],
     sourceUrl:
       'https://www.chefkoch.de/rezepte/3030761455813885/Schupfnudel-Sauerkraut-Pfanne.html',
     ingredients: [
@@ -1155,7 +1155,7 @@ export const STARTER_RECIPES: Recipe[] = [
     nutritionLabels: ['Sättigend'],
     tier: 'basic',
     mealTypes: ['main', 'lunch', 'dinner'],
-    tags: ['Ofengericht', 'Vegetarisch'],
+    tags: ['Ofengericht'],
     sourceUrl: 'https://emmikochteinfach.de/pizzateig-selber-machen-einfaches-rezept/',
     ingredients: [
       { name: 'Mehl', amount: 500, unit: 'g', category: 'pantry' },

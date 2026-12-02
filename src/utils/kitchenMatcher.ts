@@ -184,12 +184,12 @@ export function matchRecipesToKitchen(
         const hasProtLabel =
           Boolean(recipe.nutritionLabels?.includes('Proteinreich')) ||
           recipe.tags.includes('Proteinreich')
-        if (effectiveProt >= 30 || hasProtLabel) {
+        if (effectiveProt >= 28 || hasProtLabel) {
           score += 38
           reasons.push(
             recipe.nutrition?.protein
               ? `💪 ${recipe.nutrition.protein} g Protein`
-              : !recipe.isCustom && effectiveProt >= 30
+              : !recipe.isCustom && effectiveProt >= 28
                 ? `💪 ${effectiveProt} g Protein`
                 : '💪 Proteinreich'
           )

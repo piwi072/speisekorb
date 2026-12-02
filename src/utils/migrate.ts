@@ -108,6 +108,7 @@ export function migrateAppState(raw: unknown, depth = 0): AppState | null {
     daysCount: Math.max(1, Math.min(14, Number(rawSettings.daysCount) || 5)),
     planLayout: rawSettings.planLayout === 'days' ? 'days' : 'flexible',
     mealMode: rawSettings.mealMode === 'three_meals' ? 'three_meals' : 'single',
+    includeNextWeekInShopping: Boolean(rawSettings.includeNextWeekInShopping),
     budgetEnabled: Boolean(rawSettings.budgetEnabled),
     weeklyBudget: Math.max(10, Number(rawSettings.weeklyBudget) || 90),
     budgetTier: rawSettings.budgetTier === 'basic' ? 'basic' : 'normal',
@@ -117,14 +118,29 @@ export function migrateAppState(raw: unknown, depth = 0): AppState | null {
       : undefined,
   }
 
-  const plannedMeals = Array.isArray(obj.plannedMeals) ? obj.plannedMeals : []
+  // Safely strip legacy 2-day leftover rows from older backups/states without breaking existing households
+  const rawPlannedMeals = Array.isArray(obj.plannedMeals) ? obj.plannedMeals : []
+  const plannedMeals = rawPlannedMeals
+    .filter((m) => !(m as { isLeftover?: boolean }).isLeftover)
+    .map((m) => {
+      const cleaned = { ...m } as (typeof rawPlannedMeals)[number] & {
+        isLeftover?: boolean
+        parentMealId?: string
+      }
+      delete cleaned.isLeftover
+      delete cleaned.parentMealId
+      return cleaned
+    })
   const dismissedAutoKeys = Array.isArray(obj.dismissedAutoKeys) ? obj.dismissedAutoKeys : []
   const rawShopping = Array.isArray(obj.shoppingItems) ? obj.shoppingItems : []
 
   const shoppingItems = (
     obj.version === 2
       ? rawShopping
-      : buildSyncedShoppingList(plannedMeals, recipes, pantry, rawShopping, dismissedAutoKeys)
+      : buildSyncedShoppingList(plannedMeals, recipes, pantry, rawShopping, dismissedAutoKeys, {
+          planLayout: settings.planLayout,
+          includeNextWeekInShopping: settings.includeNextWeekInShopping,
+        })
   ).map((item) =>
     item.id === 'manual-init-2' && item.store === 'drogerie'
       ? { ...item, store: 'supermarket' as const }
@@ -177,10 +193,20 @@ export function migrateAppState(raw: unknown, depth = 0): AppState | null {
       : col
   )
 
-  const weekTemplates =
+  const rawTemplates =
     Array.isArray(obj.weekTemplates) && obj.weekTemplates.length > 0
       ? obj.weekTemplates
       : DEFAULT_WEEK_TEMPLATES
+  const weekTemplates = rawTemplates.map((tpl) => ({
+    ...tpl,
+    meals: (tpl.meals ?? [])
+      .filter((m) => !(m as { isLeftover?: boolean }).isLeftover)
+      .map((m) => {
+        const cleaned = { ...m } as (typeof tpl.meals)[number] & { isLeftover?: boolean }
+        delete cleaned.isLeftover
+        return cleaned
+      }),
+  }))
 
   const rawVotes: Record<string, string[]> =
     obj.votes && typeof obj.votes === 'object' ? (obj.votes as Record<string, string[]>) : {}

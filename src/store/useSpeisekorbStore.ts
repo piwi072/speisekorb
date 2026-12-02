@@ -8,6 +8,7 @@ import type {
   CategoryId,
   CustomShoppingList,
   LoyaltyCard,
+  MealSlot,
   PlannerSettings,
   Recipe,
   ReminderSetting,
@@ -41,6 +42,7 @@ import {
   type SyncStatus,
 } from '../utils/sync'
 import { createSamplePurchaseHistory } from '../utils/tracker'
+import { getIsoWeekKey, resolveMealWeekKey } from '../utils/weekCalendar'
 import { updatePantryWithTimestamps } from './pantryHelpers'
 import {
   applyAddShoppingItem,
@@ -49,6 +51,7 @@ import {
   applyCompleteShopping,
   applyDeleteRecipe,
   applyLoadWeekTemplate,
+  applyMovePlannedMeal,
   applyReceiptScanToState,
   applyRemovePlannedMeal,
   applySavePlanFromDetail,
@@ -442,7 +445,7 @@ export function useSpeisekorbStore() {
       commit((prev) => applySavePlanFromDetail(prev, payload, currentMember.name), {
         undoable: true,
       })
-      showToast(payload.cookForTwoDays ? 'Für 2 Tage eingeplant' : 'Eingeplant', true)
+      showToast('Eingeplant', true)
     },
     [commit, currentMember.name, showToast]
   )
@@ -459,12 +462,24 @@ export function useSpeisekorbStore() {
           prev.recipes,
           prev.pantry,
           prev.shoppingItems,
-          prev.dismissedAutoKeys
+          prev.dismissedAutoKeys,
+          {
+            planLayout: prev.settings.planLayout,
+            includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+          }
         )
         return { ...prev, plannedMeals, shoppingItems }
       })
     },
     [commit]
+  )
+
+  const movePlannedMeal = useCallback(
+    (mealId: string, target: { dayIndex: number; slot?: MealSlot; weekKey?: string }) => {
+      commit((prev) => applyMovePlannedMeal(prev, mealId, target), { undoable: true })
+      showToast('Verschoben', true)
+    },
+    [commit, showToast]
   )
 
   const toggleMealCooked = useCallback(
@@ -486,47 +501,69 @@ export function useSpeisekorbStore() {
     [commit, showToast]
   )
 
-  const autoFillWeek = useCallback(() => {
-    commit((prev) => applyAutoFillWeek(prev, currentMember.name), { undoable: true })
-    showToast('Woche vorgeschlagen', true)
-  }, [commit, currentMember.name, showToast])
+  const autoFillWeek = useCallback(
+    (weekKey?: string) => {
+      commit((prev) => applyAutoFillWeek(prev, currentMember.name, undefined, weekKey), {
+        undoable: true,
+      })
+      showToast('Woche vorgeschlagen', true)
+    },
+    [commit, currentMember.name, showToast]
+  )
 
-  const clearWeek = useCallback(() => {
-    const now = new Date().toISOString()
-    commit(
-      (prev) => {
-        const plannedMeals = prev.plannedMeals.map((m) =>
-          m.deletedAt ? m : { ...m, deletedAt: now, updatedAt: now }
-        )
-        const shoppingItems = buildSyncedShoppingList(
-          plannedMeals,
-          prev.recipes,
-          prev.pantry,
-          prev.shoppingItems,
-          []
-        )
-        return { ...prev, plannedMeals, shoppingItems, dismissedAutoKeys: [] }
-      },
-      { undoable: true }
-    )
-    showToast('Wochenplan geleert', true)
-  }, [commit, showToast])
+  const clearWeek = useCallback(
+    (weekKey?: string) => {
+      const now = new Date().toISOString()
+      const currentWeekKey = getIsoWeekKey()
+      commit(
+        (prev) => {
+          const plannedMeals = prev.plannedMeals.map((m) => {
+            if (m.deletedAt) return m
+            if (
+              prev.settings.planLayout === 'days' &&
+              weekKey &&
+              resolveMealWeekKey(m, currentWeekKey) !== weekKey
+            ) {
+              return m
+            }
+            return { ...m, deletedAt: now, updatedAt: now }
+          })
+          const shoppingItems = buildSyncedShoppingList(
+            plannedMeals,
+            prev.recipes,
+            prev.pantry,
+            prev.shoppingItems,
+            [],
+            {
+              planLayout: prev.settings.planLayout,
+              includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+            }
+          )
+          return { ...prev, plannedMeals, shoppingItems, dismissedAutoKeys: [] }
+        },
+        { undoable: true }
+      )
+      showToast('Wochenplan geleert', true)
+    },
+    [commit, showToast]
+  )
 
   const saveWeekTemplate = useCallback(
-    (name: string, emoji = '📋') => {
+    (name: string, emoji = '📋', weekKey?: string) => {
       if (!name.trim()) return
-      commit((prev) => applySaveWeekTemplate(prev, name, emoji))
+      commit((prev) => applySaveWeekTemplate(prev, name, emoji, undefined, weekKey))
       showToast(`Wochenvorlage „${name.trim()}“ gespeichert!`)
     },
     [commit, showToast]
   )
 
   const loadWeekTemplate = useCallback(
-    (templateId: string) => {
+    (templateId: string, weekKey?: string) => {
       const found = (stateRef.current.weekTemplates ?? []).find((t) => t.id === templateId)
-      commit((prev) => applyLoadWeekTemplate(prev, templateId, currentMember.name), {
-        undoable: true,
-      })
+      commit(
+        (prev) => applyLoadWeekTemplate(prev, templateId, currentMember.name, undefined, weekKey),
+        { undoable: true }
+      )
       if (found) showToast(`Vorlage „${found.name}“ geladen!`, true)
     },
     [commit, currentMember.name, showToast]
@@ -601,7 +638,11 @@ export function useSpeisekorbStore() {
           recipes,
           prev.pantry,
           prev.shoppingItems,
-          prev.dismissedAutoKeys
+          prev.dismissedAutoKeys,
+          {
+            planLayout: prev.settings.planLayout,
+            includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+          }
         )
         return { ...prev, recipes, shoppingItems }
       })
@@ -644,11 +685,30 @@ export function useSpeisekorbStore() {
   const updateSettings = useCallback(
     (patch: Partial<PlannerSettings>) => {
       const now = new Date().toISOString()
-      commit((prev) => ({
-        ...prev,
-        settings: { ...prev.settings, ...patch },
-        settingsUpdatedAt: now,
-      }))
+      commit((prev) => {
+        const nextSettings = { ...prev.settings, ...patch }
+        const shouldResyncShopping =
+          patch.planLayout !== undefined || patch.includeNextWeekInShopping !== undefined
+        const shoppingItems = shouldResyncShopping
+          ? buildSyncedShoppingList(
+              prev.plannedMeals,
+              prev.recipes,
+              prev.pantry,
+              prev.shoppingItems,
+              prev.dismissedAutoKeys,
+              {
+                planLayout: nextSettings.planLayout,
+                includeNextWeekInShopping: nextSettings.includeNextWeekInShopping,
+              }
+            )
+          : prev.shoppingItems
+        return {
+          ...prev,
+          settings: nextSettings,
+          settingsUpdatedAt: now,
+          shoppingItems,
+        }
+      })
     },
     [commit]
   )
@@ -665,7 +725,11 @@ export function useSpeisekorbStore() {
           prev.recipes,
           prev.pantry,
           prev.shoppingItems,
-          prev.dismissedAutoKeys
+          prev.dismissedAutoKeys,
+          {
+            planLayout: prev.settings.planLayout,
+            includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+          }
         )
         return { ...prev, plannedMeals, shoppingItems }
       })
@@ -692,7 +756,11 @@ export function useSpeisekorbStore() {
           prev.recipes,
           pantry,
           prev.shoppingItems,
-          prev.dismissedAutoKeys
+          prev.dismissedAutoKeys,
+          {
+            planLayout: prev.settings.planLayout,
+            includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+          }
         )
         return { ...prev, pantry, shoppingItems }
       })
@@ -717,7 +785,11 @@ export function useSpeisekorbStore() {
           prev.recipes,
           pantry,
           prev.shoppingItems,
-          prev.dismissedAutoKeys
+          prev.dismissedAutoKeys,
+          {
+            planLayout: prev.settings.planLayout,
+            includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+          }
         )
         return { ...prev, pantry, shoppingItems }
       })
@@ -737,7 +809,11 @@ export function useSpeisekorbStore() {
           prev.recipes,
           pantry,
           prev.shoppingItems,
-          prev.dismissedAutoKeys
+          prev.dismissedAutoKeys,
+          {
+            planLayout: prev.settings.planLayout,
+            includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+          }
         )
         return { ...prev, pantry, shoppingItems }
       })
@@ -759,7 +835,11 @@ export function useSpeisekorbStore() {
             prev.recipes,
             pantry,
             prev.shoppingItems,
-            prev.dismissedAutoKeys
+            prev.dismissedAutoKeys,
+            {
+              planLayout: prev.settings.planLayout,
+              includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+            }
           )
           return { ...prev, pantry, shoppingItems }
         },
@@ -1509,6 +1589,7 @@ export function useSpeisekorbStore() {
     handleUndo,
     savePlanFromDetail,
     changePlannedServings,
+    movePlannedMeal,
     toggleMealCooked,
     removePlannedMeal,
     autoFillWeek,

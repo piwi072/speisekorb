@@ -13,7 +13,6 @@ import {
   X,
 } from 'lucide-react'
 import type {
-  BudgetTier,
   HouseholdMember,
   NutritionLabel,
   PantryInventory,
@@ -56,7 +55,6 @@ interface DishOverviewProps {
   votes: Record<string, string[]>
   members: HouseholdMember[]
   currentMemberId: string
-  budgetTier: BudgetTier
   onOpenDetail: (recipe: Recipe) => void
   onQuickPlan: (recipe: Recipe) => void
   onChangePlannedServings: (mealId: string, servings: number) => void
@@ -101,7 +99,6 @@ export function DishOverview({
   votes,
   members,
   currentMemberId,
-  budgetTier,
   onOpenDetail,
   onQuickPlan,
   onChangePlannedServings,
@@ -191,13 +188,9 @@ export function DishOverview({
     return [...list].sort((a, b) => {
       const voteDiff = (votes[b.id]?.length ?? 0) - (votes[a.id]?.length ?? 0)
       if (voteDiff !== 0) return voteDiff
-      const favDiff = Number(Boolean(b.favorite)) - Number(Boolean(a.favorite))
-      if (favDiff !== 0) return favDiff
-      const aBasic = budgetTier === 'basic' && a.tier === 'basic' ? 1 : 0
-      const bBasic = budgetTier === 'basic' && b.tier === 'basic' ? 1 : 0
-      return bBasic - aBasic
+      return Number(Boolean(b.favorite)) - Number(Boolean(a.favorite))
     })
-  }, [recipes, query, filter, plannedByRecipe, votes, pantryMatchMap, budgetTier])
+  }, [recipes, query, filter, plannedByRecipe, votes, pantryMatchMap])
 
   const handleSurprise = () => {
     const unplanned = filteredRecipes.filter((r) => !plannedByRecipe.has(r.id))
@@ -317,7 +310,7 @@ export function DishOverview({
         <div className="dish-grid">
           {filteredRecipes.map((recipe) => {
             const entries = plannedByRecipe.get(recipe.id) ?? []
-            const primaryPlan = entries.find((m) => !m.isLeftover) ?? entries[0]
+            const primaryPlan = entries[0]
             const isPlanned = entries.length > 0
             const pantryMatch = pantryMatchMap.get(recipe.id)
             const voterIds = votes[recipe.id] ?? []
@@ -351,11 +344,7 @@ export function DishOverview({
                     {isPlanned ? (
                       <span className="dish-pill planned-pill">
                         <Check size={12} />
-                        {entries.some((e) => e.isLeftover)
-                          ? '2 Tage geplant'
-                          : entries.length > 1
-                            ? `${entries.length}× geplant`
-                            : 'Geplant'}
+                        {entries.length > 1 ? `${entries.length}× geplant` : 'Geplant'}
                       </span>
                     ) : pantryMatch && pantryMatch.have >= 3 ? (
                       <span className="dish-pill pantry-pill">
