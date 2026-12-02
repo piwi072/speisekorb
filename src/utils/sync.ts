@@ -76,11 +76,14 @@ export function saveShoppingUiPrefs(prefs: ShoppingUiPrefs): void {
 }
 
 const VALID_TABS = new Set<TabId>(['dishes', 'plan', 'kitchen', 'shopping', 'household'])
+const STORAGE_KITCHEN_SUBTAB_KEY = 'speisekorb_kitchen_subtab_v1'
+export type KitchenSubTab = 'cook' | 'fridge' | 'drawer'
+const VALID_KITCHEN_SUBTABS = new Set<KitchenSubTab>(['cook', 'fridge', 'drawer'])
 let memoryActiveTab: TabId | null = null
 
-export function loadActiveTab(): TabId | null {
+export function loadSessionActiveTab(): TabId | null {
   try {
-    if (typeof sessionStorage !== 'undefined') {
+    if (typeof sessionStorage !== 'undefined' && typeof sessionStorage.getItem === 'function') {
       const fromSession = sessionStorage.getItem(STORAGE_ACTIVE_TAB_KEY)
       if (fromSession && VALID_TABS.has(fromSession as TabId)) {
         return fromSession as TabId
@@ -89,6 +92,28 @@ export function loadActiveTab(): TabId | null {
   } catch {
     // ignore
   }
+  return null
+}
+
+export function isPageReloadNavigation(): boolean {
+  try {
+    if (typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function') {
+      const nav = performance.getEntriesByType('navigation')[0] as
+        | { type?: string }
+        | undefined
+      if (nav?.type === 'reload' || nav?.type === 'back_forward') {
+        return true
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return false
+}
+
+export function loadActiveTab(): TabId | null {
+  const fromSession = loadSessionActiveTab()
+  if (fromSession) return fromSession
   try {
     if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
       const fromLocal = localStorage.getItem(STORAGE_ACTIVE_TAB_KEY)
@@ -102,11 +127,36 @@ export function loadActiveTab(): TabId | null {
   return memoryActiveTab
 }
 
+/**
+ * Resolves the initial tab on app boot:
+ * - Explicit deep-links (?add, ?voice, ?tab) always win.
+ * - Pull-to-refresh / reload in the same session stays on the exact tab the user was viewing.
+ * - A fresh app launch opens directly on Einkaufen ('shopping').
+ */
+export function resolveInitialTab(): TabId {
+  const params = getJoinParamsFromUrl()
+  if (params.quickAdd || params.startVoice) {
+    return 'shopping'
+  }
+  const tabParam = params.tab
+  if (tabParam && VALID_TABS.has(tabParam as TabId)) {
+    return tabParam as TabId
+  }
+  const sessionTab = loadSessionActiveTab()
+  if (sessionTab) {
+    return sessionTab
+  }
+  if (isPageReloadNavigation()) {
+    return loadActiveTab() ?? 'shopping'
+  }
+  return 'shopping'
+}
+
 export function saveActiveTab(tab: TabId): void {
   if (!VALID_TABS.has(tab)) return
   memoryActiveTab = tab
   try {
-    if (typeof sessionStorage !== 'undefined') {
+    if (typeof sessionStorage !== 'undefined' && typeof sessionStorage.setItem === 'function') {
       sessionStorage.setItem(STORAGE_ACTIVE_TAB_KEY, tab)
     }
   } catch {
@@ -115,6 +165,31 @@ export function saveActiveTab(tab: TabId): void {
   try {
     if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
       localStorage.setItem(STORAGE_ACTIVE_TAB_KEY, tab)
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function loadKitchenSubTab(): KitchenSubTab {
+  try {
+    if (typeof sessionStorage !== 'undefined' && typeof sessionStorage.getItem === 'function') {
+      const saved = sessionStorage.getItem(STORAGE_KITCHEN_SUBTAB_KEY)
+      if (saved && VALID_KITCHEN_SUBTABS.has(saved as KitchenSubTab)) {
+        return saved as KitchenSubTab
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return 'cook'
+}
+
+export function saveKitchenSubTab(subTab: KitchenSubTab): void {
+  if (!VALID_KITCHEN_SUBTABS.has(subTab)) return
+  try {
+    if (typeof sessionStorage !== 'undefined' && typeof sessionStorage.setItem === 'function') {
+      sessionStorage.setItem(STORAGE_KITCHEN_SUBTAB_KEY, subTab)
     }
   } catch {
     // ignore

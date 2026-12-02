@@ -21,7 +21,7 @@ import {
   getActiveReminderNow,
   isReminderDismissedToday,
 } from './utils/notifications'
-import { getJoinParamsFromUrl, saveActiveTab } from './utils/sync'
+import { getJoinParamsFromUrl, resolveInitialTab, saveActiveTab } from './utils/sync'
 
 const DishDetailSheet = lazy(() =>
   import('./components/DishDetailSheet').then((m) => ({ default: m.DishDetailSheet }))
@@ -37,24 +37,6 @@ const RecipeEditorModal = lazy(() =>
 )
 
 type MainTabId = Exclude<TabId, 'household'>
-
-function resolveInitialTab(): TabId {
-  const params = getJoinParamsFromUrl()
-  if (params.quickAdd || params.startVoice) {
-    return 'shopping'
-  }
-  const tabParam = params.tab
-  if (
-    tabParam === 'shopping' ||
-    tabParam === 'plan' ||
-    tabParam === 'kitchen' ||
-    tabParam === 'household' ||
-    tabParam === 'dishes'
-  ) {
-    return tabParam
-  }
-  return 'shopping'
-}
 
 export function App() {
   const store = useSpeisekorbStore()
@@ -78,20 +60,24 @@ export function App() {
   const switchMainTab = (tab: MainTabId) => {
     setOpenAdminOnHousehold(false)
     setLastMainTab(tab)
+    saveActiveTab(tab)
     setActiveTab(tab)
   }
 
   const toggleProfileView = () => {
     setOpenAdminOnHousehold(false)
     if (activeTab === 'household') {
+      saveActiveTab(lastMainTab)
       setActiveTab(lastMainTab)
     } else {
+      saveActiveTab('household')
       setActiveTab('household')
     }
   }
 
   const openGeminiSetup = () => {
     setOpenAdminOnHousehold(true)
+    saveActiveTab('household')
     setActiveTab('household')
   }
 
@@ -369,7 +355,6 @@ export function App() {
               onToggleDryStaple={store.toggleDryStaple}
               onToggleFridgeItem={store.toggleFridgeItem}
               onAddPantryItemsBulk={store.addPantryItemsBulk}
-              onMarkEmptyAndBuy={store.markEmptyAndBuy}
               onAddMissingToShopping={(names) => store.addShoppingItemsBulk(names, 'recipe')}
               onOpenRecipeDetail={(recipe) => setDetailTarget({ recipe })}
               onOpenCookMode={(recipe) => setDetailTarget({ recipe, initialViewMode: 'cook' })}

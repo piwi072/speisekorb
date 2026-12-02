@@ -83,9 +83,12 @@ import {
   generateHouseholdCode,
   isStoreModeActive,
   loadActiveTab,
+  loadKitchenSubTab,
   loadShoppingUiPrefs,
   nextStoreModeAfterToggle,
+  resolveInitialTab,
   saveActiveTab,
+  saveKitchenSubTab,
   saveShoppingUiPrefs,
 } from '../utils/sync'
 import {
@@ -2329,6 +2332,55 @@ describe('Speisekorb v3.6 — Modern Cooking Studio, Greek Classics & Voice Assi
     const migrated = migrateAppState(legacyWithCombined)!
     expect(migrated.pantry.fridgeKeys).toEqual(['milch', 'quark', 'skyr', 'joghurt'])
     expect(migrated.weeklyBasics.map((b) => b.name)).toEqual(['Joghurt', 'Quark', 'Skyr'])
+  })
+
+  it('starts fresh sessions on Einkaufen while preserving the active tab and kitchen sub-tab across reloads', () => {
+    const storeMap = new Map<string, string>()
+    const fakeSessionStorage = {
+      getItem: (k: string) => storeMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        storeMap.set(k, v)
+      },
+      removeItem: (k: string) => {
+        storeMap.delete(k)
+      },
+      clear: () => {
+        storeMap.clear()
+      },
+    }
+    const prevSession = (globalThis as { sessionStorage?: unknown }).sessionStorage
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      value: fakeSessionStorage,
+      configurable: true,
+      writable: true,
+    })
+
+    try {
+      // Fresh app launch (empty sessionStorage) starts on Einkaufen ('shopping')
+      expect(resolveInitialTab()).toBe('shopping')
+      expect(loadKitchenSubTab()).toBe('cook')
+
+      // Switching to Küche -> Vorrat and reloading (pull-to-refresh) keeps the exact same tab & sub-tab!
+      saveActiveTab('kitchen')
+      saveKitchenSubTab('fridge')
+      expect(resolveInitialTab()).toBe('kitchen')
+      expect(loadKitchenSubTab()).toBe('fridge')
+
+      // Switching to Plan and reloading stays on Plan
+      saveActiveTab('plan')
+      expect(resolveInitialTab()).toBe('plan')
+
+      // Closing app / starting a new session clears sessionStorage -> fresh boot opens Einkaufen again
+      fakeSessionStorage.clear()
+      expect(resolveInitialTab()).toBe('shopping')
+      expect(loadKitchenSubTab()).toBe('cook')
+    } finally {
+      Object.defineProperty(globalThis, 'sessionStorage', {
+        value: prevSession,
+        configurable: true,
+        writable: true,
+      })
+    }
   })
 })
 

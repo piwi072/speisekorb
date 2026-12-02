@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Camera,
   Check,
@@ -32,7 +32,12 @@ import {
   matchRecipesToKitchen,
   type DetectedKitchenItem,
 } from '../utils/kitchenMatcher'
-import { loadGeminiApiKey } from '../utils/sync'
+import {
+  loadGeminiApiKey,
+  loadKitchenSubTab,
+  saveKitchenSubTab,
+  type KitchenSubTab,
+} from '../utils/sync'
 import { DishCover } from './DishCover'
 import { ItemIcon } from './ItemIcon'
 import { ModalSheet } from './ModalSheet'
@@ -47,7 +52,6 @@ interface KitchenHubProps {
   onToggleDryStaple: (name: string) => void
   onToggleFridgeItem: (name: string) => void
   onAddPantryItemsBulk: (payload: { fridge?: string[]; dry?: string[] }) => void
-  onMarkEmptyAndBuy: (name: string, from: 'dry' | 'fridge') => void
   onAddMissingToShopping: (names: string[]) => void
   onOpenRecipeDetail: (recipe: Recipe) => void
   onOpenCookMode?: (recipe: Recipe) => void
@@ -57,19 +61,19 @@ interface KitchenHubProps {
 }
 
 const GOALS: Array<{ id: CookingGoal; label: string; emoji: string }> = [
-  { id: 'leftovers', label: 'Reste verwerten', emoji: '♻️' },
+  { id: 'leftovers', label: 'Reste', emoji: '♻️' },
   { id: 'quick', label: 'Schnell', emoji: '⚡' },
   { id: 'protein', label: 'Protein', emoji: '💪' },
-  { id: 'veggie', label: 'Vegetarisch', emoji: '🥦' },
+  { id: 'veggie', label: 'Veggie', emoji: '🥦' },
 ]
 
 const DRY_DRAWER_BY_KEY = new Map(DRY_DRAWER_STAPLES.map((d) => [normalizeKey(d.name), d]))
 
-function prettyLabelForKey(key: string): { name: string; icon: string } {
+function prettyLabelForKey(key: string): { name: string; label: string; icon: string } {
   const catMatch = getCatalogItemByNormKey(key) ?? getCatalogItemByNormKey(resolveCanonicalCatalogKey(key))
-  if (catMatch) return { name: catMatch.name, icon: catMatch.icon }
+  if (catMatch) return { name: catMatch.name, label: catMatch.shortLabel ?? catMatch.name, icon: catMatch.icon }
   const dryMatch = DRY_DRAWER_BY_KEY.get(key)
-  if (dryMatch) return { name: dryMatch.name, icon: dryMatch.icon }
+  if (dryMatch) return { name: dryMatch.name, label: dryMatch.shortLabel ?? dryMatch.name, icon: dryMatch.icon }
 
   const readable = key
     .replace(/ae/g, 'ä')
@@ -78,7 +82,7 @@ function prettyLabelForKey(key: string): { name: string; icon: string } {
     .replace(/-/g, ' ')
     .trim()
   const capitalized = readable ? readable.charAt(0).toUpperCase() + readable.slice(1) : key
-  return { name: capitalized, icon: inferItemMeta(capitalized).icon }
+  return { name: capitalized, label: capitalized, icon: inferItemMeta(capitalized).icon }
 }
 
 export function KitchenHub({
@@ -91,7 +95,6 @@ export function KitchenHub({
   onToggleDryStaple,
   onToggleFridgeItem,
   onAddPantryItemsBulk,
-  onMarkEmptyAndBuy,
   onAddMissingToShopping,
   onOpenRecipeDetail,
   onOpenCookMode,
@@ -99,10 +102,19 @@ export function KitchenHub({
   onOpenGeminiSetup,
   onNotifyToast,
 }: KitchenHubProps) {
-  const [subTab, setSubTab] = useState<'cook' | 'fridge' | 'drawer'>('cook')
+  const [subTab, setSubTab] = useState<KitchenSubTab>(loadKitchenSubTab)
   const [goals, setGoals] = useState<CookingGoal[]>(['leftovers'])
   const [customFridgeInput, setCustomFridgeInput] = useState('')
   const [customDryInput, setCustomDryInput] = useState('')
+
+  useEffect(() => {
+    saveKitchenSubTab(subTab)
+  }, [subTab])
+
+  const switchSubTab = (next: KitchenSubTab) => {
+    saveKitchenSubTab(next)
+    setSubTab(next)
+  }
 
   // Structured AI Kitchen Photo Scanner state
   const [scanPhotos, setScanPhotos] = useState<string[]>([])
@@ -125,21 +137,14 @@ export function KitchenHub({
 
   const fridgeSet = useMemo(() => buildCanonicalKeySet(pantry.fridgeKeys), [pantry.fridgeKeys])
   const drySet = useMemo(() => buildCanonicalKeySet(pantry.dryStapleKeys), [pantry.dryStapleKeys])
-  const onListSet = useMemo(
-    () =>
-      buildCanonicalKeySet(
-        openShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)
-      ),
-    [openShoppingItems]
-  )
 
   const freshGroups = useMemo(() => {
     const fresh = GROCERY_CATALOG.filter((c) => c.isFresh)
     return [
-      { id: 'gemuese', title: '🥬 Gemüse & Kräuter', items: fresh.filter((i) => i.fridgeGroup === 'gemuese') },
-      { id: 'obst', title: '🍎 Obst', items: fresh.filter((i) => i.fridgeGroup === 'obst') },
-      { id: 'kuehlung', title: '🧀 Kühlregal & Milchprodukte', items: fresh.filter((i) => i.fridgeGroup === 'kuehlung') },
-      { id: 'protein', title: '💪 Proteine', items: fresh.filter((i) => i.fridgeGroup === 'protein') },
+      { id: 'gemuese', title: 'Gemüse & Kräuter', items: fresh.filter((i) => i.fridgeGroup === 'gemuese') },
+      { id: 'obst', title: 'Obst', items: fresh.filter((i) => i.fridgeGroup === 'obst') },
+      { id: 'kuehlung', title: 'Kühlregal', items: fresh.filter((i) => i.fridgeGroup === 'kuehlung') },
+      { id: 'protein', title: 'Proteine', items: fresh.filter((i) => i.fridgeGroup === 'protein') },
     ]
   }, [])
 
@@ -154,9 +159,9 @@ export function KitchenHub({
 
   const drawerGroups = useMemo(
     () => [
-      { id: 'gewuerze', title: '🧂 Gewürzregal (lernt automatisch mit)', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'gewuerze') },
-      { id: 'oele', title: '🫒 Öle, Essig & Saucen', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'oele') },
-      { id: 'backen', title: '🧁 Zucker, Backpulver & Süßes', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'backen') },
+      { id: 'gewuerze', title: 'Gewürze', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'gewuerze') },
+      { id: 'oele', title: 'Öle & Saucen', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'oele') },
+      { id: 'backen', title: 'Backen & Süßes', items: DRY_DRAWER_STAPLES.filter((i) => i.group === 'backen') },
     ],
     []
   )
@@ -388,13 +393,13 @@ export function KitchenHub({
           <button
             type="button"
             id="btn-kitchen-photo-scan"
-            className="btn btn-primary btn-sm"
+            className="btn btn-secondary btn-sm"
             disabled={scanningPhoto}
             onClick={triggerPhotoPicker}
             title="Kühlschrank oder Vorrat fotografieren bzw. aus Galerie wählen — KI erkennt Zutaten"
           >
             <Camera size={15} />
-            <span>{scanningPhoto ? 'Analysiere…' : 'Foto scannen'}</span>
+            <span>{scanningPhoto ? 'Analysiere…' : 'Foto'}</span>
           </button>
         </div>
       </div>
@@ -403,23 +408,23 @@ export function KitchenHub({
         <button
           type="button"
           className={`segment-btn ${subTab === 'cook' ? 'active' : ''}`}
-          onClick={() => setSubTab('cook')}
+          onClick={() => switchSubTab('cook')}
         >
           Ideen
         </button>
         <button
           type="button"
           className={`segment-btn ${subTab === 'fridge' ? 'active' : ''}`}
-          onClick={() => setSubTab('fridge')}
+          onClick={() => switchSubTab('fridge')}
         >
-          Vorrat ({pantry.fridgeKeys.length})
+          Vorrat{pantry.fridgeKeys.length > 0 ? ` (${pantry.fridgeKeys.length})` : ''}
         </button>
         <button
           type="button"
           className={`segment-btn ${subTab === 'drawer' ? 'active' : ''}`}
-          onClick={() => setSubTab('drawer')}
+          onClick={() => switchSubTab('drawer')}
         >
-          Gewürze ({pantry.dryStapleKeys.length})
+          Gewürze{pantry.dryStapleKeys.length > 0 ? ` (${pantry.dryStapleKeys.length})` : ''}
         </button>
       </div>
 
@@ -651,7 +656,7 @@ export function KitchenHub({
 
           {dynamicIdea && (
             <div className="match-card dynamic-idea" style={{ marginBottom: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <span
                   style={{
                     fontSize: '0.73rem',
@@ -667,13 +672,13 @@ export function KitchenHub({
                   <Wand2 size={14} />
                   Aus deinem Vorrat
                 </span>
-                <span className="tier-tag">
-                  {dynamicIdea.prepMinutes} Min. · ~{dynamicIdea.proteinGrams} g Protein
+                <span className="muted-note" style={{ fontWeight: 600 }}>
+                  {dynamicIdea.prepMinutes} Min.
                 </span>
               </div>
 
               <div>
-                <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.15rem' }}>
+                <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.1rem' }}>
                   {dynamicIdea.coverEmoji} {dynamicIdea.title}
                 </h2>
                 <p className="muted-note" style={{ marginTop: 4 }}>
@@ -685,7 +690,9 @@ export function KitchenHub({
                 <button
                   type="button"
                   className="btn btn-sage btn-sm"
-                  onClick={() => onOpenRecipeDetail(dynamicIdea)}
+                  onClick={() =>
+                    onOpenCookMode ? onOpenCookMode(dynamicIdea) : onOpenRecipeDetail(dynamicIdea)
+                  }
                 >
                   <ChefHat size={15} />
                   Kochen
@@ -703,63 +710,62 @@ export function KitchenHub({
           )}
 
           <div className="section-heading" style={{ marginTop: 4 }}>
-            <h2>
-              <Sparkles size={16} color="var(--terracotta)" />
-              Passende Gerichte
-            </h2>
+            <h2>Passende Gerichte</h2>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {matches.map((m) => (
-              <div key={m.recipe.id} className="match-card">
-                <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                  <div
-                    className="flexible-meal-thumb"
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => onOpenRecipeDetail(m.recipe)}
-                  >
-                    <DishCover recipe={m.recipe} compact />
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0, cursor: 'pointer' }} onClick={() => onOpenRecipeDetail(m.recipe)}>
-                    <div style={{ fontWeight: 700, fontSize: '0.96rem' }}>{m.recipe.title}</div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-                      <span className="tier-tag basic" style={{ fontSize: '0.72rem' }}>
-                        ✓ {m.haveCount}/{m.totalCount} da
-                      </span>
-                      {m.reasons.slice(0, 2).map((r) => (
-                        <span key={r} className="tier-tag">
-                          {r}
-                        </span>
-                      ))}
+            {matches.map((m) => {
+              const allHave = m.missingIngredients.length === 0
+              return (
+                <div key={m.recipe.id} className="match-card">
+                  <div className="kitchen-match-top">
+                    <div
+                      className="flexible-meal-thumb"
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => onOpenRecipeDetail(m.recipe)}
+                    >
+                      <DishCover recipe={m.recipe} compact />
                     </div>
+                    <div
+                      style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}
+                      onClick={() => onOpenRecipeDetail(m.recipe)}
+                    >
+                      <div style={{ fontWeight: 700, fontSize: '0.96rem' }}>{m.recipe.title}</div>
+                      <div className={`kitchen-match-meta ${allHave ? 'ready' : ''}`}>
+                        {allHave
+                          ? `Alle Zutaten da · ${m.recipe.prepMinutes} Min.`
+                          : `${m.haveCount}/${m.totalCount} da · ${m.recipe.prepMinutes} Min.`}
+                      </div>
+                    </div>
+                    {allHave && (
+                      <button
+                        type="button"
+                        className="btn btn-sage btn-sm"
+                        style={{ flexShrink: 0 }}
+                        onClick={() =>
+                          onOpenCookMode ? onOpenCookMode(m.recipe) : onOpenRecipeDetail(m.recipe)
+                        }
+                      >
+                        <ChefHat size={14} />
+                        Kochen
+                      </button>
+                    )}
                   </div>
-                </div>
 
-                {m.missingIngredients.length > 0 ? (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                      flexWrap: 'wrap',
-                      paddingTop: 8,
-                      borderTop: '1px solid var(--border-soft)',
-                    }}
-                  >
-                    <span className="muted-note">
-                      Fehlt noch:{' '}
-                      <strong>
-                        {m.missingIngredients
-                          .slice(0, 4)
-                          .map((i) => i.name)
-                          .join(', ')}
-                        {m.missingIngredients.length > 4
-                          ? ` +${m.missingIngredients.length - 4}`
-                          : ''}
-                      </strong>
-                    </span>
-                    <div style={{ display: 'flex', gap: 6 }}>
+                  {!allHave && (
+                    <div className="kitchen-match-missing">
+                      <span className="muted-note" style={{ flex: 1, minWidth: 0 }}>
+                        Fehlt:{' '}
+                        <strong>
+                          {m.missingIngredients
+                            .slice(0, 3)
+                            .map((i) => i.name)
+                            .join(', ')}
+                          {m.missingIngredients.length > 3
+                            ? ` +${m.missingIngredients.length - 3}`
+                            : ''}
+                        </strong>
+                      </span>
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
@@ -768,44 +774,13 @@ export function KitchenHub({
                         }
                       >
                         <ShoppingBasket size={14} />
-                        Fehlende auf Liste
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => onOpenRecipeDetail(m.recipe)}
-                      >
-                        Öffnen
+                        Auf Liste
                       </button>
                     </div>
-                  </div>
-                ) : (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      paddingTop: 8,
-                      borderTop: '1px solid var(--border-soft)',
-                    }}
-                  >
-                    <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--sage)' }}>
-                      ✓ Alles im Kühlschrank &amp; in der Schublade!
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-sage btn-sm"
-                      onClick={() =>
-                        onOpenCookMode ? onOpenCookMode(m.recipe) : onOpenRecipeDetail(m.recipe)
-                      }
-                    >
-                      <ChefHat size={14} />
-                      Jetzt kochen
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
+                  )}
+                </div>
+              )
+            })}
           </div>
         </div>
       )}
@@ -840,32 +815,19 @@ export function KitchenHub({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {extraFridgeItems.length > 0 && (
               <div className="surface-card">
-                <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>
-                  📦 Zu Hause vorhanden
-                </h2>
+                <h2 style={{ margin: '0 0 10px', fontSize: '0.92rem' }}>Eigene</h2>
                 <div className="pantry-fixed-grid">
                   {extraFridgeItems.map((item) => (
-                    <div key={item.key} className="pantry-tile-cell in-stock">
-                      <button
-                        type="button"
-                        className="pantry-tile-main"
-                        aria-pressed={true}
-                        onClick={() => onToggleFridgeItem(item.name)}
-                      >
-                        <ItemIcon name={item.name} fallback={item.icon} size={18} />
-                        <span className="pantry-tile-name">{item.name}</span>
-                        <Check size={13} className="pantry-tile-check" />
-                      </button>
-                      <button
-                        type="button"
-                        className="pantry-tile-buy"
-                        title="Leer → auf Einkaufsliste"
-                        aria-label={`${item.name} als leer auf die Einkaufsliste setzen`}
-                        onClick={() => onMarkEmptyAndBuy(item.name, 'fridge')}
-                      >
-                        🛒
-                      </button>
-                    </div>
+                    <button
+                      key={item.key}
+                      type="button"
+                      className="pantry-tile in-stock"
+                      aria-pressed={true}
+                      onClick={() => onToggleFridgeItem(item.name)}
+                    >
+                      <ItemIcon name={item.name} fallback={item.icon} size={18} />
+                      <span className="pantry-tile-name">{item.label}</span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -873,46 +835,23 @@ export function KitchenHub({
 
             {freshGroups.map((grp) => (
               <div key={grp.id} className="surface-card">
-                <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>{grp.title}</h2>
+                <h2 style={{ margin: '0 0 10px', fontSize: '0.92rem' }}>{grp.title}</h2>
                 <div className="pantry-fixed-grid">
                   {grp.items.map((item) => {
                     const key = normalizeKey(item.name)
                     const canon = resolveCanonicalCatalogKey(key)
                     const active = fridgeSet.has(key) || fridgeSet.has(canon)
-                    const onList = onListSet.has(key) || onListSet.has(canon)
                     return (
-                      <div
+                      <button
                         key={item.name}
-                        className={`pantry-tile-cell ${active ? 'in-stock' : onList ? 'on-list' : ''}`}
+                        type="button"
+                        className={`pantry-tile ${active ? 'in-stock' : ''}`}
+                        aria-pressed={active}
+                        onClick={() => onToggleFridgeItem(item.name)}
                       >
-                        <button
-                          type="button"
-                          className={`pantry-tile-main ${active ? '' : 'full-span'}`}
-                          aria-pressed={active}
-                          onClick={() => onToggleFridgeItem(item.name)}
-                        >
-                          <ItemIcon name={item.name} fallback={item.icon} size={18} />
-                          <span className="pantry-tile-name">{item.name}</span>
-                          {active ? (
-                            <Check size={13} className="pantry-tile-check" />
-                          ) : (
-                            <span className="pantry-tile-trailing" aria-hidden="true">
-                              {onList ? '🛒' : ''}
-                            </span>
-                          )}
-                        </button>
-                        {active && (
-                          <button
-                            type="button"
-                            className="pantry-tile-buy"
-                            title="Leer → auf Einkaufsliste"
-                            aria-label={`${item.name} als leer auf die Einkaufsliste setzen`}
-                            onClick={() => onMarkEmptyAndBuy(item.name, 'fridge')}
-                          >
-                            🛒
-                          </button>
-                        )}
-                      </div>
+                        <ItemIcon name={item.name} fallback={item.icon} size={18} />
+                        <span className="pantry-tile-name">{item.shortLabel ?? item.name}</span>
+                      </button>
                     )
                   })}
                 </div>
@@ -925,7 +864,7 @@ export function KitchenHub({
       {subTab === 'drawer' && (
         <div>
           <form
-            style={{ display: 'flex', gap: 8, marginBottom: 14 }}
+            style={{ display: 'flex', gap: 8, marginBottom: 12 }}
             onSubmit={(e) => {
               e.preventDefault()
               const clean = customDryInput.trim()
@@ -949,35 +888,22 @@ export function KitchenHub({
             </button>
           </form>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {extraDryItems.length > 0 && (
               <div className="surface-card">
-                <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>
-                  ✨ Weitere gemerkte Gewürze &amp; Basics
-                </h2>
+                <h2 style={{ margin: '0 0 10px', fontSize: '0.92rem' }}>Eigene</h2>
                 <div className="pantry-fixed-grid">
                   {extraDryItems.map((item) => (
-                    <div key={item.key} className="pantry-tile-cell in-stock">
-                      <button
-                        type="button"
-                        className="pantry-tile-main"
-                        aria-pressed={true}
-                        onClick={() => onToggleDryStaple(item.name)}
-                      >
-                        <span className="pantry-tile-emoji">{item.icon}</span>
-                        <span className="pantry-tile-name">{item.name}</span>
-                        <Check size={13} className="pantry-tile-check" />
-                      </button>
-                      <button
-                        type="button"
-                        className="pantry-tile-buy"
-                        title="Fast leer → auf Einkaufsliste"
-                        aria-label={`${item.name} als leer auf die Einkaufsliste setzen`}
-                        onClick={() => onMarkEmptyAndBuy(item.name, 'dry')}
-                      >
-                        🛒
-                      </button>
-                    </div>
+                    <button
+                      key={item.key}
+                      type="button"
+                      className="pantry-tile in-stock"
+                      aria-pressed={true}
+                      onClick={() => onToggleDryStaple(item.name)}
+                    >
+                      <span className="pantry-tile-emoji">{item.icon}</span>
+                      <span className="pantry-tile-name">{item.label}</span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -985,42 +911,22 @@ export function KitchenHub({
 
             {drawerGroups.map((grp) => (
               <div key={grp.id} className="surface-card">
-                <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>{grp.title}</h2>
+                <h2 style={{ margin: '0 0 10px', fontSize: '0.92rem' }}>{grp.title}</h2>
                 <div className="pantry-fixed-grid">
                   {grp.items.map((item) => {
                     const key = normalizeKey(item.name)
                     const active = drySet.has(key) || drySet.has(resolveCanonicalCatalogKey(key))
                     return (
-                      <div
+                      <button
                         key={item.name}
-                        className={`pantry-tile-cell ${active ? 'in-stock' : ''}`}
+                        type="button"
+                        className={`pantry-tile ${active ? 'in-stock' : ''}`}
+                        aria-pressed={active}
+                        onClick={() => onToggleDryStaple(item.name)}
                       >
-                        <button
-                          type="button"
-                          className={`pantry-tile-main ${active ? '' : 'full-span'}`}
-                          aria-pressed={active}
-                          onClick={() => onToggleDryStaple(item.name)}
-                        >
-                          <span className="pantry-tile-emoji">{item.icon}</span>
-                          <span className="pantry-tile-name">{item.name}</span>
-                          {active ? (
-                            <Check size={13} className="pantry-tile-check" />
-                          ) : (
-                            <span className="pantry-tile-trailing" aria-hidden="true" />
-                          )}
-                        </button>
-                        {active && (
-                          <button
-                            type="button"
-                            className="pantry-tile-buy"
-                            title="Fast leer → auf Einkaufsliste"
-                            aria-label={`${item.name} als leer auf die Einkaufsliste setzen`}
-                            onClick={() => onMarkEmptyAndBuy(item.name, 'dry')}
-                          >
-                            🛒
-                          </button>
-                        )}
-                      </div>
+                        <span className="pantry-tile-emoji">{item.icon}</span>
+                        <span className="pantry-tile-name">{item.shortLabel ?? item.name}</span>
+                      </button>
                     )
                   })}
                 </div>

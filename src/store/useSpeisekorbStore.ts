@@ -186,6 +186,7 @@ export function useSpeisekorbStore() {
       params.code ||
       params.sbUrl ||
       params.sbKey ||
+      params.tab ||
       params.quickAdd ||
       params.speakList ||
       params.startVoice ||

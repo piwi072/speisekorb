@@ -80,6 +80,7 @@ export interface PackageSpec {
 
 export interface CatalogItem {
   name: string
+  shortLabel?: string // Compact display label for kitchen pantry tiles without changing canonical key
   category: CategoryId
   store?: StoreType
   icon: string
@@ -96,11 +97,11 @@ export interface CatalogItem {
 export const GROCERY_CATALOG: CatalogItem[] = [
   // Obst & Gemüse
   { name: 'Tomaten', category: 'produce', icon: '🍅', defaultUnit: 'g', defaultAmount: 500, isFresh: true, fridgeGroup: 'gemuese' },
-  { name: 'Kirschtomaten', category: 'produce', icon: '🍅', defaultUnit: 'g', defaultAmount: 250, pack: { size: 250, baseUnit: 'g', packUnit: 'Pack.' }, isFresh: true, fridgeGroup: 'gemuese' },
+  { name: 'Kirschtomaten', category: 'produce', icon: '🍅', defaultUnit: 'g', defaultAmount: 250, pack: { size: 250, baseUnit: 'g', packUnit: 'Pack.' } },
   { name: 'Gurke', category: 'produce', icon: '🥒', defaultUnit: 'Stk', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
   { name: 'Paprika', category: 'produce', icon: '🫑', defaultUnit: 'Stk', defaultAmount: 2, isFresh: true, fridgeGroup: 'gemuese' },
   { name: 'Zwiebeln', category: 'produce', icon: '🧅', defaultUnit: 'Stk', defaultAmount: 3, isFresh: true, fridgeGroup: 'gemuese' },
-  { name: 'Rote Zwiebeln', category: 'produce', icon: '🧅', defaultUnit: 'Stk', defaultAmount: 2, isFresh: true, fridgeGroup: 'gemuese' },
+  { name: 'Rote Zwiebeln', category: 'produce', icon: '🧅', defaultUnit: 'Stk', defaultAmount: 2 },
   { name: 'Frühlingszwiebeln', category: 'produce', icon: '🧅', defaultUnit: 'Bund', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
   { name: 'Knoblauch', category: 'produce', icon: '🧄', defaultUnit: 'Stk', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
   { name: 'Kartoffeln', category: 'produce', icon: '🥔', defaultUnit: 'kg', defaultAmount: 1.5, pack: { size: 1500, baseUnit: 'g', packUnit: 'Pack.' }, isFresh: true, fridgeGroup: 'gemuese' },
@@ -113,34 +114,34 @@ export const GROCERY_CATALOG: CatalogItem[] = [
   { name: 'Lauch', category: 'produce', icon: '🥬', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['porree'], isFresh: true, fridgeGroup: 'gemuese' },
   { name: 'Avocado', category: 'produce', icon: '🥑', defaultUnit: 'Stk', defaultAmount: 2, isFresh: true, fridgeGroup: 'obst' },
   { name: 'Zitrone', category: 'produce', icon: '🍋', defaultUnit: 'Stk', defaultAmount: 1, isFresh: true, fridgeGroup: 'obst' },
-  { name: 'Limette', category: 'produce', icon: '🍋', defaultUnit: 'Stk', defaultAmount: 1, isFresh: true, fridgeGroup: 'obst' },
-  { name: 'Ingwer', category: 'produce', icon: '🫚', defaultUnit: 'Stk', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
+  { name: 'Limette', category: 'produce', icon: '🍋', defaultUnit: 'Stk', defaultAmount: 1 },
+  { name: 'Ingwer', category: 'produce', icon: '🫚', defaultUnit: 'Stk', defaultAmount: 1 },
   { name: 'Äpfel', category: 'produce', icon: '🍎', defaultUnit: 'kg', defaultAmount: 1, keywords: ['apfel'], isFresh: true, fridgeGroup: 'obst' },
   { name: 'Bananen', category: 'produce', icon: '🍌', defaultUnit: 'Stk', defaultAmount: 5, keywords: ['banane'], isFresh: true, fridgeGroup: 'obst' },
   { name: 'Erdbeeren', category: 'produce', icon: '🍓', defaultUnit: 'g', defaultAmount: 500, isFresh: true, fridgeGroup: 'obst' },
   { name: 'Himbeeren', category: 'produce', icon: '🫐', defaultUnit: 'g', defaultAmount: 125, isFresh: true, fridgeGroup: 'obst' },
   { name: 'Blaubeeren', category: 'produce', icon: '🫐', defaultUnit: 'g', defaultAmount: 250, keywords: ['heidelbeeren'], isFresh: true, fridgeGroup: 'obst' },
-  { name: 'Beeren', category: 'produce', icon: '🫐', defaultUnit: 'g', defaultAmount: 250, isFresh: true, fridgeGroup: 'obst' },
+  { name: 'Beeren', category: 'produce', icon: '🫐', defaultUnit: 'g', defaultAmount: 250 },
   { name: 'Trauben', category: 'produce', icon: '🍇', defaultUnit: 'g', defaultAmount: 500, keywords: ['weintrauben'], isFresh: true, fridgeGroup: 'obst' },
   { name: 'Birnen', category: 'produce', icon: '🍐', defaultUnit: 'Stk', defaultAmount: 4, keywords: ['birne'], isFresh: true, fridgeGroup: 'obst' },
   { name: 'Orangen', category: 'produce', icon: '🍊', defaultUnit: 'kg', defaultAmount: 1, keywords: ['apfelsinen'], isFresh: true, fridgeGroup: 'obst' },
-  { name: 'Mandarinen', category: 'produce', icon: '🍊', defaultUnit: 'Pack.', defaultAmount: 1, keywords: ['clementinen'], isFresh: true, fridgeGroup: 'obst' },
+  { name: 'Mandarinen', category: 'produce', icon: '🍊', defaultUnit: 'Pack.', defaultAmount: 1, keywords: ['clementinen'] },
   { name: 'Mango', category: 'produce', icon: '🥭', defaultUnit: 'Stk', defaultAmount: 1, isFresh: true, fridgeGroup: 'obst' },
-  { name: 'Wassermelone', category: 'produce', icon: '🍉', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['melone'], isFresh: true, fridgeGroup: 'obst' },
+  { name: 'Wassermelone', category: 'produce', icon: '🍉', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['melone'] },
   { name: 'Kiwi', category: 'produce', icon: '🥝', defaultUnit: 'Stk', defaultAmount: 4, isFresh: true, fridgeGroup: 'obst' },
-  { name: 'Pfirsiche / Nektarinen', category: 'produce', icon: '🍑', defaultUnit: 'g', defaultAmount: 500, keywords: ['pfirsich', 'nektarine'], isFresh: true, fridgeGroup: 'obst' },
-  { name: 'Ananas', category: 'produce', icon: '🍍', defaultUnit: 'Stk', defaultAmount: 1, isFresh: true, fridgeGroup: 'obst' },
-  { name: 'Süßkartoffeln', category: 'produce', icon: '🍠', defaultUnit: 'g', defaultAmount: 600, isFresh: true, fridgeGroup: 'gemuese' },
-  { name: 'Blumenkohl', category: 'produce', icon: '🥦', defaultUnit: 'Stk', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
-  { name: 'Kohlrabi', category: 'produce', icon: '🥬', defaultUnit: 'Stk', defaultAmount: 2, isFresh: true, fridgeGroup: 'gemuese' },
-  { name: 'Aubergine', category: 'produce', icon: '🍆', defaultUnit: 'Stk', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
-  { name: 'Radieschen', category: 'produce', icon: '🌱', defaultUnit: 'Bund', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
-  { name: 'Spargel', category: 'produce', icon: '🥬', defaultUnit: 'g', defaultAmount: 500, isFresh: true, fridgeGroup: 'gemuese' },
-  { name: 'Kürbis', category: 'produce', icon: '🎃', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['hokkaido'], isFresh: true, fridgeGroup: 'gemuese' },
+  { name: 'Pfirsiche / Nektarinen', category: 'produce', icon: '🍑', defaultUnit: 'g', defaultAmount: 500, keywords: ['pfirsich', 'nektarine'] },
+  { name: 'Ananas', category: 'produce', icon: '🍍', defaultUnit: 'Stk', defaultAmount: 1 },
+  { name: 'Süßkartoffeln', category: 'produce', icon: '🍠', defaultUnit: 'g', defaultAmount: 600 },
+  { name: 'Blumenkohl', category: 'produce', icon: '🥦', defaultUnit: 'Stk', defaultAmount: 1 },
+  { name: 'Kohlrabi', category: 'produce', icon: '🥬', defaultUnit: 'Stk', defaultAmount: 2 },
+  { name: 'Aubergine', category: 'produce', icon: '🍆', defaultUnit: 'Stk', defaultAmount: 1 },
+  { name: 'Radieschen', category: 'produce', icon: '🌱', defaultUnit: 'Bund', defaultAmount: 1 },
+  { name: 'Spargel', category: 'produce', icon: '🥬', defaultUnit: 'g', defaultAmount: 500 },
+  { name: 'Kürbis', category: 'produce', icon: '🎃', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['hokkaido'] },
   { name: 'Basilikum', category: 'produce', icon: '🌿', defaultUnit: 'Bund', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
   { name: 'Petersilie', category: 'produce', icon: '🌿', defaultUnit: 'Bund', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
-  { name: 'Dill', category: 'produce', icon: '🌿', defaultUnit: 'Bund', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
-  { name: 'Schnittlauch', category: 'produce', icon: '🌿', defaultUnit: 'Bund', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
+  { name: 'Dill', category: 'produce', icon: '🌿', defaultUnit: 'Bund', defaultAmount: 1 },
+  { name: 'Schnittlauch', category: 'produce', icon: '🌿', defaultUnit: 'Bund', defaultAmount: 1 },
   { name: 'Rosmarin', category: 'produce', icon: '🌿', defaultUnit: 'Bund', defaultAmount: 1 },
   { name: 'Blumen', category: 'produce', icon: '💐', defaultUnit: 'Bund', defaultAmount: 1, keywords: ['blumenstrauß', 'tulpen', 'rosen'] },
 
@@ -325,7 +326,7 @@ export const GROCERY_CATALOG: CatalogItem[] = [
   { name: 'Lachsfilet', category: 'meat', icon: '🐟', defaultUnit: 'g', defaultAmount: 250, pack: { size: 250, baseUnit: 'g', packUnit: 'Pack.' }, keywords: ['lachs', 'fisch'], isProtein: true, isFresh: true, fridgeGroup: 'protein' },
   { name: 'Räucherlachs', category: 'meat', icon: '🐟', defaultUnit: 'Pack.', defaultAmount: 1, isProtein: true },
   { name: 'Garnelen', category: 'meat', icon: '🦐', defaultUnit: 'Pack.', defaultAmount: 1, keywords: ['shrimps'], isProtein: true },
-  { name: 'Aufschnitt / Wurst', category: 'meat', icon: '🥓', defaultUnit: 'Pack.', defaultAmount: 1, keywords: ['wurst', 'mortadella', 'lyoner'], isFresh: true, fridgeGroup: 'protein' },
+  { name: 'Aufschnitt / Wurst', shortLabel: 'Aufschnitt', category: 'meat', icon: '🥓', defaultUnit: 'Pack.', defaultAmount: 1, keywords: ['wurst', 'mortadella', 'lyoner'], isFresh: true, fridgeGroup: 'protein' },
   { name: 'Salami', category: 'meat', icon: '🥓', defaultUnit: 'Pack.', defaultAmount: 1 },
   { name: 'Kochschinken', category: 'meat', icon: '🥓', defaultUnit: 'Pack.', defaultAmount: 1, keywords: ['schinken'] },
   { name: 'Schinkenwürfel', category: 'meat', icon: '🥓', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 125, baseUnit: 'g', packUnit: 'Pack.' }, keywords: ['speck', 'bacon'] },
@@ -466,25 +467,30 @@ export const GROCERY_CATALOG: CatalogItem[] = [
 /**
  * Lernendes Gewürz- & Dauer-Basis-Regal (nur wirklich langlebige Basics — Nudeln & Reis kommen normal auf die Liste!)
  */
-export const DRY_DRAWER_STAPLES: Array<{ name: string; icon: string; group: 'gewuerze' | 'oele' | 'backen' }> = [
+export const DRY_DRAWER_STAPLES: Array<{
+  name: string
+  shortLabel?: string
+  icon: string
+  group: 'gewuerze' | 'oele' | 'backen'
+}> = [
   { name: 'Salz', icon: '🧂', group: 'gewuerze' },
   { name: 'Pfeffer', icon: '🧂', group: 'gewuerze' },
   { name: 'Paprikapulver', icon: '🌶️', group: 'gewuerze' },
   { name: 'Oregano', icon: '🌿', group: 'gewuerze' },
-  { name: 'Basilikum (getrocknet)', icon: '🌿', group: 'gewuerze' },
+  { name: 'Basilikum (getrocknet)', shortLabel: 'Basilikum', icon: '🌿', group: 'gewuerze' },
   { name: 'Thymian', icon: '🌿', group: 'gewuerze' },
   { name: 'Kreuzkümmel', icon: '🧂', group: 'gewuerze' },
   { name: 'Chiliflocken', icon: '🌶️', group: 'gewuerze' },
   { name: 'Knoblauchpulver', icon: '🧄', group: 'gewuerze' },
   { name: 'Muskat', icon: '🌰', group: 'gewuerze' },
   { name: 'Zimt', icon: '🤎', group: 'gewuerze' },
-  { name: 'Currypaste / Currypulver', icon: '🌶️', group: 'gewuerze' },
+  { name: 'Currypaste / Currypulver', shortLabel: 'Curry', icon: '🌶️', group: 'gewuerze' },
   { name: 'Olivenöl', icon: '🫒', group: 'oele' },
-  { name: 'Rapsöl / Bratöl', icon: '🧴', group: 'oele' },
+  { name: 'Rapsöl / Bratöl', shortLabel: 'Bratöl', icon: '🧴', group: 'oele' },
   { name: 'Essig', icon: '🍾', group: 'oele' },
   { name: 'Sojasauce', icon: '🥢', group: 'oele' },
   { name: 'Gemüsebrühe', icon: '🧂', group: 'oele' },
-  { name: 'Ketchup / Burgersauce', icon: '🍅', group: 'oele' },
+  { name: 'Ketchup / Burgersauce', shortLabel: 'Ketchup', icon: '🍅', group: 'oele' },
   { name: 'Zucker', icon: '🍬', group: 'backen' },
   { name: 'Backpulver', icon: '🧁', group: 'backen' },
   { name: 'Honig', icon: '🍯', group: 'backen' },
