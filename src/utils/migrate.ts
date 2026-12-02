@@ -76,9 +76,19 @@ export function migrateAppState(raw: unknown): AppState | null {
   const recipes = Array.from(byRecipeId.values())
 
   const rawPantry = (obj.pantry ?? {}) as Partial<AppState['pantry']>
+  const rawFridgeKeys = Array.isArray(rawPantry.fridgeKeys) ? rawPantry.fridgeKeys : []
+  const migratedFridgeKeys: string[] = []
+  for (const k of rawFridgeKeys) {
+    if (k === 'quark-skyr') {
+      if (!migratedFridgeKeys.includes('quark')) migratedFridgeKeys.push('quark')
+      if (!migratedFridgeKeys.includes('skyr')) migratedFridgeKeys.push('skyr')
+    } else if (!migratedFridgeKeys.includes(k)) {
+      migratedFridgeKeys.push(k)
+    }
+  }
   const pantry: AppState['pantry'] = {
     dryStapleKeys: Array.isArray(rawPantry.dryStapleKeys) ? rawPantry.dryStapleKeys : [],
-    fridgeKeys: Array.isArray(rawPantry.fridgeKeys) ? rawPantry.fridgeKeys : [],
+    fridgeKeys: migratedFridgeKeys,
     itemTimestamps:
       rawPantry.itemTimestamps && typeof rawPantry.itemTimestamps === 'object'
         ? rawPantry.itemTimestamps
@@ -118,15 +128,34 @@ export function migrateAppState(raw: unknown): AppState | null {
       : item
   )
 
-  const weeklyBasics = (
+  const rawBasics =
     Array.isArray(obj.weeklyBasics) && obj.weeklyBasics.length > 0
       ? obj.weeklyBasics
       : WEEKLY_BASICS_BOARD
-  ).map((b) =>
-    b.id === 'basic-kuechenrolle' && !b.updatedAt && b.store === 'drogerie'
-      ? { ...b, store: 'supermarket' as const }
-      : b
-  )
+  const hasSeparateSkyr = rawBasics.some((b) => b.id === 'basic-skyr' || b.name.toLowerCase() === 'skyr')
+  const weeklyBasics = rawBasics.flatMap((b) => {
+    const normalized =
+      b.id === 'basic-kuechenrolle' && !b.updatedAt && b.store === 'drogerie'
+        ? { ...b, store: 'supermarket' as const }
+        : b
+    if (normalized.id === 'basic-quark' && normalized.name === 'Quark / Skyr' && !normalized.updatedAt) {
+      const quarkEntry = { ...normalized, name: 'Quark' }
+      if (hasSeparateSkyr) return [quarkEntry]
+      return [
+        quarkEntry,
+        {
+          id: 'basic-skyr',
+          name: 'Skyr',
+          amount: 1,
+          unit: 'Becher' as const,
+          category: 'dairy' as const,
+          store: 'supermarket' as const,
+          icon: '🥣',
+        },
+      ]
+    }
+    return [normalized]
+  })
 
   const basicCollections = (
     Array.isArray(obj.basicCollections) && obj.basicCollections.length > 0

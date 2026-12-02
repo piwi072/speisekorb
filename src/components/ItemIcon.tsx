@@ -148,7 +148,41 @@ export function ItemIcon({ name, fallback = '🛒', size = 32 }: ItemIconProps) 
     )
   }
 
-  // Quark / Skyr hoher Becher
+  // Skyr hoher Protein-Becher (eigenständiges nordisches Blau)
+  if (key.includes('skyr') && !key.includes('quark')) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 48 48"
+        fill="none"
+        aria-hidden="true"
+        style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}
+      >
+        <path
+          d="M12.5 16H35.5L33.2 39C33 40.5 31.8 41.5 30.3 41.5H17.7C16.2 41.5 15 40.5 14.8 39L12.5 16Z"
+          fill="#F4F8FF"
+          stroke="#1F3C6E"
+          strokeWidth="2.2"
+          strokeLinejoin="round"
+        />
+        <path d="M13.4 23.5H34.6L33.8 33.5H14.2L13.4 23.5Z" fill="#234B8E" />
+        <path d="M18 28.5L22 25.8L26 28.5L30 25.8" stroke="#CFE3FF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <rect
+          x="10.5"
+          y="11"
+          width="27"
+          height="5.5"
+          rx="2.5"
+          fill="#2B5AA6"
+          stroke="#1F3C6E"
+          strokeWidth="2"
+        />
+      </svg>
+    )
+  }
+
+  // Quark-Becher
   if (key.includes('quark') || key.includes('skyr')) {
     return (
       <svg

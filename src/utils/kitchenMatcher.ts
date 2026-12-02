@@ -259,15 +259,12 @@ export function buildDynamicFridgeRecipe(
   const isProteinFocus = goals.includes('protein')
   const isQuick = goals.includes('quick')
 
-  const hasQuarkOrJog = fridgeItems.some(
-    (i) => normalizeKey(i.name) === 'quark-skyr' || normalizeKey(i.name) === 'joghurt'
-  )
+  const dairyBowlKeys = new Set(['quark', 'skyr', 'quark-skyr', 'joghurt', 'griechischer-joghurt'])
+  const hasQuarkOrJog = fridgeItems.some((i) => dairyBowlKeys.has(normalizeKey(i.name)))
   if (fruits.length >= 1 && hasQuarkOrJog && veggies.length === 0) {
     const used = [
       ...fruits.slice(0, 2),
-      ...fridgeItems
-        .filter((i) => normalizeKey(i.name) === 'quark-skyr' || normalizeKey(i.name) === 'joghurt')
-        .slice(0, 1),
+      ...fridgeItems.filter((i) => dairyBowlKeys.has(normalizeKey(i.name))).slice(0, 1),
     ]
     const ingredients: IngredientSpec[] = used.map((u) => ({
       name: u.name,

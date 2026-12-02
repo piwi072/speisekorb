@@ -20,7 +20,6 @@ import {
   Upload,
   UserPlus,
   Users,
-  Volume2,
 } from 'lucide-react'
 import { WEEKDAYS_SHORT } from '../data/catalog'
 import type { AppState, HouseholdMember, ReminderSetting } from '../types'
@@ -46,12 +45,7 @@ import {
   saveLocalSupabaseConfig,
   type SyncStatus,
 } from '../utils/sync'
-import {
-  buildSpokenShoppingList,
-  buildVoiceAssistantUrls,
-  isSpeechSynthesisSupported,
-  speakGermanText,
-} from '../utils/voiceAssistant'
+import { buildVoiceAssistantUrls } from '../utils/voiceAssistant'
 
 interface HouseholdHubProps {
   state: AppState
@@ -137,7 +131,6 @@ export function HouseholdHub({
   const pushDiag = getPushDiagnostics()
   const backupFileRef = useRef<HTMLInputElement | null>(null)
 
-  const ttsSupported = isSpeechSynthesisSupported()
   const appBaseUrl =
     typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : ''
   const voiceUrls = buildVoiceAssistantUrls(appBaseUrl, existingCfg?.url, state.household.code)
@@ -655,16 +648,14 @@ export function HouseholdHub({
         {voiceOpen && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 14 }}>
             <p className="muted-note" style={{ margin: 0, lineHeight: 1.5 }}>
-              Sprich Artikel direkt über das <strong>🎤 Mikrofon</strong> im Einkauf ein oder lass
-              dir die offene Liste über <strong>🔊</strong> vorlesen. Mit diesen Links bindest du
-              Speisekorb in <strong>Google Assistant Routinen</strong> (Android) &amp;{' '}
-              <strong>Apple Kurzbefehle</strong> (iPhone) ein:
+              Mit diesen Links bindest du Speisekorb in <strong>Google Assistant Routinen</strong>{' '}
+              (Android) &amp; <strong>Apple Kurzbefehle</strong> (iPhone) ein:
             </p>
 
             {/* Instant Deep-Links (work immediately, zero extra setup) */}
             <div className="admin-box">
               <strong style={{ fontSize: '0.88rem' }}>
-                ⚡ Sofort einsatzbereit (Google Assistant Routine → Website öffnen)
+                ⚡ Schnell-Links (Google Assistant Routine / Siri Kurzbefehl)
               </strong>
               <p className="muted-note" style={{ margin: 0, lineHeight: 1.45 }}>
                 In der Google Home / Assistant App unter <em>Abläufe → Neuer Ablauf → Aktion hinzufügen → Benutzerdefinierter Befehl</em> z. B.{' '}
@@ -674,41 +665,17 @@ export function HouseholdHub({
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => copyVoiceUrl(voiceUrls.appVoiceUrl, 'Diktier-Link (?voice=1)')}
-                >
-                  <Copy size={13} /> Diktieren (?voice=1)
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => copyVoiceUrl(voiceUrls.appSpeakUrl, 'Vorlesen-Link (?speak=1)')}
-                >
-                  <Copy size={13} /> Vorlesen (?speak=1)
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
                   onClick={() => copyVoiceUrl(voiceUrls.appAddUrl, 'Hinzufügen-Link (?add=)')}
                 >
                   <Copy size={13} /> Artikel (?add=)
                 </button>
-                {ttsSupported && (
-                  <button
-                    type="button"
-                    className="btn btn-sage btn-sm"
-                    onClick={() => {
-                      const text = buildSpokenShoppingList(
-                        state.shoppingItems.filter((i) => !i.deletedAt && !i.listId),
-                        state.settings.supermarket,
-                        state.settings.customAisleOrder
-                      )
-                      speakGermanText(text)
-                      onNotifyToast('🔊 Lese Einkaufsliste vor…')
-                    }}
-                  >
-                    <Volume2 size={13} /> Vorlesen testen
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => copyVoiceUrl(voiceUrls.appVoiceUrl, 'Diktier-Link (?voice=1)')}
+                >
+                  <Copy size={13} /> Mikrofon (?voice=1)
+                </button>
               </div>
             </div>
 

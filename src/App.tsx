@@ -40,7 +40,7 @@ type MainTabId = Exclude<TabId, 'household'>
 
 function resolveInitialTab(): TabId {
   const params = getJoinParamsFromUrl()
-  if (params.quickAdd || params.speakList || params.startVoice) {
+  if (params.quickAdd || params.startVoice) {
     return 'shopping'
   }
   const tabParam = params.tab
@@ -61,11 +61,9 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<TabId>(resolveInitialTab)
   const [openAdminOnHousehold, setOpenAdminOnHousehold] = useState(false)
-  const [initialVoiceTrigger, setInitialVoiceTrigger] = useState<'speak' | 'voice' | null>(() => {
+  const [initialVoiceTrigger, setInitialVoiceTrigger] = useState<'voice' | null>(() => {
     const params = getJoinParamsFromUrl()
-    if (params.speakList) return 'speak'
-    if (params.startVoice) return 'voice'
-    return null
+    return params.startVoice ? 'voice' : null
   })
 
   const [lastMainTab, setLastMainTab] = useState<MainTabId>(() => {

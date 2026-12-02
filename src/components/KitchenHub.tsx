@@ -145,7 +145,7 @@ export function KitchenHub({
       { id: 'gemuese', title: '🥬 Gemüse & Kräuter', items: fresh.filter((i) => i.fridgeGroup === 'gemuese') },
       { id: 'obst', title: '🍎 Obst', items: fresh.filter((i) => i.fridgeGroup === 'obst') },
       { id: 'kuehlung', title: '🧀 Kühlregal & Milchprodukte', items: fresh.filter((i) => i.fridgeGroup === 'kuehlung') },
-      { id: 'protein', title: '💪 Proteine (Fleisch, Fisch, Eier, Skyr)', items: fresh.filter((i) => i.fridgeGroup === 'protein') },
+      { id: 'protein', title: '💪 Proteine (Fleisch, Fisch, Eier, Quark, Skyr)', items: fresh.filter((i) => i.fridgeGroup === 'protein') },
     ]
   }, [])
 

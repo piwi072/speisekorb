@@ -23,8 +23,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
-  Volume2,
-  VolumeX,
   WifiOff,
   X,
 } from 'lucide-react'
@@ -75,12 +73,6 @@ import {
   type StoreModeState,
   type SyncStatus,
 } from '../utils/sync'
-import {
-  buildSpokenShoppingList,
-  isSpeechSynthesisSupported,
-  speakGermanText,
-  stopSpeaking,
-} from '../utils/voiceAssistant'
 import { ItemIcon } from './ItemIcon'
 import { ModalSheet } from './ModalSheet'
 
@@ -133,7 +125,7 @@ interface ShoppingListProps {
   isOnline: boolean
   syncStatus: SyncStatus
   hasPendingSync: boolean
-  initialVoiceTrigger?: 'speak' | 'voice' | null
+  initialVoiceTrigger?: 'voice' | null
   onConsumeVoiceTrigger?: () => void
   onRetrySync: () => void
   onChangeSupermarket: (store: SupermarketId) => void
@@ -310,7 +302,6 @@ export function ShoppingList({
   const [colModal, setColModal] = useState<CollectionModalState | null>(null)
   const [justAddedKey, setJustAddedKey] = useState<string | null>(null)
   const [isListening, setIsListening] = useState(false)
-  const [isSpeaking, setIsSpeaking] = useState(false)
   const [mountNowMs] = useState(() => Date.now())
 
   const justAddedTimerRef = useRef<number | null>(null)
@@ -321,7 +312,6 @@ export function ShoppingList({
   const suppressClickUntilRef = useRef(0)
 
   const speechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), [])
-  const ttsSupported = useMemo(() => isSpeechSynthesisSupported(), [])
 
   // Reset activeListId back to main list if that custom list was deleted
   const resolvedActiveListId =
@@ -335,7 +325,6 @@ export function ShoppingList({
       if (justAddedTimerRef.current) window.clearTimeout(justAddedTimerRef.current)
       if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current)
       speechRef.current?.stop()
-      stopSpeaking()
     }
   }, [])
 
@@ -850,56 +839,19 @@ export function ShoppingList({
     }
   }
 
-  const handleToggleSpeakList = () => {
-    if (isSpeaking) {
-      stopSpeaking()
-      setIsSpeaking(false)
-      return
-    }
-    const text = buildSpokenShoppingList(listScopedItems, supermarket, customAisleOrder)
-    const started = speakGermanText(text, {
-      onStart: () => setIsSpeaking(true),
-      onEnd: () => setIsSpeaking(false),
-      onError: () => setIsSpeaking(false),
-    })
-    if (started) {
-      setIsSpeaking(true)
-    } else {
-      onNotifyToast('Sprachausgabe wird auf diesem Gerät nicht unterstützt')
-    }
-  }
-
-  // Trigger voice read-aloud (?speak=1) or dictation (?voice=1) when opened via Google Assistant / Siri routine
+  // Trigger voice dictation (?voice=1) when opened via Google Assistant / Siri routine
   const voiceTriggerHandledRef = useRef(false)
   useEffect(() => {
     if (!initialVoiceTrigger || voiceTriggerHandledRef.current) return
     voiceTriggerHandledRef.current = true
-    const mode = initialVoiceTrigger
 
     const timerId = window.setTimeout(() => {
       onConsumeVoiceTrigger?.()
-      if (mode === 'speak') {
-        const text = buildSpokenShoppingList(listScopedItems, supermarket, customAisleOrder)
-        const ok = speakGermanText(text, {
-          onStart: () => setIsSpeaking(true),
-          onEnd: () => setIsSpeaking(false),
-          onError: () => {
-            setIsSpeaking(false)
-            onNotifyToast('Tippe oben auf 🔊 zum Vorlesen')
-          },
-        })
-        if (ok) {
-          onNotifyToast('🔊 Lese Einkaufsliste vor…')
-        } else {
-          onNotifyToast('Tippe oben auf 🔊 zum Vorlesen')
-        }
-      } else if (mode === 'voice') {
-        quickInputRef.current?.focus()
-        if (speechSupported) {
-          handleToggleVoice()
-        } else {
-          onNotifyToast('Tippe Artikel ein oder nutze die Tastatur-Diktierfunktion')
-        }
+      quickInputRef.current?.focus()
+      if (speechSupported) {
+        handleToggleVoice()
+      } else {
+        onNotifyToast('Tippe Artikel ein oder nutze die Tastatur-Diktierfunktion')
       }
     }, 60)
 
@@ -1026,19 +978,6 @@ export function ShoppingList({
                 </option>
               ))}
             </select>
-          )}
-
-          {ttsSupported && (
-            <button
-              type="button"
-              id="btn-speak-shopping-list"
-              className={`btn btn-icon ${isSpeaking ? 'btn-primary' : 'btn-secondary'}`}
-              aria-label={isSpeaking ? 'Vorlesen stoppen' : 'Einkaufsliste vorlesen'}
-              title={isSpeaking ? 'Vorlesen stoppen' : 'Einkaufsliste vorlesen'}
-              onClick={handleToggleSpeakList}
-            >
-              {isSpeaking ? <VolumeX size={17} /> : <Volume2 size={17} />}
-            </button>
           )}
 
           <button
@@ -2148,29 +2087,6 @@ export function ShoppingList({
                 <span>Artikel nach Supermarkt-Abteilungen antippen</span>
               </span>
             </button>
-
-            {ttsSupported && (
-              <button
-                type="button"
-                className="more-menu-row"
-                onClick={() => {
-                  setMoreMenuOpen(false)
-                  handleToggleSpeakList()
-                }}
-              >
-                <span className="more-menu-icon">
-                  {isSpeaking ? <VolumeX size={18} color="var(--terracotta)" /> : <Volume2 size={18} />}
-                </span>
-                <span className="more-menu-text">
-                  <strong>{isSpeaking ? 'Vorlesen stoppen' : 'Einkaufsliste vorlesen'}</strong>
-                  <span>
-                    {openItems.length === 0
-                      ? 'Aktuell keine offenen Artikel'
-                      : `${openItems.length} offene Artikel auf Deutsch ansagen lassen`}
-                  </span>
-                </span>
-              </button>
-            )}
 
             {openItems.length > 0 && (
               <button
