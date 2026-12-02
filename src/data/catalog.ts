@@ -137,7 +137,7 @@ export const GROCERY_CATALOG: CatalogItem[] = [
   { name: 'Aubergine', category: 'produce', icon: '🍆', defaultUnit: 'Stk', defaultAmount: 1 },
   { name: 'Radieschen', category: 'produce', icon: '🌱', defaultUnit: 'Bund', defaultAmount: 1 },
   { name: 'Spargel', category: 'produce', icon: '🥬', defaultUnit: 'g', defaultAmount: 500 },
-  { name: 'Kürbis', category: 'produce', icon: '🎃', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['hokkaido'] },
+  { name: 'Kürbis', category: 'produce', icon: '🎃', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['hokkaido', 'hokkaidokürbis'] },
   { name: 'Basilikum', category: 'produce', icon: '🌿', defaultUnit: 'Bund', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
   { name: 'Petersilie', category: 'produce', icon: '🌿', defaultUnit: 'Bund', defaultAmount: 1, isFresh: true, fridgeGroup: 'gemuese' },
   { name: 'Dill', category: 'produce', icon: '🌿', defaultUnit: 'Bund', defaultAmount: 1 },
@@ -316,8 +316,11 @@ export const GROCERY_CATALOG: CatalogItem[] = [
   { name: 'Pudding', category: 'dairy', icon: '🍮', defaultUnit: 'Becher', defaultAmount: 2 },
   { name: 'Flammkuchenteig', category: 'dairy', icon: '🫓', defaultUnit: 'Pack.', defaultAmount: 1, keywords: ['pizzateig', 'blätterteig'] },
   { name: 'Spätzle (frisch)', category: 'dairy', icon: '🍝', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.' } },
+  { name: 'Schupfnudeln', category: 'dairy', icon: '🥟', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.' } },
+  { name: 'Tortellini', category: 'dairy', icon: '🥟', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 250, baseUnit: 'g', packUnit: 'Pack.' } },
   { name: 'Gnocchi', category: 'dairy', icon: '🥟', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.' } },
   { name: 'Maultaschen', category: 'dairy', icon: '🥟', defaultUnit: 'Pack.', defaultAmount: 1, isFresh: true, fridgeGroup: 'kuehlung' },
+  { name: 'Pecorino', category: 'dairy', icon: '🧀', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 150, baseUnit: 'g', packUnit: 'Pack.' } },
   { name: 'Hummus', category: 'dairy', icon: '🥣', defaultUnit: 'Becher', defaultAmount: 1, isFresh: true, fridgeGroup: 'kuehlung' },
 
   // Fleisch, Fisch & Proteine
@@ -337,6 +340,7 @@ export const GROCERY_CATALOG: CatalogItem[] = [
   // Trockenvorrat, Frühstück & Snacks
   { name: 'Spaghetti', category: 'pantry', icon: '🍝', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.' }, keywords: ['nudeln', 'pasta'] },
   { name: 'Penne / Nudeln', category: 'pantry', icon: '🍝', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.' } },
+  { name: 'Bandnudeln', category: 'pantry', icon: '🍝', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.' }, keywords: ['tagliatelle'] },
   { name: 'Kritharaki', category: 'pantry', icon: '🍝', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.' }, keywords: ['orzo', 'reis-nudeln', 'griechische nudeln'] },
   { name: 'Lasagneplatten', category: 'pantry', icon: '🍝', defaultUnit: 'Pack.', defaultAmount: 1 },
   { name: 'Reis', category: 'pantry', icon: '🍚', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.' }, keywords: ['basmatireis', 'jasminreis'] },
@@ -367,6 +371,7 @@ export const GROCERY_CATALOG: CatalogItem[] = [
 
   // Konserven & Gläser
   { name: 'Gehackte Tomaten', category: 'canned', icon: '🥫', defaultUnit: 'Dose', defaultAmount: 1, keywords: ['passierte tomaten', 'dosentomaten'] },
+  { name: 'Getrocknete Tomaten', category: 'canned', icon: '🫙', defaultUnit: 'Stk', defaultAmount: 1 },
   { name: 'Tomatenmark', category: 'canned', icon: '🍅', defaultUnit: 'Stk', defaultAmount: 1 },
   { name: 'Kokosmilch', category: 'canned', icon: '🥥', defaultUnit: 'Dose', defaultAmount: 1 },
   { name: 'Kidneybohnen', category: 'canned', icon: '🫘', defaultUnit: 'Dose', defaultAmount: 1, isProtein: true },
@@ -374,6 +379,8 @@ export const GROCERY_CATALOG: CatalogItem[] = [
   { name: 'Thunfisch (Dose)', category: 'canned', icon: '🐟', defaultUnit: 'Dose', defaultAmount: 1, isProtein: true, keywords: ['thunfisch'] },
   { name: 'Mais', category: 'canned', icon: '🌽', defaultUnit: 'Dose', defaultAmount: 1 },
   { name: 'Oliven', category: 'canned', icon: '🫒', defaultUnit: 'Stk', defaultAmount: 1 },
+  { name: 'Kapern', category: 'canned', icon: '🫙', defaultUnit: 'Stk', defaultAmount: 1 },
+  { name: 'Sauerkraut', category: 'canned', icon: '🥫', defaultUnit: 'Pack.', defaultAmount: 1, pack: { size: 500, baseUnit: 'g', packUnit: 'Pack.' } },
   { name: 'Peperoni', category: 'canned', icon: '🌶️', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['peperoni glas', 'milde peperoni'] },
   { name: 'Pesto', category: 'canned', icon: '🫙', defaultUnit: 'Stk', defaultAmount: 1 },
   { name: 'Apfelmus', category: 'canned', icon: '🍏', defaultUnit: 'Stk', defaultAmount: 1 },
@@ -390,12 +397,12 @@ export const GROCERY_CATALOG: CatalogItem[] = [
   { name: 'Pfeffer', category: 'spices', icon: '🧂', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
   { name: 'Paprikapulver', category: 'spices', icon: '🌶️', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
   { name: 'Oregano', category: 'spices', icon: '🌿', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
-  { name: 'Basilikum (getrocknet)', category: 'spices', icon: '🌿', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['getrocknetes basilikum', 'basilikum getrocknet'], longLasting: true },
+  { name: 'Basilikum (getrocknet)', category: 'spices', icon: '🌿', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['getrocknetes basilikum'], longLasting: true },
   { name: 'Thymian', category: 'spices', icon: '🌿', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
   { name: 'Kreuzkümmel', category: 'spices', icon: '🧂', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
-  { name: 'Chiliflocken', category: 'spices', icon: '🌶️', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['chili'], longLasting: true },
+  { name: 'Chiliflocken', category: 'spices', icon: '🌶️', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['chili', 'chilischoten'], longLasting: true },
   { name: 'Knoblauchpulver', category: 'spices', icon: '🧄', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
-  { name: 'Muskat', category: 'spices', icon: '🌰', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
+  { name: 'Muskat', category: 'spices', icon: '🌰', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['muskatnuss'], longLasting: true },
   { name: 'Zimt', category: 'spices', icon: '🤎', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
   { name: 'Ketchup / Burgersauce', category: 'spices', icon: '🍅', defaultUnit: 'Stk', defaultAmount: 1, keywords: ['ketchup'], longLasting: true },
   { name: 'Senf', category: 'spices', icon: '🥫', defaultUnit: 'Stk', defaultAmount: 1, longLasting: true },
@@ -518,7 +525,7 @@ export const WEEKLY_BASICS_BOARD: BasicBoardItem[] = [
   { id: 'basic-spueli', name: 'Spülmittel', amount: 1, unit: 'Stk', category: 'household', store: 'drogerie', icon: '🧴' },
   { id: 'basic-kuechenrolle', name: 'Küchenrolle', amount: 1, unit: 'Pack.', category: 'household', store: 'supermarket', icon: '🧻' },
   { id: 'basic-klopapier', name: 'Toilettenpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '🧻' },
-  { id: 'basic-backpapier', name: 'Backpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '📜' },
+  { id: 'basic-backpapier', name: 'Backpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'supermarket', icon: '📜' },
 ]
 
 export const DEFAULT_BASIC_COLLECTIONS: BasicCollection[] = [
@@ -546,7 +553,7 @@ export const DEFAULT_BASIC_COLLECTIONS: BasicCollection[] = [
       { name: 'Spülmittel', amount: 1, unit: 'Stk', category: 'household', store: 'drogerie', icon: '🧴' },
       { name: 'Küchenrolle', amount: 1, unit: 'Pack.', category: 'household', store: 'supermarket', icon: '🧻' },
       { name: 'Toilettenpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '🧻' },
-      { name: 'Backpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '📜' },
+      { name: 'Backpapier', amount: 1, unit: 'Pack.', category: 'household', store: 'supermarket', icon: '📜' },
       { name: 'Müllbeutel', amount: 1, unit: 'Pack.', category: 'household', store: 'drogerie', icon: '🗑️' },
     ],
   },

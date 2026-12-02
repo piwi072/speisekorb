@@ -223,6 +223,24 @@ export interface WebPushSendResult {
   error?: string
 }
 
+export function isAllowedPushEndpoint(endpoint: string): boolean {
+  try {
+    const parsed = new URL(endpoint)
+    if (parsed.protocol !== 'https:') return false
+    const h = parsed.hostname.toLowerCase()
+    return (
+      h === 'web.push.apple.com' ||
+      h.endsWith('.push.apple.com') ||
+      h === 'fcm.googleapis.com' ||
+      h === 'android.googleapis.com' ||
+      h === 'updates.push.services.mozilla.com' ||
+      h.endsWith('.notify.windows.com')
+    )
+  } catch {
+    return false
+  }
+}
+
 /**
  * Encrypts and delivers a Web Push notification directly to APNs / FCM / Mozilla push servers.
  */
@@ -242,6 +260,15 @@ export async function sendWebPushMessage(
 
   if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
     return { ok: false, status: 400, host, error: 'Unvollständige Subscription (keys fehlen).' }
+  }
+
+  if (!isAllowedPushEndpoint(subscription.endpoint)) {
+    return {
+      ok: false,
+      status: 400,
+      host,
+      error: 'Push-Endpoint-Domain nicht erlaubt',
+    }
   }
 
   const [{ authorization }, body] = await Promise.all([
@@ -279,31 +306,26 @@ export async function sendWebPushMessage(
       body: toArrayBuffer(body),
       signal: controller.signal,
     })
-    clearTimeout(timer)
 
     if (res.status >= 200 && res.status < 300) {
       return { ok: true, status: res.status, host }
     }
 
-    let errText = ''
-    try {
-      errText = (await res.text()).trim().slice(0, 180)
-    } catch {
-      // ignore
-    }
+    await res.body?.cancel().catch(() => {})
     return {
       ok: false,
       status: res.status,
       host,
-      error: errText || res.statusText || `HTTP ${res.status}`,
+      error: `Push-Dienst HTTP ${res.status}`,
     }
   } catch (err) {
-    clearTimeout(timer)
     return {
       ok: false,
       status: 0,
       host,
       error: err instanceof Error ? err.message : 'Netzwerkfehler beim Push-Versand',
     }
+  } finally {
+    clearTimeout(timer)
   }
 }

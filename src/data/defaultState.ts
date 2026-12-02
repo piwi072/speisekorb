@@ -190,3 +190,53 @@ export function createInitialState(customCode?: string): AppState {
     ],
   }
 }
+
+/**
+ * Neutral placeholder state used when a fresh phone joins an existing household via ?join=CODE
+ * or switches codes via joinHouseholdCode(). Uses epoch-empty timestamps and zero demo items so
+ * remote household data always wins cleanly on first cloud sync without overwriting the family.
+ */
+export function createJoiningState(code: string): AppState {
+  return {
+    version: 2,
+    updatedAt: '',
+    household: {
+      name: 'Haushalt wird geladen…',
+      code: code.trim().toUpperCase(),
+      members: [{ id: 'm1', name: 'Person 1', avatar: '🧑‍🍳', color: '#D8523A' }],
+      activeShopper: null,
+    },
+    settings: {
+      peopleCount: 4,
+      daysCount: 5,
+      planLayout: 'flexible',
+      mealMode: 'single',
+      budgetEnabled: false,
+      weeklyBudget: 90,
+      budgetTier: 'normal',
+      supermarket: 'rewe',
+    },
+    recipes: STARTER_RECIPES,
+    plannedMeals: [],
+    weekTemplates: DEFAULT_WEEK_TEMPLATES,
+    shoppingItems: [],
+    customLists: [],
+    loyaltyCards: [],
+    dismissedAutoKeys: [],
+    pantry: {
+      dryStapleKeys: [],
+      fridgeKeys: [],
+      itemTimestamps: {},
+      updatedAt: '',
+    },
+    votes: {},
+    votesUpdatedAt: {},
+    votesDemoCleared: true,
+    weeklyBasics: WEEKLY_BASICS_BOARD,
+    basicCollections: DEFAULT_BASIC_COLLECTIONS,
+    customItems: [],
+    purchaseHistory: [],
+    spendHistory: [],
+    reminders: [],
+  }
+}

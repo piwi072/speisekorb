@@ -511,7 +511,10 @@ export function RecipeEditorModal({
     setImportLoading(true)
     setImportStatus('Lese Rezeptseite…')
     try {
-      const draft = await importRecipeFromUrl(normalized, { apiKey: geminiKey })
+      const draft = await importRecipeFromUrl(normalized, {
+        apiKey: geminiKey,
+        householdCode,
+      })
       applyImportedDraft(draft, normalized)
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Import fehlgeschlagen.')

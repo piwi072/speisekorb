@@ -279,8 +279,10 @@ export function parseRecipeFromText(rawText: string): ImportedRecipeDraft {
     }
   }
 
+  const INGREDIENTS_HEADER_RE = /^(zutaten|einkaufsliste|ingredients)(\s+für\s+.+)?\s*:?$/i
+
   const hasExplicitIngredientsHeader = cleanedLines.some(
-    (l) => !l.wasLinkOnly && /^(zutaten|einkaufsliste|ingredients)\b[:\s]*$/i.test(l.text)
+    (l) => !l.wasLinkOnly && INGREDIENTS_HEADER_RE.test(l.text)
   )
 
   let title = 'Importiertes Gericht'
@@ -314,7 +316,7 @@ export function parseRecipeFromText(rawText: string): ImportedRecipeDraft {
     const lower = line.toLowerCase()
 
     // Section transitions
-    if (/^(zutaten|ingredients)(\s+für\s+.+)?\s*:?$/i.test(lower) && !entry.wasLinkOnly) {
+    if (INGREDIENTS_HEADER_RE.test(lower) && !entry.wasLinkOnly) {
       const inlineServ = lower.match(/(\d+)\s*(personen|portionen|pers\.?|servings)/)
       if (inlineServ) {
         defaultServings = Math.max(1, Math.min(12, Number(inlineServ[1])))
@@ -680,7 +682,7 @@ export function parseQuickIngredientsInput(raw: string): IngredientSpec[] {
 
 export async function importRecipeFromUrl(
   url: string,
-  options: { apiKey?: string } = {}
+  options: { apiKey?: string; householdCode?: string } = {}
 ): Promise<ImportedRecipeDraft> {
   const cleanUrl = normalizeRecipeUrl(url)
   if (!/^https?:\/\//i.test(cleanUrl)) {
@@ -696,26 +698,30 @@ export async function importRecipeFromUrl(
   }
 
   const apiKey = options.apiKey?.trim() || ''
+  const householdCode = options.householdCode?.trim().toUpperCase() || ''
   let fallbackHtml = ''
 
   // 0. Optional Supabase Edge Function (server-side CORS-free reader if deployed on project)
   const sbCfg = getSupabaseConfig()
   if (sbCfg) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 5000)
     try {
       const baseUrl = sbCfg.url.replace(/\/+$/, '')
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 4500)
+      const headers: Record<string, string> = {
+        apikey: sbCfg.anonKey,
+        Authorization: `Bearer ${sbCfg.anonKey}`,
+      }
+      if (householdCode.length >= 8) {
+        headers['x-household-code'] = householdCode
+      }
       const edgeRes = await fetch(
         `${baseUrl}/functions/v1/recipe-proxy?url=${encodeURIComponent(cleanUrl)}`,
         {
           signal: controller.signal,
-          headers: {
-            apikey: sbCfg.anonKey,
-            Authorization: `Bearer ${sbCfg.anonKey}`,
-          },
+          headers,
         }
       )
-      clearTimeout(timer)
       if (edgeRes.ok) {
         const edgeJson = (await edgeRes.json()) as { html?: string }
         if (edgeJson.html && edgeJson.html.length > 200) {
@@ -726,6 +732,8 @@ export async function importRecipeFromUrl(
       }
     } catch {
       // Seamless fallback to direct/public readers if Edge Function isn't deployed
+    } finally {
+      clearTimeout(timer)
     }
   }
 

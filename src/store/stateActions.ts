@@ -768,16 +768,24 @@ export function applyCompleteShopping(
 
   const addDry: string[] = []
   const addFridge: string[] = []
-  for (const item of checked) {
-    if (isLongLastingIngredient(item.name, item.category)) {
-      addDry.push(item.normalizedKey)
-    } else if (item.category !== 'household' && item.category !== 'drinks') {
-      // All bought edible foods (produce, dairy, meat, bakery, canned, frozen, pantry) appear as "Da" in Kitchen!
-      addFridge.push(item.normalizedKey)
+  if (!targetListId) {
+    for (const item of checked) {
+      if (isLongLastingIngredient(item.name, item.category)) {
+        addDry.push(item.normalizedKey)
+      } else if (item.category !== 'household' && item.category !== 'drinks') {
+        // All bought edible foods (produce, dairy, meat, bakery, canned, frozen, pantry) appear as "Da" in Kitchen!
+        addFridge.push(item.normalizedKey)
+      }
     }
   }
 
-  const pantry = updatePantryWithTimestamps(prev.pantry, { addDry, addFridge }, nowIso)
+  const pantry =
+    addDry.length > 0 || addFridge.length > 0
+      ? updatePantryWithTimestamps(prev.pantry, { addDry, addFridge }, nowIso)
+      : prev.pantry
+
+  const clearsActiveShopper =
+    !targetListId && prev.household.activeShopper?.memberName === currentMemberName
 
   return {
     ...prev,
@@ -786,7 +794,9 @@ export function applyCompleteShopping(
     shoppingItems: prev.shoppingItems.map((i) =>
       checkedIds.has(i.id) ? { ...i, deletedAt: nowIso, updatedAt: nowIso } : i
     ),
-    purchaseHistory: [...prev.purchaseHistory, ...newRecords].slice(-600),
+    purchaseHistory: targetListId
+      ? prev.purchaseHistory
+      : [...prev.purchaseHistory, ...newRecords].slice(-600),
     spendHistory: actualSpend
       ? [
           {
@@ -801,10 +811,8 @@ export function applyCompleteShopping(
       : prev.spendHistory,
     household: {
       ...prev.household,
-      activeShopper:
-        prev.household.activeShopper?.memberName === currentMemberName
-          ? null
-          : prev.household.activeShopper,
+      activeShopper: clearsActiveShopper ? null : prev.household.activeShopper,
+      ...(clearsActiveShopper ? { activeShopperUpdatedAt: nowIso } : {}),
     },
   }
 }
@@ -840,6 +848,9 @@ export function applyCancelShopping(
     return { nextState: prev, restoredCount: 0 }
   }
 
+  const clearsActiveShopper =
+    !targetListId && prev.household.activeShopper?.memberName === currentMemberName
+
   return {
     restoredCount,
     nextState: {
@@ -847,10 +858,8 @@ export function applyCancelShopping(
       shoppingItems,
       household: {
         ...prev.household,
-        activeShopper:
-          prev.household.activeShopper?.memberName === currentMemberName
-            ? null
-            : prev.household.activeShopper,
+        activeShopper: clearsActiveShopper ? null : prev.household.activeShopper,
+        ...(clearsActiveShopper ? { activeShopperUpdatedAt: nowIso } : {}),
       },
     },
   }
@@ -877,7 +886,7 @@ export function applyReceiptScanToState(
 ): AppState {
   const selected = payload.items.filter((i) => i.selected)
   const extraChecked = payload.alsoCompleteCheckedItems
-    ? prev.shoppingItems.filter((i) => !i.deletedAt && i.checked)
+    ? prev.shoppingItems.filter((i) => !i.deletedAt && i.checked && !i.listId)
     : []
 
   if (selected.length === 0 && extraChecked.length === 0 && !payload.actualSpend) {

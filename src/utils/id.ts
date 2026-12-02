@@ -24,3 +24,17 @@ export function secureRandomIndex(max: number): number {
   }
   return Math.floor(Math.random() * max)
 }
+
+/**
+ * Generates a cryptographically random, memorable household secret code (e.g. KORB-8F3K9X2M).
+ */
+export function generateHouseholdCode(): string {
+  const words = ['KORB', 'TISCH', 'HERD', 'TOPF', 'APFEL', 'BASIL', 'BROT', 'PASTA']
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  const word = words[secureRandomIndex(words.length)]
+  let suffix = ''
+  for (let i = 0; i < 8; i++) {
+    suffix += chars[secureRandomIndex(chars.length)]
+  }
+  return `${word}-${suffix}`
+}

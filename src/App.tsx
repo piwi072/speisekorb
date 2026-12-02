@@ -136,10 +136,35 @@ export function App() {
       if (detail?.worker) setWaitingWorker(detail.worker)
     }
     window.addEventListener('speisekorb-sw-update', onSwUpdate)
-    return () => window.removeEventListener('speisekorb-sw-update', onSwUpdate)
+
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; url?: string } | undefined
+      if (data?.type !== 'SPEISEKORB_NAVIGATE' || typeof data.url !== 'string') return
+      try {
+        const target = new URL(data.url, window.location.href)
+        const tab = target.searchParams.get('tab') as TabId | null
+        if (tab === 'shopping' || tab === 'plan' || tab === 'dishes' || tab === 'kitchen') {
+          setOpenAdminOnHousehold(false)
+          setLastMainTab(tab)
+          saveActiveTab(tab)
+          setActiveTab(tab)
+        } else if (tab === 'household') {
+          saveActiveTab('household')
+          setActiveTab('household')
+        }
+      } catch {
+        // ignore invalid URL
+      }
+    }
+    navigator.serviceWorker?.addEventListener('message', onSwMessage)
+
+    return () => {
+      window.removeEventListener('speisekorb-sw-update', onSwUpdate)
+      navigator.serviceWorker?.removeEventListener('message', onSwMessage)
+    }
   }, [])
 
-  const openShoppingCount = store.liveShoppingItems.filter((i) => !i.checked).length
+  const openShoppingCount = store.liveShoppingItems.filter((i) => !i.checked && !i.listId).length
   const activeReminder =
     openShoppingCount > 0 ? getActiveReminderNow(store.state.reminders) : null
   const showReminderBanner = Boolean(
@@ -159,7 +184,10 @@ export function App() {
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => waitingWorker.postMessage({ type: 'SKIP_WAITING' })}
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('speisekorb-sw-apply-update'))
+                waitingWorker.postMessage({ type: 'SKIP_WAITING' })
+              }}
             >
               <RefreshCw size={13} /> Aktualisieren
             </button>

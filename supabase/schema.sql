@@ -87,6 +87,10 @@ begin
     raise exception 'Ungültige Haushaltsdaten.';
   end if;
 
+  if octet_length(p_data::text) > 4194304 then
+    raise exception 'Haushaltsdaten überschreiten das 4-MB-Limit.';
+  end if;
+
   insert into public.households as h (code, data, updated_at, updated_by)
   values (v_code, p_data, v_ts, left(coalesce(p_updated_by, 'Haushalt'), 64))
   on conflict (code) do update
@@ -105,7 +109,7 @@ grant execute on function public.get_household_by_code(text) to anon, authentica
 grant execute on function public.upsert_household_by_code(text, jsonb, timestamptz, text) to anon, authenticated;
 
 -- ============================================================================
--- Optional v3.0 Erweiterung: Web-Push-Abos & Foto-Storage-Bucket (0 € Free Tier)
+-- Optional v3.0+ Erweiterung: Abgesicherte Web-Push-Abos & Foto-Storage-Bucket
 -- ============================================================================
 
 create table if not exists public.push_subscriptions (
@@ -132,13 +136,30 @@ set search_path = public
 as $$
 declare
   v_code text := upper(trim(coalesce(p_code, '')));
+  v_endpoint text := trim(coalesce(p_endpoint, ''));
+  v_sub_endpoint text := trim(coalesce(p_subscription->>'endpoint', ''));
+  v_p256dh text := trim(coalesce(p_subscription->'keys'->>'p256dh', ''));
+  v_auth text := trim(coalesce(p_subscription->'keys'->>'auth', ''));
 begin
-  if char_length(v_code) < 8 or char_length(p_endpoint) < 12 then
-    return;
+  if char_length(v_code) < 8 or char_length(v_code) > 32 then
+    raise exception 'Ungültiger Haushalts-Code für Push-Abo.';
+  end if;
+
+  if char_length(v_endpoint) < 20 or char_length(v_endpoint) > 2048 or v_endpoint <> v_sub_endpoint then
+    raise exception 'Ungültiger Push-Endpoint.';
+  end if;
+
+  if v_p256dh = '' or v_auth = '' then
+    raise exception 'Unvollständige Push-Verschlüsselungsschlüssel.';
+  end if;
+
+  -- SSRF-Schutz: Nur echte HTTPS-Push-Dienste (Apple APNs, Google FCM, Mozilla, Windows WNS) zulassen
+  if v_endpoint !~* '^https://(([a-z0-9-]+\.)*push\.apple\.com|fcm\.googleapis\.com|android\.googleapis\.com|updates\.push\.services\.mozilla\.com|([a-z0-9-]+\.)*notify\.windows\.com)/' then
+    raise exception 'Push-Endpoint-Domain nicht erlaubt.';
   end if;
 
   insert into public.push_subscriptions (endpoint, household_code, member_name, subscription, updated_at)
-  values (p_endpoint, v_code, left(coalesce(p_member_name, 'Mitglied'), 64), p_subscription, now())
+  values (v_endpoint, v_code, left(coalesce(p_member_name, 'Mitglied'), 64), p_subscription, now())
   on conflict (endpoint) do update
     set household_code = excluded.household_code,
         member_name = excluded.member_name,
@@ -150,17 +171,29 @@ $$;
 revoke all on function public.upsert_push_subscription(text, text, jsonb, text) from public;
 grant execute on function public.upsert_push_subscription(text, text, jsonb, text) to anon, authenticated;
 
--- Optionaler Storage-Bucket für eigene Rezeptfotos (entlastet das Haushalts-JSON):
-insert into storage.buckets (id, name, public)
-values ('recipe-photos', 'recipe-photos', true)
-on conflict (id) do nothing;
+-- Optionaler Storage-Bucket für eigene Fotos (entlastet das Haushalts-JSON):
+-- WICHTIG: Kein SELECT-Listing auf storage.objects! Direkte Public-Bild-URLs funktionieren
+-- weiterhin über /storage/v1/object/public/recipe-photos/..., aber list() kann keine Ordner auflisten.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'recipe-photos',
+  'recipe-photos',
+  true,
+  524288,
+  array['image/webp', 'image/jpeg', 'image/png']
+)
+on conflict (id) do update
+  set public = excluded.public,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists "Rezeptfotos lesen" on storage.objects;
-create policy "Rezeptfotos lesen"
-  on storage.objects for select
-  using (bucket_id = 'recipe-photos');
 
 drop policy if exists "Rezeptfotos hochladen" on storage.objects;
 create policy "Rezeptfotos hochladen"
   on storage.objects for insert
-  with check (bucket_id = 'recipe-photos');
+  to anon, authenticated
+  with check (
+    bucket_id = 'recipe-photos'
+    and array_length(storage.foldername(name), 1) >= 1
+  );

@@ -223,15 +223,30 @@ interface KeywordRule {
 }
 
 const SMART_KEYWORD_RULES: KeywordRule[] = [
-  // Drogerie, Körperpflege & Kosmetik (zuerst prüfen, damit z. B. "Rasiergel" oder "Reiniger" nie als Lebensmittel gelten!)
-  { pattern: /sprühdeo|deospray|deo[\s-]*spray|körperspray|haarspray|raumspray|imprägnierspray|\bspray\b/i, category: 'household', store: 'drogerie', icon: '✨', defaultAmount: 1, defaultUnit: 'Stk' },
-  { pattern: /\bdeo\b|deodorant|deoroller|roll[\s-]*on|antitranspirant|deo[\s-]*stick/i, category: 'household', store: 'drogerie', icon: '🧴', defaultAmount: 1, defaultUnit: 'Stk' },
+  // 1. Spezifische Lebensmittel-Ausnahmen zuerst, damit Drogerie-/Getränke-/TK-Regeln sie nie verschlucken
+  { pattern: /balsamico|rotweinessig|weißweinessig|apfelessig|weinessig/i, category: 'spices', store: 'supermarket', icon: '🍾', defaultAmount: 1, defaultUnit: 'Stk' },
+  { pattern: /pizzateig|flammkuchenteig|blätterteig|hefeteig/i, category: 'dairy', store: 'supermarket', icon: '🫓', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /pizzakäse|gratinkäse/i, category: 'dairy', store: 'supermarket', icon: '🧀', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /kokosmilch/i, category: 'canned', store: 'supermarket', icon: '🥥', defaultAmount: 1, defaultUnit: 'Dose' },
+  { pattern: /milchreis/i, category: 'pantry', store: 'supermarket', icon: '🍚', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /weintraub/i, category: 'produce', store: 'supermarket', icon: '🍇', defaultAmount: 500, defaultUnit: 'g' },
+  { pattern: /weinblätt/i, category: 'canned', store: 'supermarket', icon: '🫙', defaultAmount: 1, defaultUnit: 'Stk' },
+  { pattern: /getrocknete\s*tomat|tomatenmark|passierte\s*tomat|gehackte\s*tomat|dosentomat/i, category: 'canned', store: 'supermarket', icon: '🥫', defaultAmount: 1, defaultUnit: 'Stk' },
+  { pattern: /tomatensauce|tomatensoße|tomatensuppe|tomatenpesto|chilisauce|chilisoße|fischsauce|sojasauce|sojasoße|teriyaki|worcester|grillsauce/i, category: 'spices', store: 'supermarket', icon: '🥫', defaultAmount: 1, defaultUnit: 'Stk' },
+  { pattern: /rinderbrühe|hühnerbrühe|gemüsebrühe|fleischbrühe|brühe|bouillon/i, category: 'spices', store: 'supermarket', icon: '🧂', defaultAmount: 1, defaultUnit: 'Stk' },
+  { pattern: /fleischkäse|leberkäse/i, category: 'meat', store: 'supermarket', icon: '🥓', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /erdnussbutter|mandelmus|cashewmus|kakaobutter/i, category: 'pantry', store: 'supermarket', icon: '🥜', defaultAmount: 1, defaultUnit: 'Stk' },
+  { pattern: /stilltee|kräutertee|früchtetee|kamillentee|pfefferminztee|grüntee|schwarztee|(?:^|[^a-zäöüß])tee(?:$|[^a-zäöüß])/i, category: 'drinks', store: 'supermarket', icon: '🫖', defaultAmount: 1, defaultUnit: 'Pack.' },
+
+  // 2. Drogerie, Körperpflege & Kosmetik (nach Lebensmittel-Ausnahmen, damit "Rasiergel" oder "Reiniger" sauber in Drogerie landen)
+  { pattern: /sprühdeo|deospray|deo[\s-]*spray|körperspray|haarspray|raumspray|imprägnierspray|(?:^|[^a-zäöüß])spray(?:$|[^a-zäöüß])/i, category: 'household', store: 'drogerie', icon: '✨', defaultAmount: 1, defaultUnit: 'Stk' },
+  { pattern: /(?:^|[^a-zäöüß])deo(?:$|[^a-zäöüß])|deodorant|deoroller|roll[\s-]*on|antitranspirant|deo[\s-]*stick/i, category: 'household', store: 'drogerie', icon: '🧴', defaultAmount: 1, defaultUnit: 'Stk' },
   { pattern: /duschgel|duschbad|dusche|shampoo|spülung|conditioner|haarkur|badezusatz|schaumbad|haaröl|haargel|haarwachs/i, category: 'household', store: 'drogerie', icon: '🧴', defaultAmount: 1, defaultUnit: 'Stk' },
   { pattern: /zahnpasta|zahncreme|mundspülung|mundwasser|haftcreme/i, category: 'household', store: 'drogerie', icon: '🪥', defaultAmount: 1, defaultUnit: 'Stk' },
   { pattern: /zahnbürst|aufsteckbürst|zahnseide|interdental/i, category: 'household', store: 'drogerie', icon: '🪥', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /rasier|epilier|wachsstreifen/i, category: 'household', store: 'drogerie', icon: '🪒', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /seife|waschgel|reinigungsschaum|mizellen/i, category: 'household', store: 'drogerie', icon: '🧼', defaultAmount: 1, defaultUnit: 'Stk' },
-  { pattern: /creme|lotion|balsam|salbe|bodylotion|sonnenmilch|sonnenschutz|after[\s-]*sun|serum/i, category: 'household', store: 'drogerie', icon: '🧴', defaultAmount: 1, defaultUnit: 'Stk' },
+  { pattern: /bodybutter|körperbutter|creme|lotion|(?:^|[^a-zäöüß])(?:lippen|haut|fuß|hand|haar|bart|pflege)?balsam(?:$|[^a-zäöüß])|salbe|bodylotion|sonnenmilch|sonnenschutz|after[\s-]*sun|serum/i, category: 'household', store: 'drogerie', icon: '🧴', defaultAmount: 1, defaultUnit: 'Stk' },
   { pattern: /lippen|labello|mascara|wimpern|make[\s-]*up|nagellack|schmink|parfüm|parfum/i, category: 'household', store: 'drogerie', icon: '💄', defaultAmount: 1, defaultUnit: 'Stk' },
   { pattern: /watte|tampon|binden|slipeinlag|pflaster|verband|wundsalbe|wundspray|wundpflaster|desinfektion|schmerztablett|ibuprofen|paracetamol|nasenspray|hustenbonbon|kontaktlinsen/i, category: 'household', store: 'drogerie', icon: '🩹', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /windel|pampers|schnuller|babynahrung|feuchttüch/i, category: 'household', store: 'drogerie', icon: '👶', defaultAmount: 1, defaultUnit: 'Pack.' },
@@ -239,10 +254,10 @@ const SMART_KEYWORD_RULES: KeywordRule[] = [
   { pattern: /klopapier|toilettenpapier/i, category: 'household', store: 'drogerie', icon: '🧻', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /küchenrolle|küchentüch|serviett/i, category: 'household', store: 'supermarket', icon: '🧻', defaultAmount: 1, defaultUnit: 'Pack.' },
 
-  // Haushalt, Putzen, Tierbedarf & Technik
+  // 3. Haushalt, Putzen, Tierbedarf & Technik
   { pattern: /waschmittel|weichspüler|flecken|wäscheduft|wäsche/i, category: 'household', store: 'drogerie', icon: '🧺', defaultAmount: 1, defaultUnit: 'Stk' },
   { pattern: /spülmittel|spüli|reiniger|entkalker|scheuermilch|hygienespüler|wc[\s-]*stein|abfluss/i, category: 'household', store: 'drogerie', icon: '🫧', defaultAmount: 1, defaultUnit: 'Stk' },
-  { pattern: /spülmaschin|\btabs\b|klarspüler/i, category: 'household', store: 'drogerie', icon: '🫧', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /spülmaschin|(?:^|[^a-zäöüß])tabs(?:$|[^a-zäöüß])|klarspüler/i, category: 'household', store: 'drogerie', icon: '🫧', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /schwamm|schwämme|putz|lappen|mikrofaser|bürste|besen|wischer|staubwedel/i, category: 'household', store: 'drogerie', icon: '🧽', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /müllbeutel|mülltüt|abfallsack|gelber\s*sack/i, category: 'household', store: 'drogerie', icon: '🗑️', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /backpapier|alufolie|frischhaltefolie|butterbrotpapier|gefrierbeutel|zip[\s-]*beutel/i, category: 'household', store: 'supermarket', icon: '📜', defaultAmount: 1, defaultUnit: 'Pack.' },
@@ -252,81 +267,80 @@ const SMART_KEYWORD_RULES: KeywordRule[] = [
   { pattern: /feuerzeug|streichhölz|grillkohle|anzünder/i, category: 'household', store: 'supermarket', icon: '🔥', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /katzen|kater|katzenstreu/i, category: 'household', store: 'supermarket', icon: '🐱', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /hunde|welpen|kauknochen|leckerli/i, category: 'household', store: 'supermarket', icon: '🐶', defaultAmount: 1, defaultUnit: 'Pack.' },
-  { pattern: /vogelfutter|kleintier|\bheu\b|kleintierstreu/i, category: 'household', store: 'supermarket', icon: '🐾', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /vogelfutter|kleintier|(?:^|[^a-zäöüß])heu(?:$|[^a-zäöüß])|kleintierstreu/i, category: 'household', store: 'supermarket', icon: '🐾', defaultAmount: 1, defaultUnit: 'Pack.' },
 
-  // Tiefkühl
-  { pattern: /\btk\b|tiefkühl|fischstäbchen/i, category: 'frozen', store: 'supermarket', icon: '❄️', defaultAmount: 1, defaultUnit: 'Pack.' },
+  // 4. Tiefkühl
+  { pattern: /(?:^|[^a-zäöüß])tk(?:$|[^a-zäöüß])|tiefkühl|fischstäbchen/i, category: 'frozen', store: 'supermarket', icon: '❄️', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /pommes|kroketten|rösti|wedges/i, category: 'frozen', store: 'supermarket', icon: '🍟', defaultAmount: 1, defaultUnit: 'Pack.' },
-  { pattern: /eiscreme|speiseeis|wassereis|stieleis|\beis\b/i, category: 'frozen', store: 'supermarket', icon: '🍨', defaultAmount: 1, defaultUnit: 'Pack.' },
-  { pattern: /tk[\s-]*pizza|pizza/i, category: 'frozen', store: 'supermarket', icon: '🍕', defaultAmount: 2, defaultUnit: 'Stk' },
+  { pattern: /eiscreme|speiseeis|wassereis|stieleis|(?:^|[^a-zäöüß])eis(?:$|[^a-zäöüß])/i, category: 'frozen', store: 'supermarket', icon: '🍨', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /tk[\s-]*pizza|(?:^|[^a-zäöüß])pizza(?:$|[^a-zäöüß])/i, category: 'frozen', store: 'supermarket', icon: '🍕', defaultAmount: 2, defaultUnit: 'Stk' },
 
-  // Getränke
-  { pattern: /wasser|sprudel|medium|still/i, category: 'drinks', store: 'supermarket', icon: '💧', defaultAmount: 1, defaultUnit: 'Pack.' },
+  // 5. Getränke (mit sauberen Wortgrenzen gegen "Tomate", "Weintraube", "Stilltee")
+  { pattern: /wasser|sprudel|(?:^|[^a-zäöüß])(?:medium|still(?:es)?)(?:$|[^a-zäöüß])/i, category: 'drinks', store: 'supermarket', icon: '💧', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /saft|schorle|nektar|smoothie/i, category: 'drinks', store: 'supermarket', icon: '🧃', defaultAmount: 1, defaultUnit: 'l' },
-  { pattern: /cola|limo|fanta|sprite|mezzo|spezi|eistee|mate|energy|red\s*bull|bitter\s*lemon|tonic/i, category: 'drinks', store: 'supermarket', icon: '🥤', defaultAmount: 1.5, defaultUnit: 'l' },
+  { pattern: /cola|limo|fanta|sprite|mezzo|spezi|eistee|club[\s-]*mate|(?:^|[^a-zäöüß])mate(?:$|[^a-zäöüß])|energy|red\s*bull|bitter\s*lemon|tonic/i, category: 'drinks', store: 'supermarket', icon: '🥤', defaultAmount: 1.5, defaultUnit: 'l' },
   { pattern: /bier|pils|weizen|radler|helles/i, category: 'drinks', store: 'supermarket', icon: '🍺', defaultAmount: 1, defaultUnit: 'Pack.' },
-  { pattern: /wein|rotwein|weißwein|rosé|sekt|prosecco|champagner|aperol|gin|likör/i, category: 'drinks', store: 'supermarket', icon: '🍷', defaultAmount: 1, defaultUnit: 'Stk' },
-  { pattern: /\btee\b|kräutertee|früchtetee|kamillentee|pfefferminztee|grüntee/i, category: 'drinks', store: 'supermarket', icon: '🫖', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /(?:^|[^a-zäöüß])(?:rot|weiß|weiss|glüh)?wein(?:$|[^a-zäöüß])|rosé|sekt|prosecco|champagner|aperol|(?:^|[^a-zäöüß])gin(?:$|[^a-zäöüß])|likör/i, category: 'drinks', store: 'supermarket', icon: '🍷', defaultAmount: 1, defaultUnit: 'Stk' },
 
-  // Brot & Bäckerei
+  // 6. Brot & Bäckerei
   { pattern: /brötchen|semmel|schrippe|wecken/i, category: 'bakery', store: 'bakery', icon: '🥖', defaultAmount: 6, defaultUnit: 'Stk' },
   { pattern: /brezel|laugen/i, category: 'bakery', store: 'bakery', icon: '🥨', defaultAmount: 4, defaultUnit: 'Stk' },
   { pattern: /croissant|schokobrötchen|franzbrötchen|plunder|berliner|krapfen/i, category: 'bakery', store: 'bakery', icon: '🥐', defaultAmount: 2, defaultUnit: 'Stk' },
   { pattern: /toast|sandwichscheiben|wraps|tortilla|buns|hotdog/i, category: 'bakery', store: 'supermarket', icon: '🍞', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /brot|baguette|ciabatta|fladenbrot|focaccia/i, category: 'bakery', store: 'bakery', icon: '🍞', defaultAmount: 1, defaultUnit: 'Stk' },
-  { pattern: /kuchen|\btorte\b|tortenboden|muffin|waffel/i, category: 'bakery', store: 'bakery', icon: '🍰', defaultAmount: 1, defaultUnit: 'Stk' },
+  { pattern: /kuchen|(?:^|[^a-zäöüß])torte(?:$|[^a-zäöüß])|tortenboden|muffin|waffel/i, category: 'bakery', store: 'bakery', icon: '🍰', defaultAmount: 1, defaultUnit: 'Stk' },
 
-  // Kühlregal, Milchprodukte & Käse
-  { pattern: /hafermilch|haferdrink|mandelmilch|mandeldrink|sojamilch|sojadrink|kokosdrink|milch|buttermilch|kefir/i, category: 'dairy', store: 'supermarket', icon: '🥛', defaultAmount: 1, defaultUnit: 'l' },
-  { pattern: /\beier?\b|freilandeier|bio[\s-]*eier/i, category: 'dairy', store: 'supermarket', icon: '🥚', defaultAmount: 1, defaultUnit: 'Pack.' },
+  // 7. Kühlregal, Milchprodukte & Käse
+  { pattern: /hafermilch|haferdrink|mandelmilch|mandeldrink|sojamilch|sojadrink|kokosdrink|buttermilch|vollmilch|frischmilch|kefir|(?:^|[^a-zäöüß])milch(?:$|[^a-zäöüß])/i, category: 'dairy', store: 'supermarket', icon: '🥛', defaultAmount: 1, defaultUnit: 'l' },
+  { pattern: /(?:^|[^a-zäöüß])eier?(?:$|[^a-zäöüß])|freilandeier|bio[\s-]*eier/i, category: 'dairy', store: 'supermarket', icon: '🥚', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /butter|margarine|streichfett/i, category: 'dairy', store: 'supermarket', icon: '🧈', defaultAmount: 1, defaultUnit: 'Pack.' },
-  { pattern: /joghurt|quark|skyr|sahne|schmand|crème|creme\s*fraiche|pudding|milchreis|mascarpone|ricotta|hüttenkäse/i, category: 'dairy', store: 'supermarket', icon: '🥣', defaultAmount: 1, defaultUnit: 'Becher' },
-  { pattern: /käse|gouda|emmentaler|cheddar|parmesan|mozzarella|feta|hirtenkäse|camembert|brie|halloumi|burrata|raclette|fondue/i, category: 'dairy', store: 'supermarket', icon: '🧀', defaultAmount: 1, defaultUnit: 'Pack.' },
-  { pattern: /spätzle|gnocchi|schupfnudel|maultasch|tortellini|ravioli|kloßteig|blätterteig|pizzateig|flammkuchenteig|hefe\b/i, category: 'dairy', store: 'supermarket', icon: '🥟', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /joghurt|quark|skyr|sahne|schmand|crème|creme\s*fraiche|pudding|mascarpone|ricotta|hüttenkäse/i, category: 'dairy', store: 'supermarket', icon: '🥣', defaultAmount: 1, defaultUnit: 'Becher' },
+  { pattern: /käse|gouda|emmentaler|cheddar|parmesan|pecorino|mozzarella|feta|hirtenkäse|camembert|brie|halloumi|burrata|raclette|fondue/i, category: 'dairy', store: 'supermarket', icon: '🧀', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /spätzle|gnocchi|schupfnudel|maultasch|tortellini|ravioli|kloßteig|(?:^|[^a-zäöüß])hefe(?:$|[^a-zäöüß])/i, category: 'dairy', store: 'supermarket', icon: '🥟', defaultAmount: 1, defaultUnit: 'Pack.' },
 
-  // Fleisch, Wurst & Fisch
-  { pattern: /lachs|forelle|kabeljau|seelachs|dorade|thunfisch|fisch|hering|matjes/i, category: 'meat', store: 'supermarket', icon: '🐟', defaultAmount: 250, defaultUnit: 'g' },
+  // 8. Fleisch, Wurst & Fisch
+  { pattern: /lachs|forelle|kabeljau|seelachs|dorade|thunfisch|(?:^|[^a-zäöüß])fisch(?:$|[^a-zäöüß])|hering|matjes/i, category: 'meat', store: 'supermarket', icon: '🐟', defaultAmount: 250, defaultUnit: 'g' },
   { pattern: /garnele|shrimp|krabben|meeresfrücht/i, category: 'meat', store: 'supermarket', icon: '🦐', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /hähnchen|huhn|pute|puten|enten|geflügel/i, category: 'meat', store: 'supermarket', icon: '🍗', defaultAmount: 400, defaultUnit: 'g' },
   { pattern: /wurst|würstchen|bratwurst|wiener|salami|schinken|speck|bacon|aufschnitt|mortadella|lyoner|leberwurst|teewurst/i, category: 'meat', store: 'supermarket', icon: '🥓', defaultAmount: 1, defaultUnit: 'Pack.' },
-  { pattern: /hack|hackfleisch|rind|rinder|schwein|steak|schnitzel|gulasch|filet|braten|frikadell|cevapcici|gyros|fleisch/i, category: 'meat', store: 'supermarket', icon: '🥩', defaultAmount: 500, defaultUnit: 'g' },
+  { pattern: /hack|hackfleisch|(?:^|[^a-zäöüß])rind(?:fleisch)?|rinder(?:hack|steak|filet|gulasch|roulad)|schwein|steak|schnitzel|gulasch|filet|braten|frikadell|cevapcici|gyros|fleisch/i, category: 'meat', store: 'supermarket', icon: '🥩', defaultAmount: 500, defaultUnit: 'g' },
   { pattern: /tofu|tempeh|seitan|falafel|veggie|ersatz/i, category: 'meat', store: 'supermarket', icon: '🌱', defaultAmount: 1, defaultUnit: 'Pack.' },
 
-  // Konserven & Gläser (vor Obst & Gemüse, damit z. B. "Apfelmus" oder "Getrocknete Tomaten" hier landen)
-  { pattern: /dose|konserve|kichererbs|kidneybohn|weiße\s*bohn|linsen.*dose|kokosmilch|\bmais\b/i, category: 'canned', store: 'supermarket', icon: '🥫', defaultAmount: 1, defaultUnit: 'Dose' },
-  { pattern: /pesto|oliven(?!öl)|kapern|apfelmus|fruchtmus|rotkohl.*glas|sauerkraut|essiggurk|gewürzgurk|ajvar|getrocknete\s*tomat|tomatenmark|passierte\s*tomat/i, category: 'canned', store: 'supermarket', icon: '🫙', defaultAmount: 1, defaultUnit: 'Stk' },
+  // 9. Konserven & Gläser
+  { pattern: /dose|konserve|kichererbs|kidneybohn|weiße\s*bohn|linsen.*dose|(?:^|[^a-zäöüß])mais(?:$|[^a-zäöüß])/i, category: 'canned', store: 'supermarket', icon: '🥫', defaultAmount: 1, defaultUnit: 'Dose' },
+  { pattern: /pesto|oliven(?!öl)|kapern|apfelmus|fruchtmus|rotkohl.*glas|sauerkraut|essiggurk|gewürzgurk|ajvar/i, category: 'canned', store: 'supermarket', icon: '🫙', defaultAmount: 1, defaultUnit: 'Stk' },
 
-  // Gewürze, Öle & Saucen (vor Obst & Gemüse, damit z. B. "Paprikapulver" oder "Tomatensauce" richtig landet)
-  { pattern: /olivenöl|rapsöl|sonnenblumenöl|kokosöl|sesamöl|\böl\b/i, category: 'spices', store: 'supermarket', icon: '🫒', defaultAmount: 1, defaultUnit: 'Stk' },
-  { pattern: /essig|balsamico/i, category: 'spices', store: 'supermarket', icon: '🍾', defaultAmount: 1, defaultUnit: 'Stk' },
-  { pattern: /ketchup|mayo|mayonnaise|senf|remoulade|sriracha|tabasco|sojasauce|teriyaki|grillsauce|tomatensauce|dressing/i, category: 'spices', store: 'supermarket', icon: '🥫', defaultAmount: 1, defaultUnit: 'Stk' },
-  { pattern: /salz|\bpfeffer\b|pfeffermühle|gewürz|curry|paprikapulver|chiliflocken|zimt|muskat|oregano|thymian|kümmel|brühe|bouillon/i, category: 'spices', store: 'supermarket', icon: '🧂', defaultAmount: 1, defaultUnit: 'Stk' },
+  // 10. Gewürze, Öle & Saucen
+  { pattern: /olivenöl|rapsöl|sonnenblumenöl|kokosöl|sesamöl|bratöl|(?:^|[^a-zäöüß])öl(?:$|[^a-zäöüß])/i, category: 'spices', store: 'supermarket', icon: '🫒', defaultAmount: 1, defaultUnit: 'Stk' },
+  { pattern: /essig/i, category: 'spices', store: 'supermarket', icon: '🍾', defaultAmount: 1, defaultUnit: 'Stk' },
+  { pattern: /ketchup|mayo|mayonnaise|senf|remoulade|sriracha|tabasco|dressing/i, category: 'spices', store: 'supermarket', icon: '🥫', defaultAmount: 1, defaultUnit: 'Stk' },
+  { pattern: /salz|(?:^|[^a-zäöüß])pfeffer(?:$|[^a-zäöüß])|pfeffermühle|gewürz|curry|paprikapulver|chiliflocken|zimt|muskat|oregano|thymian|kümmel/i, category: 'spices', store: 'supermarket', icon: '🧂', defaultAmount: 1, defaultUnit: 'Stk' },
 
-  // Trockenvorrat, Süßigkeiten & Snacks (vor Obst & Gemüse, damit z. B. "Erdbeermarmelade" & "Kartoffelchips" stimmen)
+  // 11. Trockenvorrat, Süßigkeiten & Snacks
   { pattern: /schoko|nutella|pralin|riegel|kakao/i, category: 'pantry', store: 'supermarket', icon: '🍫', defaultAmount: 1, defaultUnit: 'Stk' },
   { pattern: /keks|cookie|plätzchen|lebkuchen|spekulatius|zwieback/i, category: 'pantry', store: 'supermarket', icon: '🍪', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /chips|flips|nachos|popcorn|salzstangen|cracker|reiswaffel/i, category: 'pantry', store: 'supermarket', icon: '🥔', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /gummibär|fruchtgummi|haribo|bonbon|lakritz|kaugummi|lutscher/i, category: 'pantry', store: 'supermarket', icon: '🍬', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /kaffee|espresso|cappuccino/i, category: 'pantry', store: 'supermarket', icon: '☕', defaultAmount: 1, defaultUnit: 'Pack.' },
-  { pattern: /nudel|pasta|spaghetti|penne|fusilli|tagliatelle|rigatoni|farfalle|makkaroni|lasagne/i, category: 'pantry', store: 'supermarket', icon: '🍝', defaultAmount: 1, defaultUnit: 'Pack.' },
-  { pattern: /\breis\b|risotto|basmati|jasminreis/i, category: 'pantry', store: 'supermarket', icon: '🍚', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /nudel|pasta|spaghetti|penne|fusilli|tagliatelle|rigatoni|farfalle|makkaroni|lasagne|kritharaki|orzo/i, category: 'pantry', store: 'supermarket', icon: '🍝', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /(?:^|[^a-zäöüß])(?:vollkorn|basmati|jasmin|natur|parboiled|wild|sushi|risotto)?reis(?:$|[^a-zäöüß])|risotto/i, category: 'pantry', store: 'supermarket', icon: '🍚', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /haferflocken|müsli|cornflakes|porridge|cerealien/i, category: 'pantry', store: 'supermarket', icon: '🥣', defaultAmount: 1, defaultUnit: 'Pack.' },
-  { pattern: /nüsse|walnuss|haselnuss|cashew|pistazi|erdnuss|mandeln|\bkerne\b|samen|chia|leinsamen/i, category: 'pantry', store: 'supermarket', icon: '🥜', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /nüsse|walnuss|haselnuss|cashew|pistazi|erdnuss|mandeln|(?:^|[^a-zäöüß])kerne(?:$|[^a-zäöüß])|samen|chia|leinsamen/i, category: 'pantry', store: 'supermarket', icon: '🥜', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /mehl|stärke|grieß|couscous|bulgur|quinoa|linsen|paniermehl/i, category: 'pantry', store: 'supermarket', icon: '🌾', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /backpulver|vanillezucker|trockenhefe|kuvertüre|streusel|tortenguss|gelatine/i, category: 'pantry', store: 'supermarket', icon: '🧁', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /honig|ahornsirup|agavendicksaft|sirup/i, category: 'pantry', store: 'supermarket', icon: '🍯', defaultAmount: 1, defaultUnit: 'Stk' },
   { pattern: /marmelade|konfitüre|gelee|aufstrich/i, category: 'pantry', store: 'supermarket', icon: '🍓', defaultAmount: 1, defaultUnit: 'Stk' },
-  { pattern: /\bzucker\b|puderzucker|rohrzucker|süßstoff/i, category: 'pantry', store: 'supermarket', icon: '🍬', defaultAmount: 1, defaultUnit: 'Pack.' },
+  { pattern: /(?:^|[^a-zäöüß])(?:puder|rohr|brauner\s+|kristall|gelier|hagels?)?zucker(?:$|[^a-zäöüß])|süßstoff/i, category: 'pantry', store: 'supermarket', icon: '🍬', defaultAmount: 1, defaultUnit: 'Pack.' },
 
-  // Obst & Gemüse
+  // 12. Obst & Gemüse
   { pattern: /brokkoli|blumenkohl|rosenkohl/i, category: 'produce', store: 'supermarket', icon: '🥦', defaultAmount: 1, defaultUnit: 'Stk' },
-  { pattern: /blume|strauß|tulpe|\brosen?\b|pflanze|blumenerde/i, category: 'produce', store: 'supermarket', icon: '💐', defaultAmount: 1, defaultUnit: 'Bund' },
+  { pattern: /blume|strauß|tulpe|(?:^|[^a-zäöüß])rosen?(?:$|[^a-zäöüß])|pflanze|blumenerde/i, category: 'produce', store: 'supermarket', icon: '💐', defaultAmount: 1, defaultUnit: 'Bund' },
   { pattern: /erdbeer/i, category: 'produce', store: 'supermarket', icon: '🍓', defaultAmount: 500, defaultUnit: 'g' },
   { pattern: /blaubeer|heidelbeer|himbeer|brombeer|johannisbeer|beeren/i, category: 'produce', store: 'supermarket', icon: '🫐', defaultAmount: 250, defaultUnit: 'g' },
   { pattern: /apfel|äpfel/i, category: 'produce', store: 'supermarket', icon: '🍎', defaultAmount: 1, defaultUnit: 'kg' },
   { pattern: /birne/i, category: 'produce', store: 'supermarket', icon: '🍐', defaultAmount: 4, defaultUnit: 'Stk' },
   { pattern: /banan/i, category: 'produce', store: 'supermarket', icon: '🍌', defaultAmount: 5, defaultUnit: 'Stk' },
-  { pattern: /traube|weintraube/i, category: 'produce', store: 'supermarket', icon: '🍇', defaultAmount: 500, defaultUnit: 'g' },
+  { pattern: /traube/i, category: 'produce', store: 'supermarket', icon: '🍇', defaultAmount: 500, defaultUnit: 'g' },
   { pattern: /zitron|limett/i, category: 'produce', store: 'supermarket', icon: '🍋', defaultAmount: 2, defaultUnit: 'Stk' },
   { pattern: /orang|mandarin|clementin|grapefruit|pampelmuse/i, category: 'produce', store: 'supermarket', icon: '🍊', defaultAmount: 1, defaultUnit: 'Pack.' },
   { pattern: /melon/i, category: 'produce', store: 'supermarket', icon: '🍉', defaultAmount: 1, defaultUnit: 'Stk' },
@@ -343,7 +357,7 @@ const SMART_KEYWORD_RULES: KeywordRule[] = [
   { pattern: /zwiebel|schalott/i, category: 'produce', store: 'supermarket', icon: '🧅', defaultAmount: 3, defaultUnit: 'Stk' },
   { pattern: /knoblauch/i, category: 'produce', store: 'supermarket', icon: '🧄', defaultAmount: 1, defaultUnit: 'Stk' },
   { pattern: /pilz|champignon|pfifferling/i, category: 'produce', store: 'supermarket', icon: '🍄', defaultAmount: 250, defaultUnit: 'g' },
-  { pattern: /kräuter|basilikum|petersilie|schnittlauch|koriander|\bdill\b|minze/i, category: 'produce', store: 'supermarket', icon: '🌿', defaultAmount: 1, defaultUnit: 'Bund' },
+  { pattern: /kräuter|basilikum|petersilie|schnittlauch|koriander|(?:^|[^a-zäöüß])dill(?:$|[^a-zäöüß])|minze/i, category: 'produce', store: 'supermarket', icon: '🌿', defaultAmount: 1, defaultUnit: 'Bund' },
   { pattern: /salat|rucola|spinat|mangold|kohl|lauch|porree|sellerie|fenchel|spargel|zucchini|zuckerschot|maiskolben/i, category: 'produce', store: 'supermarket', icon: '🥬', defaultAmount: 1, defaultUnit: 'Stk' },
   { pattern: /aubergin/i, category: 'produce', store: 'supermarket', icon: '🍆', defaultAmount: 1, defaultUnit: 'Stk' },
   { pattern: /kürbis/i, category: 'produce', store: 'supermarket', icon: '🎃', defaultAmount: 1, defaultUnit: 'Stk' },

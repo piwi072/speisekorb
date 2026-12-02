@@ -528,8 +528,8 @@ describe('Speisekorb v2.3 — Import, Templates, Tracker & Backup', () => {
     expect(curation.toRemove.length).toBeGreaterThan(0)
     expect(curation.toRemove.some((s) => s.normalizedKey === 'frischkaese')).toBe(false)
 
-    // Cryptographic code generator format check
-    expect(generateHouseholdCode()).toMatch(/^[A-Z]+-[A-Z2-9]{6}$/)
+    // Cryptographic code generator format check (higher entropy 8-char random suffix)
+    expect(generateHouseholdCode()).toMatch(/^[A-Z]+-[A-Z2-9]{8}$/)
   })
 
   it('automatically syncs Kitchen pantry with Shopping List additions, completed buys, and cooked meals', () => {

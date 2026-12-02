@@ -262,9 +262,12 @@ export interface PlannerSettings {
 
 export interface HouseholdInfo {
   name: string
+  nameUpdatedAt?: string
   code: string
   members: HouseholdMember[]
+  membersUpdatedAt?: string
   activeShopper: ActiveShopper | null
+  activeShopperUpdatedAt?: string
   latestPing?: HouseholdPing | null
   geminiApiKey?: string // Shared securely across this household via code-scoped Supabase RPC
   geminiApiKeyUpdatedAt?: string
@@ -295,6 +298,7 @@ export interface AppState {
   updatedAt: string
   household: HouseholdInfo
   settings: PlannerSettings
+  settingsUpdatedAt?: string
   recipes: Recipe[]
   plannedMeals: PlannedMeal[]
   weekTemplates: WeekTemplate[]
@@ -304,6 +308,7 @@ export interface AppState {
   dismissedAutoKeys: string[] // Synced & persisted! Prevents bought recipe items from reappearing
   pantry: PantryInventory
   votes: Record<string, string[]> // recipeId -> array of memberIds who want this dish this week
+  votesUpdatedAt?: Record<string, string> // Per-recipe vote timestamps so un-voting never resurrects on sync
   votesDemoCleared?: boolean // One-time migration flag ensuring preview demo likes stay cleared
   weeklyBasics: BasicBoardItem[] // Fully customizable Bring-style quick-add everyday basics!
   basicCollections: BasicCollection[]
@@ -311,4 +316,5 @@ export interface AppState {
   purchaseHistory: PurchaseRecord[]
   spendHistory: SpendRecord[]
   reminders: ReminderSetting[]
+  remindersUpdatedAt?: string
 }

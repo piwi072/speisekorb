@@ -2,6 +2,7 @@ import { DEFAULT_BASIC_COLLECTIONS, SUPERMARKETS, WEEKLY_BASICS_BOARD } from '..
 import { DEFAULT_WEEK_TEMPLATES } from '../data/defaultState'
 import { STARTER_RECIPES } from '../data/recipes'
 import type { AppState, SupermarketId } from '../types'
+import { generateHouseholdCode } from './id'
 import { buildSyncedShoppingList } from './ingredients'
 
 export interface SpeisekorbBackupEnvelope {
@@ -14,13 +15,13 @@ export interface SpeisekorbBackupEnvelope {
  * Safely migrates and normalizes persisted or imported AppState from any older schema (v1/v2+)
  * without losing user recipes, plans, basics, or purchase history.
  */
-export function migrateAppState(raw: unknown): AppState | null {
-  if (!raw || typeof raw !== 'object') return null
+export function migrateAppState(raw: unknown, depth = 0): AppState | null {
+  if (depth > 3 || !raw || typeof raw !== 'object') return null
   const obj = raw as Partial<AppState> & Record<string, unknown>
 
   // Unwrap backup envelope if user imports a backup file directly
   if (obj.app === 'speisekorb' && obj.state && typeof obj.state === 'object') {
-    return migrateAppState(obj.state)
+    return migrateAppState(obj.state, depth + 1)
   }
 
   if (!obj.household || typeof obj.household !== 'object') return null
@@ -186,23 +187,44 @@ export function migrateAppState(raw: unknown): AppState | null {
   const alreadyClearedDemoVotes = Boolean(obj.votesDemoCleared)
   const votes: Record<string, string[]> = {}
   for (const [recipeId, memberIds] of Object.entries(rawVotes)) {
-    if (!Array.isArray(memberIds) || memberIds.length === 0) continue
-    // One-time cleanup: remove preview demo votes on starter recipes when upgrading to v3.5
+    if (!Array.isArray(memberIds)) continue
     if (!alreadyClearedDemoVotes && starterMap.has(recipeId)) continue
-    votes[recipeId] = memberIds
+    if (memberIds.length > 0) {
+      votes[recipeId] = memberIds
+    }
   }
+
+  const votesUpdatedAt: Record<string, string> =
+    obj.votesUpdatedAt && typeof obj.votesUpdatedAt === 'object'
+      ? Object.fromEntries(
+          Object.entries(obj.votesUpdatedAt as Record<string, unknown>).filter(
+            ([, v]) => typeof v === 'string'
+          ) as Array<[string, string]>
+        )
+      : {}
+
+  const rawCode = typeof obj.household.code === 'string' ? obj.household.code.trim().toUpperCase() : ''
 
   return {
     version: 2,
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : now,
     household: {
       name: String(obj.household.name || 'Unser Haushalt'),
-      code: String(obj.household.code || 'KORB-START1').toUpperCase(),
+      ...(typeof obj.household.nameUpdatedAt === 'string'
+        ? { nameUpdatedAt: obj.household.nameUpdatedAt }
+        : {}),
+      code: rawCode.length >= 8 ? rawCode : generateHouseholdCode(),
       members:
         Array.isArray(obj.household.members) && obj.household.members.length > 0
           ? obj.household.members
           : [{ id: 'm1', name: 'Person 1', avatar: '🧑‍🍳', color: '#D8523A' }],
+      ...(typeof obj.household.membersUpdatedAt === 'string'
+        ? { membersUpdatedAt: obj.household.membersUpdatedAt }
+        : {}),
       activeShopper: obj.household.activeShopper ?? null,
+      ...(typeof obj.household.activeShopperUpdatedAt === 'string'
+        ? { activeShopperUpdatedAt: obj.household.activeShopperUpdatedAt }
+        : {}),
       latestPing:
         obj.household.latestPing &&
         typeof obj.household.latestPing === 'object' &&
@@ -219,6 +241,7 @@ export function migrateAppState(raw: unknown): AppState | null {
           : undefined,
     },
     settings,
+    ...(typeof obj.settingsUpdatedAt === 'string' ? { settingsUpdatedAt: obj.settingsUpdatedAt } : {}),
     recipes,
     plannedMeals,
     weekTemplates,
@@ -228,6 +251,7 @@ export function migrateAppState(raw: unknown): AppState | null {
     dismissedAutoKeys,
     pantry,
     votes,
+    votesUpdatedAt,
     votesDemoCleared: true,
     weeklyBasics,
     basicCollections,
@@ -235,14 +259,26 @@ export function migrateAppState(raw: unknown): AppState | null {
     purchaseHistory: Array.isArray(obj.purchaseHistory) ? obj.purchaseHistory.slice(-600) : [],
     spendHistory: Array.isArray(obj.spendHistory) ? obj.spendHistory.slice(0, 60) : [],
     reminders: Array.isArray(obj.reminders) ? obj.reminders : [],
+    ...(typeof obj.remindersUpdatedAt === 'string'
+      ? { remindersUpdatedAt: obj.remindersUpdatedAt }
+      : {}),
   }
 }
 
 export function serializeBackup(state: AppState): string {
+  // Never export plaintext API keys inside portable JSON backup files
+  const sanitizedState: AppState = {
+    ...state,
+    household: {
+      ...state.household,
+      geminiApiKey: undefined,
+      geminiApiKeyUpdatedAt: undefined,
+    },
+  }
   const envelope: SpeisekorbBackupEnvelope = {
     app: 'speisekorb',
     exportedAt: new Date().toISOString(),
-    state,
+    state: sanitizedState,
   }
   return JSON.stringify(envelope, null, 2)
 }
