@@ -6,3 +6,6 @@ verify_jwt = false
 
 [functions.recipe-proxy]
 verify_jwt = false
+
+[functions.household-voice]
+verify_jwt = false

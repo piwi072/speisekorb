@@ -40,7 +40,7 @@ type MainTabId = Exclude<TabId, 'household'>
 
 function resolveInitialTab(): TabId {
   const params = getJoinParamsFromUrl()
-  if (params.quickAdd) {
+  if (params.quickAdd || params.speakList || params.startVoice) {
     return 'shopping'
   }
   const tabParam = params.tab
@@ -61,6 +61,12 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<TabId>(resolveInitialTab)
   const [openAdminOnHousehold, setOpenAdminOnHousehold] = useState(false)
+  const [initialVoiceTrigger, setInitialVoiceTrigger] = useState<'speak' | 'voice' | null>(() => {
+    const params = getJoinParamsFromUrl()
+    if (params.speakList) return 'speak'
+    if (params.startVoice) return 'voice'
+    return null
+  })
 
   const [lastMainTab, setLastMainTab] = useState<MainTabId>(() => {
     const initial = resolveInitialTab()
@@ -91,9 +97,11 @@ export function App() {
     setActiveTab('household')
   }
 
-  const [detailTarget, setDetailTarget] = useState<{ recipe: Recipe; meal?: PlannedMeal } | null>(
-    null
-  )
+  const [detailTarget, setDetailTarget] = useState<{
+    recipe: Recipe
+    meal?: PlannedMeal
+    initialViewMode?: 'plan' | 'cook'
+  } | null>(null)
   const [quickCheckTarget, setQuickCheckTarget] = useState<{
     recipe: Recipe
     dayIndex?: number
@@ -331,6 +339,9 @@ export function App() {
             onUpdateSettings={store.updateSettings}
             onApplyPeopleToAll={store.applyPeopleToAll}
             onOpenDishDetail={(recipe, meal) => setDetailTarget({ recipe, meal })}
+            onOpenCookMode={(recipe, meal) =>
+              setDetailTarget({ recipe, meal, initialViewMode: 'cook' })
+            }
             onSelectRecipeForCheck={(recipe, dayIndex, slot) =>
               setQuickCheckTarget({ recipe, dayIndex, slot })
             }
@@ -363,6 +374,7 @@ export function App() {
               onMarkEmptyAndBuy={store.markEmptyAndBuy}
               onAddMissingToShopping={(names) => store.addShoppingItemsBulk(names, 'recipe')}
               onOpenRecipeDetail={(recipe) => setDetailTarget({ recipe })}
+              onOpenCookMode={(recipe) => setDetailTarget({ recipe, initialViewMode: 'cook' })}
               onSaveDynamicRecipe={(recipe) => store.saveRecipe(recipe)}
               onOpenGeminiSetup={openGeminiSetup}
               onNotifyToast={(msg) => store.showToast(msg)}
@@ -393,6 +405,8 @@ export function App() {
             isOnline={store.isOnline}
             syncStatus={store.syncStatus}
             hasPendingSync={store.hasPendingSync}
+            initialVoiceTrigger={initialVoiceTrigger}
+            onConsumeVoiceTrigger={() => setInitialVoiceTrigger(null)}
             onRetrySync={store.syncNow}
             onChangeSupermarket={(s) => store.updateSettings({ supermarket: s })}
             onUpdateCustomAisleOrder={(order) =>
@@ -520,6 +534,7 @@ export function App() {
               store.liveRecipes.find((r) => r.id === detailTarget.recipe.id) ?? detailTarget.recipe
             }
             existingPlan={detailTarget.meal}
+            initialViewMode={detailTarget.initialViewMode}
             hasLinkedLeftover={
               detailTarget.meal
                 ? store.livePlannedMeals.some((m) => m.parentMealId === detailTarget.meal!.id)
@@ -534,6 +549,7 @@ export function App() {
             onClose={() => setDetailTarget(null)}
             onSavePlan={store.savePlanFromDetail}
             onRemovePlan={store.removePlannedMeal}
+            onToggleMealCooked={store.toggleMealCooked}
             onToggleDryStaple={store.toggleDryStaple}
             onToggleFavorite={store.toggleFavorite}
             onUpdateFamilyNote={store.updateRecipeFamilyNote}

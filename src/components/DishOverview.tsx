@@ -76,6 +76,7 @@ type FilterId =
   | 'Schnell'
   | 'Proteinreich'
   | 'Vegetarisch'
+  | 'Griechisch'
   | 'pantry'
   | 'Frühstück'
 
@@ -87,6 +88,7 @@ const FILTERS: Array<{ id: FilterId; label: string }> = [
   { id: 'Schnell', label: '⚡ Schnell' },
   { id: 'Proteinreich', label: '💪 Protein' },
   { id: 'Vegetarisch', label: 'Vegetarisch' },
+  { id: 'Griechisch', label: '🇬🇷 Griechisch' },
   { id: 'pantry', label: '♻️ Vorrat' },
   { id: 'Frühstück', label: 'Frühstück' },
 ]

@@ -179,7 +179,7 @@ export function useSpeisekorbStore() {
     saveTheme(theme)
   }, [theme])
 
-  // Clean invite/share/quick-add query params after initial read without cascading state renders
+  // Clean invite/share/quick-add/voice query params after initial read without cascading state renders
   useEffect(() => {
     const params = getJoinParamsFromUrl()
     if (
@@ -187,6 +187,8 @@ export function useSpeisekorbStore() {
       params.sbUrl ||
       params.sbKey ||
       params.quickAdd ||
+      params.speakList ||
+      params.startVoice ||
       params.shareUrl ||
       params.shareText ||
       params.shareTitle

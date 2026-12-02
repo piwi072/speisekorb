@@ -51,6 +51,7 @@ interface KitchenHubProps {
   onMarkEmptyAndBuy: (name: string, from: 'dry' | 'fridge') => void
   onAddMissingToShopping: (names: string[]) => void
   onOpenRecipeDetail: (recipe: Recipe) => void
+  onOpenCookMode?: (recipe: Recipe) => void
   onSaveDynamicRecipe: (recipe: Recipe) => void
   onOpenGeminiSetup: () => void
   onNotifyToast: (msg: string) => void
@@ -94,6 +95,7 @@ export function KitchenHub({
   onMarkEmptyAndBuy,
   onAddMissingToShopping,
   onOpenRecipeDetail,
+  onOpenCookMode,
   onSaveDynamicRecipe,
   onOpenGeminiSetup,
   onNotifyToast,
@@ -829,7 +831,9 @@ export function KitchenHub({
                     <button
                       type="button"
                       className="btn btn-sage btn-sm"
-                      onClick={() => onOpenRecipeDetail(m.recipe)}
+                      onClick={() =>
+                        onOpenCookMode ? onOpenCookMode(m.recipe) : onOpenRecipeDetail(m.recipe)
+                      }
                     >
                       <ChefHat size={14} />
                       Jetzt kochen
@@ -875,21 +879,22 @@ export function KitchenHub({
                 <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>
                   📦 Zu Hause vorhanden
                 </h2>
-                <div className="pantry-grid">
+                <div className="pantry-fixed-grid">
                   {extraFridgeItems.map((item) => (
-                    <div key={item.key} className="pantry-pill-group">
+                    <div key={item.key} className="pantry-tile-cell in-stock">
                       <button
                         type="button"
-                        className="pantry-pill-main"
+                        className="pantry-tile-main"
+                        aria-pressed={true}
                         onClick={() => onToggleFridgeItem(item.name)}
                       >
                         <ItemIcon name={item.name} fallback={item.icon} size={18} />
-                        <span>{item.name}</span>
-                        <Check size={13} />
+                        <span className="pantry-tile-name">{item.name}</span>
+                        <Check size={13} className="pantry-tile-check" />
                       </button>
                       <button
                         type="button"
-                        className="pantry-pill-buy"
+                        className="pantry-tile-buy"
                         title="Leer → auf Einkaufsliste"
                         aria-label={`${item.name} als leer auf die Einkaufsliste setzen`}
                         onClick={() => onMarkEmptyAndBuy(item.name, 'fridge')}
@@ -905,46 +910,44 @@ export function KitchenHub({
             {freshGroups.map((grp) => (
               <div key={grp.id} className="surface-card">
                 <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>{grp.title}</h2>
-                <div className="pantry-grid">
+                <div className="pantry-fixed-grid">
                   {grp.items.map((item) => {
                     const key = normalizeKey(item.name)
                     const canon = resolveCanonicalCatalogKey(key)
                     const active = fridgeSet.has(key) || fridgeSet.has(canon)
                     const onList = onListSet.has(key) || onListSet.has(canon)
-                    if (!active) {
-                      return (
-                        <button
-                          key={item.name}
-                          type="button"
-                          className={`pantry-chip ${onList ? 'on-list-chip' : ''}`}
-                          onClick={() => onToggleFridgeItem(item.name)}
-                        >
-                          <ItemIcon name={item.name} fallback={item.icon} size={18} />
-                          <span>{item.name}</span>
-                          {onList && <span style={{ fontSize: '0.7rem' }}>· 🛒</span>}
-                        </button>
-                      )
-                    }
                     return (
-                      <div key={item.name} className="pantry-pill-group">
+                      <div
+                        key={item.name}
+                        className={`pantry-tile-cell ${active ? 'in-stock' : onList ? 'on-list' : ''}`}
+                      >
                         <button
                           type="button"
-                          className="pantry-pill-main"
+                          className={`pantry-tile-main ${active ? '' : 'full-span'}`}
+                          aria-pressed={active}
                           onClick={() => onToggleFridgeItem(item.name)}
                         >
                           <ItemIcon name={item.name} fallback={item.icon} size={18} />
-                          <span>{item.name}</span>
-                          <Check size={13} />
+                          <span className="pantry-tile-name">{item.name}</span>
+                          {active ? (
+                            <Check size={13} className="pantry-tile-check" />
+                          ) : (
+                            <span className="pantry-tile-trailing" aria-hidden="true">
+                              {onList ? '🛒' : ''}
+                            </span>
+                          )}
                         </button>
-                        <button
-                          type="button"
-                          className="pantry-pill-buy"
-                          title="Leer → auf Einkaufsliste"
-                          aria-label={`${item.name} als leer auf die Einkaufsliste setzen`}
-                          onClick={() => onMarkEmptyAndBuy(item.name, 'fridge')}
-                        >
-                          🛒
-                        </button>
+                        {active && (
+                          <button
+                            type="button"
+                            className="pantry-tile-buy"
+                            title="Leer → auf Einkaufsliste"
+                            aria-label={`${item.name} als leer auf die Einkaufsliste setzen`}
+                            onClick={() => onMarkEmptyAndBuy(item.name, 'fridge')}
+                          >
+                            🛒
+                          </button>
+                        )}
                       </div>
                     )
                   })}
@@ -988,21 +991,22 @@ export function KitchenHub({
                 <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>
                   ✨ Weitere gemerkte Gewürze &amp; Basics
                 </h2>
-                <div className="pantry-grid">
+                <div className="pantry-fixed-grid">
                   {extraDryItems.map((item) => (
-                    <div key={item.key} className="pantry-pill-group">
+                    <div key={item.key} className="pantry-tile-cell in-stock">
                       <button
                         type="button"
-                        className="pantry-pill-main"
+                        className="pantry-tile-main"
+                        aria-pressed={true}
                         onClick={() => onToggleDryStaple(item.name)}
                       >
-                        <span>{item.icon}</span>
-                        <span>{item.name}</span>
-                        <Check size={13} />
+                        <span className="pantry-tile-emoji">{item.icon}</span>
+                        <span className="pantry-tile-name">{item.name}</span>
+                        <Check size={13} className="pantry-tile-check" />
                       </button>
                       <button
                         type="button"
-                        className="pantry-pill-buy"
+                        className="pantry-tile-buy"
                         title="Fast leer → auf Einkaufsliste"
                         aria-label={`${item.name} als leer auf die Einkaufsliste setzen`}
                         onClick={() => onMarkEmptyAndBuy(item.name, 'dry')}
@@ -1018,43 +1022,40 @@ export function KitchenHub({
             {drawerGroups.map((grp) => (
               <div key={grp.id} className="surface-card">
                 <h2 style={{ margin: '0 0 10px', fontSize: '0.94rem' }}>{grp.title}</h2>
-                <div className="pantry-grid">
+                <div className="pantry-fixed-grid">
                   {grp.items.map((item) => {
                     const key = normalizeKey(item.name)
                     const active = drySet.has(key) || drySet.has(resolveCanonicalCatalogKey(key))
-                    if (!active) {
-                      return (
-                        <button
-                          key={item.name}
-                          type="button"
-                          className="pantry-chip"
-                          onClick={() => onToggleDryStaple(item.name)}
-                        >
-                          <span>{item.icon}</span>
-                          <span>{item.name}</span>
-                        </button>
-                      )
-                    }
                     return (
-                      <div key={item.name} className="pantry-pill-group">
+                      <div
+                        key={item.name}
+                        className={`pantry-tile-cell ${active ? 'in-stock' : ''}`}
+                      >
                         <button
                           type="button"
-                          className="pantry-pill-main"
+                          className={`pantry-tile-main ${active ? '' : 'full-span'}`}
+                          aria-pressed={active}
                           onClick={() => onToggleDryStaple(item.name)}
                         >
-                          <span>{item.icon}</span>
-                          <span>{item.name}</span>
-                          <Check size={13} />
+                          <span className="pantry-tile-emoji">{item.icon}</span>
+                          <span className="pantry-tile-name">{item.name}</span>
+                          {active ? (
+                            <Check size={13} className="pantry-tile-check" />
+                          ) : (
+                            <span className="pantry-tile-trailing" aria-hidden="true" />
+                          )}
                         </button>
-                        <button
-                          type="button"
-                          className="pantry-pill-buy"
-                          title="Fast leer → auf Einkaufsliste"
-                          aria-label={`${item.name} als leer auf die Einkaufsliste setzen`}
-                          onClick={() => onMarkEmptyAndBuy(item.name, 'dry')}
-                        >
-                          🛒
-                        </button>
+                        {active && (
+                          <button
+                            type="button"
+                            className="pantry-tile-buy"
+                            title="Fast leer → auf Einkaufsliste"
+                            aria-label={`${item.name} als leer auf die Einkaufsliste setzen`}
+                            onClick={() => onMarkEmptyAndBuy(item.name, 'dry')}
+                          >
+                            🛒
+                          </button>
+                        )}
                       </div>
                     )
                   })}

@@ -1,6 +1,166 @@
+import type { IngredientSpec } from '../types'
+
 export interface StepTimerSpec {
   label: string
   seconds: number
+}
+
+const GERMAN_WORD_CHAR = '[a-zäöüß]'
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function hasGermanTerm(haystack: string, term: string, exactWordOnly = false): boolean {
+  const clean = term.trim().toLowerCase()
+  if (!clean) return false
+  const escaped = escapeRegExp(clean)
+  if (exactWordOnly || clean.length <= 3) {
+    return new RegExp(`(?:^|[^a-zäöüß])${escaped}(?:$|[^a-zäöüß])`, 'i').test(haystack)
+  }
+  return new RegExp(`(?:^|[^a-zäöüß])${escaped}${GERMAN_WORD_CHAR}*`, 'i').test(haystack)
+}
+
+const INGREDIENT_SYNONYMS: Array<[RegExp, string[]]> = [
+  [/hackfleisch|rinderhack/i, ['hackfleisch', 'rinderhack', 'hackmasse', 'hacksoße', 'hack']],
+  [/hähnchen|pute|schweine/i, ['hähnchen', 'puten', 'fleisch', 'geschnetzelte', 'filet']],
+  [/zwiebel/i, ['zwiebel']],
+  [/knoblauch/i, ['knoblauch', 'knobi']],
+  [/kartoffel/i, ['kartoffel']],
+  [/aubergine/i, ['aubergine']],
+  [/kirschtomate/i, ['kirschtomate', 'cocktailtomate', 'tomate']],
+  [/gehackte\s+tomate|dosentomate/i, ['dosentomate', 'gehackte tomate', 'passierte tomate']],
+  [/^tomaten?$/i, ['tomate']],
+  [/^eier?$|^ei$/i, ['ei', 'eier', 'eiern', 'eigelb', 'eiweiß']],
+  [/feta/i, ['feta', 'schafskäse', 'hirtenkäse']],
+  [/parmesan/i, ['parmesan', 'hartkäse']],
+  [/reibekäse|käse/i, ['käse', 'gouda', 'cheddar', 'mozzarella']],
+  [/joghurt/i, ['joghurt', 'sahnejoghurt']],
+  [/zitrone/i, ['zitrone']],
+  [/limette/i, ['limette']],
+  [/gurke/i, ['gurke', 'salatgurke']],
+  [/olivenöl/i, ['olivenöl', 'öl']],
+  [/rapsöl|bratöl|sonnenblumenöl/i, ['bratöl', 'rapsöl', 'sonnenblumenöl', 'öl']],
+  [/kritharaki/i, ['kritharaki', 'orzo', 'nudel']],
+  [/spaghetti|penne|rigatoni|tortellini|bandnudel|fusilli|makkaroni|nudel/i, ['nudel', 'pasta']],
+  [/gemüsebrühe|brühe/i, ['brühe']],
+  [/paprikapulver/i, ['paprikapulver']],
+  [/^paprika$/i, ['paprika']],
+  [/fladenbrot/i, ['fladenbrot', 'pita']],
+  [/gyrosgewürz/i, ['gyrosgewürz', 'gewürzmischung']],
+  [/currypaste|currypulver/i, ['curry']],
+  [/paniermehl/i, ['paniermehl', 'semmelbrösel']],
+  [/kichererbse/i, ['kichererbse']],
+  [/^reis$/i, ['reis']],
+  [/^öl$/i, ['öl']],
+  [/^essig$/i, ['essig', 'balsamico']],
+  [/^sahne$/i, ['sahne', 'kochsahne', 'schlagsahne']],
+  [/frischkäse/i, ['frischkäse']],
+  [/tomatenmark/i, ['tomatenmark']],
+  [/petersilie/i, ['petersilie']],
+  [/^dill$/i, ['dill']],
+  [/basilikum/i, ['basilikum']],
+  [/oregano/i, ['oregano']],
+  [/thymian/i, ['thymian']],
+  [/kreuzkümmel/i, ['kreuzkümmel', 'cumin']],
+  [/^zimt$/i, ['zimt']],
+  [/^senf$/i, ['senf']],
+  [/^honig$/i, ['honig']],
+  [/^mehl$/i, ['mehl']],
+  [/butter/i, ['butter']],
+  [/^milch$/i, ['milch', 'vollmilch']],
+  [/oliven$/i, ['olive']],
+  [/peperoni/i, ['peperoni']],
+  [/^mais$/i, ['mais']],
+]
+
+const SHORT_EXACT_TERMS = new Set(['ei', 'eier', 'eiern', 'öl', 'hack', 'reis', 'dill', 'senf', 'mais', 'mehl', 'zimt'])
+
+/**
+ * Matches ingredients from a recipe that are referenced in a single German cooking step,
+ * preserving the recipe's original ingredient order so each step can display linked scaled quantities.
+ */
+export function matchStepIngredients(
+  stepText: string,
+  ingredients: IngredientSpec[]
+): IngredientSpec[] {
+  const haystack = stepText.toLowerCase()
+  if (!haystack.trim() || ingredients.length === 0) return []
+
+  const matched: IngredientSpec[] = []
+
+  for (const ing of ingredients) {
+    const rawName = ing.name.trim()
+    const lowerName = rawName.toLowerCase()
+    if (!lowerName) continue
+
+    // Guard: "Paprikapulver" should not match bare "Paprika" (fresh bell pepper)
+    if (lowerName === 'paprikapulver') {
+      if (hasGermanTerm(haystack, 'paprikapulver')) matched.push(ing)
+      continue
+    }
+    // Guard: "Tomatenmark" should not match bare "Tomaten", only "Tomatenmark"
+    if (lowerName === 'tomatenmark') {
+      if (hasGermanTerm(haystack, 'tomatenmark')) matched.push(ing)
+      continue
+    }
+    // Guard: "Gehackte Tomaten" should match dosentomaten / gehackte / passierte tomaten (not fresh Strauchtomaten if both exist)
+    if (/gehackte\s+tomate/i.test(lowerName)) {
+      if (
+        hasGermanTerm(haystack, 'gehackte tomate') ||
+        hasGermanTerm(haystack, 'dosentomate') ||
+        hasGermanTerm(haystack, 'passierte tomate')
+      ) {
+        matched.push(ing)
+      }
+      continue
+    }
+
+    let hit = false
+
+    // 1. Check curated German culinary synonyms
+    for (const [pattern, terms] of INGREDIENT_SYNONYMS) {
+      if (pattern.test(lowerName)) {
+        if (terms.some((t) => hasGermanTerm(haystack, t, SHORT_EXACT_TERMS.has(t)))) {
+          hit = true
+          break
+        }
+      }
+    }
+
+    // 2. Fallback: split compound ingredient name into meaningful stems
+    if (!hit) {
+      const cleaned = lowerName.replace(/\([^)]*\)/g, ' ')
+      const parts = cleaned
+        .split(/[/,&]+/)
+        .map((p) => p.trim())
+        .filter((p) => p.length >= 3)
+
+      for (const part of parts) {
+        if (hasGermanTerm(haystack, part, part.length <= 4)) {
+          hit = true
+          break
+        }
+        // Try singular stem (strip trailing -n / -en / -e for German plurals >= 5 chars)
+        const words = part.split(/\s+/).filter((w) => w.length >= 4 && !/^(frisch|klein|groß|mild|bunt|rote|grüne|gelbe|gerieben|gehackt|getrocknet|tk-)/.test(w))
+        for (const w of words) {
+          const stem = w.replace(/(?:en|er|es|n|e)$/i, '')
+          const candidate = stem.length >= 4 ? stem : w
+          if (hasGermanTerm(haystack, candidate, candidate.length <= 4)) {
+            hit = true
+            break
+          }
+        }
+        if (hit) break
+      }
+    }
+
+    if (hit) {
+      matched.push(ing)
+    }
+  }
+
+  return matched
 }
 
 /**

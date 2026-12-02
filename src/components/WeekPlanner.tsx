@@ -4,6 +4,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChefHat,
   ChevronLeft,
   ChevronRight,
   Heart,
@@ -39,6 +40,7 @@ interface WeekPlannerProps {
   onUpdateSettings: (patch: Partial<PlannerSettings>) => void
   onApplyPeopleToAll: (count: number) => void
   onOpenDishDetail: (recipe: Recipe, meal?: PlannedMeal) => void
+  onOpenCookMode: (recipe: Recipe, meal: PlannedMeal) => void
   onSelectRecipeForCheck: (recipe: Recipe, dayIndex: number, slot: MealSlot) => void
   onToggleMealCooked: (mealId: string) => void
   onToggleFavorite: (recipeId: string) => void
@@ -68,6 +70,7 @@ export function WeekPlanner({
   onUpdateSettings,
   onApplyPeopleToAll,
   onOpenDishDetail,
+  onOpenCookMode,
   onSelectRecipeForCheck,
   onToggleMealCooked,
   onToggleFavorite,
@@ -140,6 +143,189 @@ export function WeekPlanner({
     })
     const res = await shareTextOrCopy(`Wochenplan ${householdName}`, text)
     onNotifyToast(res === 'shared' ? 'Wochenplan geteilt' : 'Wochenplan kopiert')
+  }
+
+  const renderPlannedMealCard = (meal: PlannedMeal, recipe: Recipe) => {
+    const isEditingFeedback = feedbackMealId === meal.id
+
+    if (meal.cooked) {
+      return (
+        <div
+          key={meal.id}
+          className={`plan-meal-card cooked ${meal.isLeftover ? 'leftover-card' : ''}`}
+        >
+          <div className="plan-meal-top">
+            <div className="plan-meal-thumb" onClick={() => onOpenDishDetail(recipe, meal)}>
+              <DishCover recipe={recipe} compact />
+            </div>
+            <div className="planned-meal-info" onClick={() => onOpenDishDetail(recipe, meal)}>
+              <div className="planned-meal-title" style={{ textDecoration: 'line-through' }}>
+                {meal.isLeftover ? `🍱 Reste: ${recipe.title}` : recipe.title}
+              </div>
+              <div className="planned-meal-sub">
+                {meal.servings} Pers. · gekocht
+                {recipe.familyNote ? ` · 📌 ${recipe.familyNote}` : ''}
+              </div>
+            </div>
+          </div>
+
+          <div className="plan-meal-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              style={{ color: recipe.favorite ? 'var(--terracotta)' : undefined }}
+              title="Favorit"
+              aria-label="Favorit umschalten"
+              onClick={() => onToggleFavorite(recipe.id)}
+            >
+              <Heart size={15} fill={recipe.favorite ? 'currentColor' : 'none'} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              title="Familien-Notiz hinterlegen (Wie war's?)"
+              onClick={() => {
+                if (isEditingFeedback) {
+                  setFeedbackMealId(null)
+                } else {
+                  setFeedbackDraft(recipe.familyNote ?? '')
+                  setFeedbackMealId(meal.id)
+                }
+              }}
+            >
+              <MessageSquareText size={13} />
+              <span>Notiz</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onToggleMealCooked(meal.id)}
+            >
+              Öffnen
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              onClick={() => onRemoveMeal(meal.id)}
+              aria-label="Entfernen"
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          {isEditingFeedback && (
+            <form
+              className="cooked-feedback-bar"
+              onSubmit={(e) => {
+                e.preventDefault()
+                onUpdateFamilyNote(recipe.id, feedbackDraft)
+                setFeedbackMealId(null)
+              }}
+            >
+              <input
+                type="text"
+                className="text-input"
+                style={{ padding: '6px 10px', fontSize: '0.82rem' }}
+                placeholder="Wie war's? (z. B. 400 g Nudeln reichen für uns)"
+                value={feedbackDraft}
+                onChange={(e) => setFeedbackDraft(e.target.value)}
+                autoFocus
+              />
+              <button type="submit" className="btn btn-primary btn-sm">
+                Merken
+              </button>
+            </form>
+          )}
+        </div>
+      )
+    }
+
+    return (
+      <div
+        key={meal.id}
+        className={`plan-meal-card ${meal.isLeftover ? 'leftover-card' : ''}`}
+      >
+        <div className="plan-meal-top">
+          <div className="plan-meal-thumb" onClick={() => onOpenDishDetail(recipe, meal)}>
+            <DishCover recipe={recipe} compact />
+          </div>
+          <div className="planned-meal-info" onClick={() => onOpenDishDetail(recipe, meal)}>
+            <div className="planned-meal-title">
+              {meal.isLeftover && <span className="leftover-badge">🍱 Reste</span>}
+              {recipe.title}
+            </div>
+            <div className="planned-meal-sub">
+              {meal.isLeftover
+                ? `${meal.servings} Pers. · Reste vom Vortag`
+                : `${recipe.prepMinutes} Min. · ${meal.servings} Pers.${meal.note ? ` · ${meal.note}` : ''}`}
+            </div>
+          </div>
+        </div>
+
+        <div className="plan-meal-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm plan-cook-btn"
+            onClick={() => onOpenCookMode(recipe, meal)}
+          >
+            <ChefHat size={14} />
+            <span>Kochen</span>
+          </button>
+
+          {!meal.isLeftover && (
+            <div className="stepper stepper-compact" aria-label="Personen">
+              <button
+                type="button"
+                className="stepper-btn"
+                aria-label="Eine Portion weniger"
+                onClick={() =>
+                  meal.servings > 1
+                    ? onChangeMealServings(meal.id, meal.servings - 1)
+                    : onRemoveMeal(meal.id)
+                }
+              >
+                <Minus size={12} />
+              </button>
+              <span className="stepper-val" style={{ minWidth: 22 }}>
+                {meal.servings}
+              </span>
+              <button
+                type="button"
+                className="stepper-btn"
+                aria-label="Eine Portion mehr"
+                onClick={() =>
+                  onChangeMealServings(meal.id, Math.min(12, meal.servings + 1))
+                }
+              >
+                <Plus size={12} />
+              </button>
+            </div>
+          )}
+
+          <div className="plan-meal-trailing">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm plan-done-btn"
+              title={meal.isLeftover ? 'Als gegessen abhaken' : 'Als gekocht abhaken'}
+              onClick={() => onToggleMealCooked(meal.id)}
+            >
+              <Check size={14} />
+              <span className="hide-xs">{meal.isLeftover ? 'Gegessen' : 'Gekocht'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              style={{ width: 32, height: 32 }}
+              aria-label="Aus Plan entfernen"
+              title="Aus Plan entfernen"
+              onClick={() => onRemoveMeal(meal.id)}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -325,71 +511,7 @@ export function WeekPlanner({
               {openMeals.map((meal) => {
                 const recipe = recipeMap.get(meal.recipeId)
                 if (!recipe) return null
-                return (
-                  <div
-                    key={meal.id}
-                    className={`flexible-meal-card ${meal.isLeftover ? 'leftover-card' : ''}`}
-                  >
-                    <div
-                      className="flexible-meal-thumb"
-                      onClick={() => onOpenDishDetail(recipe, meal)}
-                    >
-                      <DishCover recipe={recipe} compact />
-                    </div>
-                    <div
-                      className="planned-meal-info"
-                      onClick={() => onOpenDishDetail(recipe, meal)}
-                    >
-                      <div className="planned-meal-title">
-                        {meal.isLeftover && <span className="leftover-badge">🍱 Reste</span>}
-                        {recipe.title}
-                      </div>
-                      <div className="planned-meal-sub">
-                        {meal.isLeftover
-                          ? `${meal.servings} Pers. · Reste vom Vortag`
-                          : `${recipe.prepMinutes} Min. · ${meal.servings} Pers.${meal.note ? ` · ${meal.note}` : ''}`}
-                      </div>
-                    </div>
-
-                    {!meal.isLeftover && (
-                      <div className="stepper" aria-label="Personen">
-                        <button
-                          type="button"
-                          className="stepper-btn"
-                          onClick={() =>
-                            meal.servings > 1
-                              ? onChangeMealServings(meal.id, meal.servings - 1)
-                              : onRemoveMeal(meal.id)
-                          }
-                        >
-                          <Minus size={12} />
-                        </button>
-                        <span className="stepper-val" style={{ minWidth: 24 }}>
-                          {meal.servings}
-                        </span>
-                        <button
-                          type="button"
-                          className="stepper-btn"
-                          onClick={() =>
-                            onChangeMealServings(meal.id, Math.min(12, meal.servings + 1))
-                          }
-                        >
-                          <Plus size={12} />
-                        </button>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      title="Als gekocht abhaken"
-                      onClick={() => onToggleMealCooked(meal.id)}
-                    >
-                      <Check size={14} />
-                      <span className="hide-xs">{meal.isLeftover ? 'Gegessen' : 'Gekocht'}</span>
-                    </button>
-                  </div>
-                )
+                return renderPlannedMealCard(meal, recipe)
               })}
             </div>
           )}
@@ -406,95 +528,7 @@ export function WeekPlanner({
                 {cookedMeals.map((meal) => {
                   const recipe = recipeMap.get(meal.recipeId)
                   if (!recipe) return null
-                  const isEditingFeedback = feedbackMealId === meal.id
-                  return (
-                    <div
-                      key={meal.id}
-                      className="flexible-meal-card cooked"
-                      style={{ flexWrap: 'wrap' }}
-                    >
-                      <div
-                        className="planned-meal-info"
-                        onClick={() => onOpenDishDetail(recipe, meal)}
-                      >
-                        <div
-                          className="planned-meal-title"
-                          style={{ textDecoration: 'line-through' }}
-                        >
-                          {meal.isLeftover ? `🍱 Reste: ${recipe.title}` : recipe.title}
-                        </div>
-                        <div className="planned-meal-sub">
-                          {meal.servings} Pers. · gekocht
-                          {recipe.familyNote ? ` · 📌 ${recipe.familyNote}` : ''}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-icon"
-                        style={{ color: recipe.favorite ? 'var(--terracotta)' : undefined }}
-                        title="Favorit"
-                        aria-label="Favorit umschalten"
-                        onClick={() => onToggleFavorite(recipe.id)}
-                      >
-                        <Heart size={15} fill={recipe.favorite ? 'currentColor' : 'none'} />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        title="Familien-Notiz hinterlegen (Wie war's?)"
-                        onClick={() => {
-                          if (isEditingFeedback) {
-                            setFeedbackMealId(null)
-                          } else {
-                            setFeedbackDraft(recipe.familyNote ?? '')
-                            setFeedbackMealId(meal.id)
-                          }
-                        }}
-                      >
-                        <MessageSquareText size={13} />
-                        Notiz
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => onToggleMealCooked(meal.id)}
-                      >
-                        Öffnen
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-icon"
-                        onClick={() => onRemoveMeal(meal.id)}
-                        aria-label="Entfernen"
-                      >
-                        <X size={15} />
-                      </button>
-
-                      {isEditingFeedback && (
-                        <form
-                          className="cooked-feedback-bar"
-                          onSubmit={(e) => {
-                            e.preventDefault()
-                            onUpdateFamilyNote(recipe.id, feedbackDraft)
-                            setFeedbackMealId(null)
-                          }}
-                        >
-                          <input
-                            type="text"
-                            className="text-input"
-                            style={{ padding: '6px 10px', fontSize: '0.82rem' }}
-                            placeholder="Wie war's? (z. B. 400 g Nudeln reichen für uns)"
-                            value={feedbackDraft}
-                            onChange={(e) => setFeedbackDraft(e.target.value)}
-                            autoFocus
-                          />
-                          <button type="submit" className="btn btn-primary btn-sm">
-                            Merken
-                          </button>
-                        </form>
-                      )}
-                    </div>
-                  )
+                  return renderPlannedMealCard(meal, recipe)
                 })}
               </div>
             </div>
@@ -623,52 +657,7 @@ export function WeekPlanner({
                         {slotMeals.map((meal) => {
                           const recipe = recipeMap.get(meal.recipeId)
                           if (!recipe) return null
-                          return (
-                            <div
-                              key={meal.id}
-                              className="planned-meal-item"
-                              style={{ opacity: meal.cooked ? 0.58 : 1 }}
-                            >
-                              <div className="planned-meal-thumb">
-                                <DishCover recipe={recipe} compact />
-                              </div>
-                              <div
-                                className="planned-meal-info"
-                                onClick={() => onOpenDishDetail(recipe, meal)}
-                              >
-                                <div
-                                  className="planned-meal-title"
-                                  style={{ textDecoration: meal.cooked ? 'line-through' : 'none' }}
-                                >
-                                  {meal.isLeftover && (
-                                    <span className="leftover-badge">🍱 Reste</span>
-                                  )}
-                                  {recipe.title}
-                                </div>
-                                <div className="planned-meal-sub">
-                                  {meal.isLeftover
-                                    ? `${meal.servings} Pers. · Reste vom Vortag`
-                                    : `${meal.servings} Pers.${meal.note ? ` · ${meal.note}` : ''}`}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-icon"
-                                title="Als gekocht markieren"
-                                onClick={() => onToggleMealCooked(meal.id)}
-                              >
-                                <Check size={15} color={meal.cooked ? 'var(--sage)' : undefined} />
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-icon"
-                                aria-label="Entfernen"
-                                onClick={() => onRemoveMeal(meal.id)}
-                              >
-                                <X size={15} />
-                              </button>
-                            </div>
-                          )
+                          return renderPlannedMealCard(meal, recipe)
                         })}
 
                         <button

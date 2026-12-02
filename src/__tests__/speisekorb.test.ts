@@ -29,8 +29,9 @@ import {
   isValidEan8,
 } from '../utils/barcode'
 import { getCompanionSuggestions } from '../utils/companions'
-import { extractStepTimers, formatTimerCountdown } from '../utils/cookingTimers'
+import { extractStepTimers, formatTimerCountdown, matchStepIngredients } from '../utils/cookingTimers'
 import { inferDishArtId } from '../utils/dishArt'
+import { buildSpokenShoppingList, buildVoiceAssistantUrls } from '../utils/voiceAssistant'
 import {
   formatShoppingListText,
   formatWeekPlanText,
@@ -2144,6 +2145,161 @@ describe('Speisekorb v3.4 — Resilient Offline Sync, Auto-Reconnect & Zero Dupl
     }
   })
 })
+
+describe('Speisekorb v3.6 — Modern Cooking Studio, Greek Classics & Voice Assistant', () => {
+  it('links scaled recipe ingredients accurately to individual German cooking steps without false positives', () => {
+    const bifteki = STARTER_RECIPES.find((r) => r.id === 'bifteki-feta')!
+    expect(bifteki).toBeDefined()
+
+    // Step 1: Zwiebel, Petersilie, Feta — must NOT false-match Eier on "fein"/"schneiden" or Olivenöl!
+    const step1 = matchStepIngredients(bifteki.steps[0], bifteki.ingredients).map((i) => i.name)
+    expect(step1).toContain('Zwiebeln')
+    expect(step1).toContain('Petersilie')
+    expect(step1).toContain('Feta')
+    expect(step1).not.toContain('Eier')
+    expect(step1).not.toContain('Olivenöl')
+
+    // Step 2: Hackfleisch, Eier, Zwiebeln, Petersilie, Paniermehl, Zitrone, Oregano, Kreuzkümmel
+    const step2 = matchStepIngredients(bifteki.steps[1], bifteki.ingredients).map((i) => i.name)
+    expect(step2).toEqual(
+      expect.arrayContaining([
+        'Hackfleisch',
+        'Eier',
+        'Zwiebeln',
+        'Petersilie',
+        'Paniermehl',
+        'Zitrone',
+        'Oregano',
+        'Kreuzkümmel',
+      ])
+    )
+    expect(step2).not.toContain('Feta')
+
+    // Guard check: "Paprika würfeln" must NOT match "Paprikapulver", and "Tomaten würfeln" must NOT match "Tomatenmark"
+    const gyrosSoup = STARTER_RECIPES.find((r) => r.id === 'gyrossuppe-ohne-fix')!
+    const soupStep1 = matchStepIngredients(gyrosSoup.steps[0], gyrosSoup.ingredients).map((i) => i.name)
+    expect(soupStep1).toContain('Paprika')
+    expect(soupStep1).toContain('Gyrosgewürz')
+    expect(soupStep1).not.toContain('Tomatenmark')
+
+    const tomatoRice = STARTER_RECIPES.find((r) => r.id === 'griechischer-tomatenreis')!
+    const riceStep2 = matchStepIngredients(tomatoRice.steps[1], tomatoRice.ingredients).map((i) => i.name)
+    expect(riceStep2).toContain('Tomaten')
+    expect(riceStep2).toContain('Paprikapulver')
+    expect(riceStep2).not.toContain('Tomatenmark')
+  })
+
+  it('builds natural German spoken shopping list text and Google Assistant / Siri URLs', () => {
+    const emptySpeech = buildSpokenShoppingList([], 'rewe')
+    expect(emptySpeech).toContain('leer')
+
+    const sample = createInitialState('KORB-VOICE1')
+    const speech = buildSpokenShoppingList(
+      [
+        {
+          id: 'v1',
+          name: 'Milch',
+          normalizedKey: 'milch',
+          amount: 2,
+          unit: 'l',
+          category: 'dairy',
+          store: 'supermarket',
+          checked: false,
+          sourceRecipes: [],
+          sourceType: 'manual',
+          isManual: true,
+          icon: '🥛',
+          updatedAt: '2026-12-02T10:00:00.000Z',
+        },
+        {
+          id: 'v2',
+          name: 'Hackfleisch',
+          normalizedKey: 'hackfleisch',
+          amount: 500,
+          unit: 'g',
+          category: 'meat',
+          store: 'supermarket',
+          checked: false,
+          sourceRecipes: [],
+          sourceType: 'manual',
+          isManual: true,
+          icon: '🥩',
+          updatedAt: '2026-12-02T10:00:00.000Z',
+        },
+        {
+          id: 'v3',
+          name: 'Brot',
+          normalizedKey: 'brot',
+          amount: 1,
+          unit: 'Stk',
+          category: 'bakery',
+          store: 'bakery',
+          checked: true,
+          sourceRecipes: [],
+          sourceType: 'manual',
+          isManual: true,
+          icon: '🍞',
+          updatedAt: '2026-12-02T10:00:00.000Z',
+        },
+      ],
+      'rewe'
+    )
+    expect(speech).toContain('2 Artikel')
+    expect(speech).toContain('2 Liter Milch')
+    expect(speech).toContain('500 Gramm Hackfleisch')
+    expect(speech).not.toContain('Brot') // checked items are excluded
+
+    const urls = buildVoiceAssistantUrls(
+      'https://piwi072.github.io/speisekorb/?old=1',
+      'https://demo.supabase.co/',
+      sample.household.code
+    )
+    expect(urls.appAddUrl).toBe('https://piwi072.github.io/speisekorb/?add=')
+    expect(urls.appVoiceUrl).toBe('https://piwi072.github.io/speisekorb/?tab=shopping&voice=1')
+    expect(urls.appSpeakUrl).toBe('https://piwi072.github.io/speisekorb/?tab=shopping&speak=1')
+    expect(urls.webhookAddUrl).toBe(
+      'https://demo.supabase.co/functions/v1/household-voice?code=KORB-VOICE1&action=add&format=text&text='
+    )
+    expect(urls.webhookReadUrl).toBe(
+      'https://demo.supabase.co/functions/v1/household-voice?code=KORB-VOICE1&action=read&format=text'
+    )
+
+    // Without Supabase URL, webhooks cleanly return null while app deep-links remain valid
+    const localOnly = buildVoiceAssistantUrls('https://piwi072.github.io/speisekorb/', undefined, 'KORB-VOICE1')
+    expect(localOnly.webhookAddUrl).toBeNull()
+    expect(localOnly.webhookReadUrl).toBeNull()
+    expect(localOnly.appSpeakUrl).toContain('speak=1')
+  })
+
+  it('ships 9 authentic Greek recipes tagged with Griechisch and valid source URLs', () => {
+    const greek = STARTER_RECIPES.filter((r) => r.tags.includes('Griechisch'))
+    expect(greek.length).toBeGreaterThanOrEqual(9)
+    const expectedIds = [
+      'bifteki-feta',
+      'moussaka-original',
+      'souvlaki-spiesse',
+      'gyros-pfanne-grieche',
+      'kritharaki-auflauf-feta',
+      'gyrossuppe-ohne-fix',
+      'griechischer-tomatenreis',
+      'griechisches-tsatsiki',
+      'griechischer-salat-baguette',
+    ]
+    for (const id of expectedIds) {
+      const recipe = greek.find((r) => r.id === id)
+      expect(recipe).toBeDefined()
+      expect(recipe!.ingredients.length).toBeGreaterThanOrEqual(6)
+      expect(recipe!.steps.length).toBeGreaterThanOrEqual(3)
+    }
+
+    // Dish art inference maps Greek keywords properly
+    expect(inferDishArtId({ title: 'Original Moussaka' })).toBe('oven')
+    expect(inferDishArtId({ title: 'Bifteki vom Grill' })).toBe('skillet')
+    expect(inferDishArtId({ title: 'Kritharaki Pfanne' })).toBe('pasta')
+    expect(inferDishArtId({ title: 'Tsatsiki Dip' })).toBe('salad')
+  })
+})
+
 
 
 

@@ -47,7 +47,7 @@ export const DISH_ART_PRESET_MAP = new Map<DishArtId, DishArtPreset>(
 const TITLE_RULES: Array<[RegExp, DishArtId]> = [
   [/pizza|flammkuchen|calzone|focaccia|bruschetta|lahmacun|pide/i, 'pizza'],
   [
-    /pasta|spaghetti|nudel|penne|fusilli|tagliatelle|lasagne|cannelloni|tortellini|ravioli|gnocchi|spätzle|spaetzle|makkaroni|mac\b|bolognese|carbonara|arrabbiata|pesto/i,
+    /pasta|spaghetti|nudel|penne|fusilli|tagliatelle|lasagne|cannelloni|tortellini|ravioli|gnocchi|spätzle|spaetzle|makkaroni|mac\b|bolognese|carbonara|arrabbiata|pesto|kritharaki|orzo/i,
     'pasta',
   ],
   [
@@ -68,13 +68,13 @@ const TITLE_RULES: Array<[RegExp, DishArtId]> = [
     'soup',
   ],
   [/lachs|fisch|forelle|kabeljau|garnelen|shrimp|thunfisch|dorade|seelachs|fischstäbchen/i, 'fish'],
-  [/salat|poké|poke|couscous|quinoa|taboul|caesar|caprese|buddha\s*bowl/i, 'salad'],
+  [/salat|poké|poke|couscous|quinoa|taboul|caesar|caprese|buddha\s*bowl|tsatsiki|tzatziki|zaziki/i, 'salad'],
   [
-    /curry|tikka|masala|wok|risotto|paella|teriyaki|erdnuss|kokos|asia|gebratener\s*reis|reis[\s-]*pfanne/i,
+    /curry|tikka|masala|wok|risotto|paella|teriyaki|erdnuss|kokos|asia|gebratener\s*reis|reis[\s-]*pfanne|tomatenreis/i,
     'curry',
   ],
   [
-    /auflauf|ofen|gratin|blech|überbacken|ueberbacken|quiche|rosmarinkartoffel|kartoffelspalten|süßkartoffel|suesskartoffel/i,
+    /auflauf|ofen|gratin|blech|überbacken|ueberbacken|quiche|rosmarinkartoffel|kartoffelspalten|süßkartoffel|suesskartoffel|moussaka/i,
     'oven',
   ],
   [
@@ -82,7 +82,7 @@ const TITLE_RULES: Array<[RegExp, DishArtId]> = [
     'breakfast',
   ],
   [
-    /pfanne|geschnetzeltes|schnitzel|steak|hähnchen|haehnchen|puten|frikadelle|bulette|bratwurst|gulasch|pilz|maultasch|schupfnudel|tofu|kartoffel/i,
+    /pfanne|geschnetzeltes|schnitzel|steak|hähnchen|haehnchen|puten|frikadelle|bulette|bratwurst|gulasch|pilz|maultasch|schupfnudel|tofu|kartoffel|bifteki|souvlaki/i,
     'skillet',
   ],
   [/\breis\b/i, 'curry'],

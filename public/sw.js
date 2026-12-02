@@ -1,4 +1,4 @@
-const CACHE_NAME = 'speisekorb-v3.5';
+const CACHE_NAME = 'speisekorb-v3.6';
 const MAX_CACHE_ENTRIES = 80;
 const NAVIGATE_TIMEOUT_MS = 800;
 const CORE_ASSETS = [

@@ -2001,7 +2001,552 @@
   filter: brightness(1.06);
 }
 
+/* ============================================================================
+   v3.6: Non-Shifting Fixed Vorrat & Gewürze Grid
+   ============================================================================ */
+.pantry-fixed-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
 
+@media (min-width: 600px) {
+  .pantry-fixed-grid {
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  }
+}
 
+.pantry-tile-cell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34px;
+  align-items: stretch;
+  height: 44px;
+  min-height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-surface);
+  overflow: hidden;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
 
+.pantry-tile-cell.in-stock {
+  background: var(--sage-soft);
+  border-color: var(--sage);
+}
 
+.pantry-tile-cell.on-list {
+  background: var(--terracotta-soft);
+  border-color: rgba(216, 82, 58, 0.35);
+}
+
+.pantry-tile-main {
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  padding: 0 6px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 100%;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pantry-tile-main.full-span {
+  grid-column: 1 / -1;
+  padding-right: 0;
+}
+
+.pantry-tile-cell.in-stock .pantry-tile-main {
+  color: var(--sage);
+}
+
+.pantry-tile-emoji {
+  width: 18px;
+  text-align: center;
+  flex-shrink: 0;
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.pantry-tile-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pantry-tile-check {
+  flex-shrink: 0;
+  color: var(--sage);
+}
+
+.pantry-tile-trailing {
+  width: 34px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+}
+
+.pantry-tile-buy {
+  border: none;
+  border-left: 1px solid rgba(43, 122, 84, 0.22);
+  background: transparent;
+  width: 34px;
+  height: 100%;
+  padding: 0;
+  font-size: 0.82rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.pantry-tile-buy:hover {
+  background: rgba(43, 122, 84, 0.14);
+}
+
+/* ============================================================================
+   v3.6: Unified WeekPlanner Meal Cards (Identical in Liste & Kalender)
+   ============================================================================ */
+.plan-meal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-soft);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(0, 0, 0, 0.03));
+}
+
+.plan-meal-card.leftover-card {
+  background: var(--bg-subtle);
+  border-style: dashed;
+}
+
+.plan-meal-card.cooked {
+  opacity: 0.74;
+  background: var(--bg-subtle);
+}
+
+.plan-meal-top {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.plan-meal-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  overflow: hidden;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.plan-meal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.plan-cook-btn {
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.plan-meal-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.stepper-compact {
+  height: 32px;
+}
+
+.stepper-compact .stepper-btn {
+  width: 26px;
+  height: 26px;
+}
+
+/* ============================================================================
+   v3.6: Modern 2-Phase Cooking Studio (Zutaten-Check + Fokus/Alle Schritte)
+   ============================================================================ */
+.cook-studio {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cook-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cook-topbar-left,
+.cook-topbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cook-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.cook-source-pill:hover {
+  border-color: var(--terracotta);
+  color: var(--terracotta);
+}
+
+.cook-note-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--ochre-soft, rgba(200, 123, 26, 0.12));
+  border: 1px solid rgba(200, 123, 26, 0.28);
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.cook-phase-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cook-phase-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-soft);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.cook-phase-tab.active {
+  border-color: var(--terracotta);
+  background: var(--terracotta-soft);
+  color: var(--ink-primary);
+}
+
+.cook-phase-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.cook-phase-tab.active .cook-phase-badge {
+  background: var(--terracotta);
+  color: #ffffff;
+}
+
+.cook-phase-badge.done {
+  background: var(--sage) !important;
+  color: #ffffff !important;
+}
+
+.cook-phase-label {
+  flex: 1;
+  text-align: left;
+  min-width: 0;
+}
+
+.cook-phase-meta {
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+.cook-prep-view,
+.cook-steps-view {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.cook-progress-head,
+.cook-steps-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cook-progress-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+}
+
+.cook-progress-label strong {
+  color: var(--ink-primary);
+  font-size: 0.84rem;
+}
+
+.cook-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.cook-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--sage);
+  transition: width 0.22s ease;
+}
+
+.cook-prep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cook-prep-amount {
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--terracotta);
+  white-space: nowrap;
+}
+
+.cook-start-cta {
+  width: 100%;
+  justify-content: center;
+  padding: 12px 16px;
+  font-size: 0.92rem;
+  margin-top: 2px;
+}
+
+.cook-layout-switch {
+  display: inline-flex;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-pill);
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.cook-layout-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.cook-layout-btn.active {
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.cook-step-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cook-step-dot {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-soft);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.cook-step-dot.done {
+  background: var(--sage-soft);
+  border-color: var(--sage);
+  color: var(--sage);
+}
+
+.cook-step-dot.current {
+  background: var(--terracotta);
+  border-color: var(--terracotta);
+  color: #ffffff;
+}
+
+.cook-focus-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-lg, 18px);
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-soft);
+  box-shadow: var(--shadow-sm);
+}
+
+.cook-focus-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cook-focus-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--terracotta-soft);
+  color: var(--terracotta-deep, var(--terracotta));
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.cook-focus-check-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cook-focus-check-btn.done {
+  background: var(--sage-soft);
+  border-color: var(--sage);
+  color: var(--sage);
+}
+
+.cook-focus-text {
+  margin: 0;
+  font-size: 1.04rem;
+  line-height: 1.6;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.cook-linked-ings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+}
+
+.cook-linked-ings-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--ink-muted);
+}
+
+.cook-linked-ings-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cook-linked-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-soft);
+  font-size: 0.78rem;
+  color: var(--ink-primary);
+}
+
+.cook-linked-pill strong {
+  color: var(--terracotta);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.cook-focus-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+}
+
+/* Voice Assistant Setup URLs */
+.voice-url-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}

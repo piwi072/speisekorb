@@ -270,18 +270,24 @@ export function getJoinParamsFromUrl(): {
   sbKey?: string
   tab?: string
   quickAdd?: string
+  speakList?: boolean
+  startVoice?: boolean
   shareTitle?: string
   shareText?: string
   shareUrl?: string
 } {
   try {
     const params = new URLSearchParams(window.location.search)
+    const speakVal = params.get('speak')?.trim().toLowerCase()
+    const voiceVal = params.get('voice')?.trim().toLowerCase()
     return {
       code: params.get('join')?.trim().toUpperCase() || undefined,
       sbUrl: params.get('sb')?.trim() || undefined,
       sbKey: params.get('sk')?.trim() || undefined,
       tab: params.get('tab')?.trim() || undefined,
       quickAdd: params.get('add')?.trim() || undefined,
+      speakList: speakVal === '1' || speakVal === 'true',
+      startVoice: voiceVal === '1' || voiceVal === 'true',
       shareTitle: params.get('share_title')?.trim() || undefined,
       shareText: params.get('share_text')?.trim() || undefined,
       shareUrl: params.get('share_url')?.trim() || undefined,

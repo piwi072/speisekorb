@@ -8,6 +8,7 @@ import {
   Cloud,
   Copy,
   Download,
+  Mic,
   Moon,
   Plus,
   Settings2,
@@ -19,6 +20,7 @@ import {
   Upload,
   UserPlus,
   Users,
+  Volume2,
 } from 'lucide-react'
 import { WEEKDAYS_SHORT } from '../data/catalog'
 import type { AppState, HouseholdMember, ReminderSetting } from '../types'
@@ -44,6 +46,12 @@ import {
   saveLocalSupabaseConfig,
   type SyncStatus,
 } from '../utils/sync'
+import {
+  buildSpokenShoppingList,
+  buildVoiceAssistantUrls,
+  isSpeechSynthesisSupported,
+  speakGermanText,
+} from '../utils/voiceAssistant'
 
 interface HouseholdHubProps {
   state: AppState
@@ -102,6 +110,7 @@ export function HouseholdHub({
   const [newMemberAvatar, setNewMemberAvatar] = useState(AVATARS[0])
   const [editingMember, setEditingMember] = useState<HouseholdMember | null>(null)
   const [joinCode, setJoinCode] = useState('')
+  const [voiceOpen, setVoiceOpen] = useState(false)
   const [adminOpen, setAdminOpen] = useState(defaultOpenAdmin)
   const [sbUrl, setSbUrl] = useState(existingCfg?.url ?? '')
   const [sbKey, setSbKey] = useState(existingCfg?.anonKey ?? '')
@@ -127,6 +136,20 @@ export function HouseholdHub({
   })
   const pushDiag = getPushDiagnostics()
   const backupFileRef = useRef<HTMLInputElement | null>(null)
+
+  const ttsSupported = isSpeechSynthesisSupported()
+  const appBaseUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : ''
+  const voiceUrls = buildVoiceAssistantUrls(appBaseUrl, existingCfg?.url, state.household.code)
+
+  const copyVoiceUrl = async (url: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(url)
+      onNotifyToast(`${label} kopiert ✓`)
+    } catch {
+      onNotifyToast(url)
+    }
+  }
 
   const currentMemberName =
     state.household.members.find((m) => m.id === currentMemberId)?.name ?? 'Mitglied'
@@ -614,6 +637,119 @@ export function HouseholdHub({
         </div>
       </div>
 
+      {/* Collapsible Voice Assistant Card (Google Assistant & Siri) */}
+      <div className="surface-card" style={{ marginBottom: 16 }}>
+        <button
+          type="button"
+          id="btn-toggle-voice-setup"
+          className="admin-accordion-btn"
+          onClick={() => setVoiceOpen((v) => !v)}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <Mic size={18} color="var(--terracotta)" />
+            <span>Sprachsteuerung (Google Assistant &amp; Siri)</span>
+          </span>
+          {voiceOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+        </button>
+
+        {voiceOpen && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 14 }}>
+            <p className="muted-note" style={{ margin: 0, lineHeight: 1.5 }}>
+              Sprich Artikel direkt über das <strong>🎤 Mikrofon</strong> im Einkauf ein oder lass
+              dir die offene Liste über <strong>🔊</strong> vorlesen. Mit diesen Links bindest du
+              Speisekorb in <strong>Google Assistant Routinen</strong> (Android) &amp;{' '}
+              <strong>Apple Kurzbefehle</strong> (iPhone) ein:
+            </p>
+
+            {/* Instant Deep-Links (work immediately, zero extra setup) */}
+            <div className="admin-box">
+              <strong style={{ fontSize: '0.88rem' }}>
+                ⚡ Sofort einsatzbereit (Google Assistant Routine → Website öffnen)
+              </strong>
+              <p className="muted-note" style={{ margin: 0, lineHeight: 1.45 }}>
+                In der Google Home / Assistant App unter <em>Abläufe → Neuer Ablauf → Aktion hinzufügen → Benutzerdefinierter Befehl</em> z. B.{' '}
+                <strong>„Öffne [Link]“</strong> hinterlegen:
+              </p>
+              <div className="voice-url-grid">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => copyVoiceUrl(voiceUrls.appVoiceUrl, 'Diktier-Link (?voice=1)')}
+                >
+                  <Copy size={13} /> Diktieren (?voice=1)
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => copyVoiceUrl(voiceUrls.appSpeakUrl, 'Vorlesen-Link (?speak=1)')}
+                >
+                  <Copy size={13} /> Vorlesen (?speak=1)
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => copyVoiceUrl(voiceUrls.appAddUrl, 'Hinzufügen-Link (?add=)')}
+                >
+                  <Copy size={13} /> Artikel (?add=)
+                </button>
+                {ttsSupported && (
+                  <button
+                    type="button"
+                    className="btn btn-sage btn-sm"
+                    onClick={() => {
+                      const text = buildSpokenShoppingList(
+                        state.shoppingItems.filter((i) => !i.deletedAt && !i.listId),
+                        state.settings.supermarket,
+                        state.settings.customAisleOrder
+                      )
+                      speakGermanText(text)
+                      onNotifyToast('🔊 Lese Einkaufsliste vor…')
+                    }}
+                  >
+                    <Volume2 size={13} /> Vorlesen testen
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Hands-free Background Webhook (via Supabase Edge Function household-voice) */}
+            {voiceUrls.webhookAddUrl && voiceUrls.webhookReadUrl && (
+              <div className="admin-box">
+                <strong style={{ fontSize: '0.88rem' }}>
+                  🤖 Ohne App öffnen (Hintergrund-Webhook für Android &amp; Siri)
+                </strong>
+                <p className="muted-note" style={{ margin: 0, lineHeight: 1.45 }}>
+                  Für echtes Hinzufügen &amp; Vorlesen im Hintergrund (Android:{' '}
+                  <em>HTTP Shortcuts</em> / <em>MacroDroid</em> + Google Assistant; iPhone:{' '}
+                  <em>Kurzbefehle → Inhalte von URL abrufen → Text sprechen</em>). Einmalig per CLI{' '}
+                  <code>supabase functions deploy household-voice --no-verify-jwt</code> aktivieren:
+                </p>
+                <div className="voice-url-grid">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      copyVoiceUrl(voiceUrls.webhookAddUrl!, 'Webhook: Artikel hinzufügen')
+                    }
+                  >
+                    <Copy size={13} /> Webhook Hinzufügen
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      copyVoiceUrl(voiceUrls.webhookReadUrl!, 'Webhook: Liste vorlesen')
+                    }
+                  >
+                    <Copy size={13} /> Webhook Vorlesen
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Collapsible Admin & Setup Section */}
       <div className="surface-card">
         <button
@@ -772,11 +908,10 @@ export function HouseholdHub({
 
             <div className="admin-box">
               <strong style={{ fontSize: '0.9rem' }}>
-                💾 Backup &amp; Siri-Kurzbefehl
+                💾 Backup sichern &amp; wiederherstellen
               </strong>
               <p className="muted-note">
-                Sichere alle Rezepte &amp; Listen als JSON-Datei oder kopiere die URL für iOS
-                Kurzbefehle („Hey Siri, auf Speisekorb setzen“).
+                Sichere alle Rezepte, Wochenpläne &amp; Listen jederzeit als JSON-Datei.
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button
@@ -804,22 +939,6 @@ export function HouseholdHub({
                   onClick={() => backupFileRef.current?.click()}
                 >
                   <Upload size={14} /> Wiederherstellen
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  title="URL für iOS Kurzbefehle („Hey Siri, auf Speisekorb setzen“) kopieren"
-                  onClick={async () => {
-                    const base = `${window.location.origin}${window.location.pathname}?add=`
-                    try {
-                      await navigator.clipboard.writeText(base)
-                      onNotifyToast('Siri-Kurzbefehl-URL kopiert (?add=Artikel)')
-                    } catch {
-                      onNotifyToast(`URL: ${base}`)
-                    }
-                  }}
-                >
-                  <Copy size={14} /> Siri-URL (?add=)
                 </button>
               </div>
             </div>
@@ -880,7 +999,7 @@ export function HouseholdHub({
         className="muted-note"
         style={{ textAlign: 'center', margin: '14px 0 6px', fontSize: '0.74rem' }}
       >
-        Speisekorb v3.5
+        Speisekorb v3.6
       </p>
     </section>
   )

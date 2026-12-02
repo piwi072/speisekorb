@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowLeft,
+  ArrowRight,
   Check,
+  CheckCircle2,
   ChefHat,
   ChevronDown,
   ChevronUp,
@@ -8,12 +11,15 @@ import {
   CopyPlus,
   ExternalLink,
   Heart,
+  ListChecks,
   MessageSquareText,
   Minus,
   Pause,
   Pencil,
   Play,
   Plus,
+  Sparkles,
+  Sun,
   Timer,
   Trash2,
   Users,
@@ -30,7 +36,12 @@ import type {
   Recipe,
   ShoppingItem,
 } from '../types'
-import { extractStepTimers, formatTimerCountdown, playTimerChime } from '../utils/cookingTimers'
+import {
+  extractStepTimers,
+  formatTimerCountdown,
+  matchStepIngredients,
+  playTimerChime,
+} from '../utils/cookingTimers'
 import { createId } from '../utils/id'
 import {
   buildCanonicalKeySet,
@@ -58,6 +69,7 @@ interface ActiveCookTimer {
 interface DishDetailSheetProps {
   recipe: Recipe
   existingPlan?: PlannedMeal
+  initialViewMode?: 'plan' | 'cook'
   hasLinkedLeftover?: boolean
   defaultServings: number
   daysCount: number
@@ -78,6 +90,7 @@ interface DishDetailSheetProps {
     fridgeKeysToRemove?: string[]
   }) => void
   onRemovePlan: (mealId: string) => void
+  onToggleMealCooked?: (mealId: string) => void
   onToggleDryStaple: (ingredientName: string) => void
   onToggleFavorite: (recipeId: string) => void
   onUpdateFamilyNote?: (recipeId: string, familyNote: string) => void
@@ -95,6 +108,7 @@ const SLOT_LABELS: Record<MealSlot, string> = {
 export function DishDetailSheet({
   recipe,
   existingPlan,
+  initialViewMode = 'plan',
   hasLinkedLeftover = false,
   defaultServings,
   daysCount,
@@ -105,6 +119,7 @@ export function DishDetailSheet({
   onClose,
   onSavePlan,
   onRemovePlan,
+  onToggleMealCooked,
   onToggleDryStaple,
   onToggleFavorite,
   onUpdateFamilyNote,
@@ -153,9 +168,21 @@ export function DishDetailSheet({
     }
     return Array.from(initial)
   })
-  const [viewMode, setViewMode] = useState<'plan' | 'cook'>('plan')
+  const [viewMode, setViewMode] = useState<'plan' | 'cook'>(initialViewMode)
+  const [cookPhase, setCookPhase] = useState<'prep' | 'steps'>(() =>
+    recipe.ingredients.length > 0 ? 'prep' : 'steps'
+  )
+  const [cookStepLayout, setCookStepLayout] = useState<'focus' | 'all'>('focus')
+  const [activeStepIdx, setActiveStepIdx] = useState(0)
+  const [readyIngIndices, setReadyIngIndices] = useState<number[]>([])
   const [doneSteps, setDoneSteps] = useState<number[]>([])
+  const [wakeLockActive, setWakeLockActive] = useState(false)
   const factor = servings / Math.max(1, recipe.defaultServings)
+
+  const stepMatchedIngredients = useMemo(
+    () => recipe.steps.map((step) => matchStepIngredients(step, recipe.ingredients)),
+    [recipe.steps, recipe.ingredients]
+  )
 
   const hasRunningTimers = timers.some((t) => t.endTimeMs !== null && !t.finished)
 
@@ -257,8 +284,15 @@ export function DishDetailSheet({
       navigator.wakeLock
         .request('screen')
         .then((lock) => {
-          if (cancelled) void lock.release()
-          else sentinel = lock
+          if (cancelled) {
+            void lock.release()
+          } else {
+            sentinel = lock
+            setWakeLockActive(true)
+            lock.addEventListener('release', () => {
+              if (!cancelled) setWakeLockActive(false)
+            })
+          }
         })
         .catch(() => {
           // Ignore if battery saver blocks wake lock
@@ -273,6 +307,7 @@ export function DishDetailSheet({
 
     return () => {
       cancelled = true
+      setWakeLockActive(false)
       document.removeEventListener('visibilitychange', onVisibility)
       if (sentinel) void sentinel.release()
     }
@@ -280,6 +315,12 @@ export function DishDetailSheet({
 
   const toggleStep = (idx: number) => {
     setDoneSteps((prev) => (prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]))
+  }
+
+  const toggleReadyIng = (idx: number) => {
+    setReadyIngIndices((prev) =>
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
+    )
   }
 
   const toggleOwnedForMeal = (key: string) => {
@@ -294,6 +335,36 @@ export function DishDetailSheet({
       )
       return next
     })
+  }
+
+  const totalIngredients = recipe.ingredients.length
+  const readyCount = readyIngIndices.length
+  const allReady = totalIngredients > 0 && readyCount >= totalIngredients
+  const totalSteps = recipe.steps.length
+  const safeStepIdx = Math.max(0, Math.min(activeStepIdx, Math.max(0, totalSteps - 1)))
+  const activeStepText = recipe.steps[safeStepIdx] ?? ''
+  const activeStepTimers = activeStepText ? extractStepTimers(activeStepText) : []
+  const activeStepIngs = stepMatchedIngredients[safeStepIdx] ?? []
+  const isLastStep = totalSteps > 0 && safeStepIdx === totalSteps - 1
+  const stepProgressPct =
+    totalSteps > 0
+      ? Math.round(
+          (Math.max(doneSteps.length, cookStepLayout === 'focus' ? safeStepIdx + 1 : 0) /
+            totalSteps) *
+            100
+        )
+      : 0
+  const prepProgressPct =
+    totalIngredients > 0 ? Math.round((readyCount / totalIngredients) * 100) : 100
+
+  const handleFinishCooking = () => {
+    if (totalSteps > 0) {
+      setDoneSteps(recipe.steps.map((_, i) => i))
+    }
+    if (existingPlan && !existingPlan.cooked && onToggleMealCooked) {
+      onToggleMealCooked(existingPlan.id)
+      onClose()
+    }
   }
 
   return (
@@ -399,179 +470,187 @@ export function DishDetailSheet({
             </div>
           )}
 
-          <div className="detail-hero-cover">
-            <DishCover recipe={recipe} />
-          </div>
-
-          {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (() => {
-            const social = detectSocialRecipeSource(recipe.sourceUrl)
-            const isInstagram = social === 'instagram'
-            const label =
-              social === 'instagram'
-                ? 'Auf Instagram ansehen'
-                : social === 'tiktok'
-                  ? 'Auf TikTok ansehen'
-                  : social === 'youtube'
-                    ? 'Video auf YouTube ansehen'
-                    : 'Original-Rezept öffnen'
-            return (
-              <a
-                href={recipe.sourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`source-link-cta ${isInstagram ? 'instagram' : ''}`}
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <ExternalLink size={16} style={{ flexShrink: 0 }} />
-                  <span style={{ fontWeight: 700 }}>{label}</span>
-                </span>
-                <span className="source-link-host">
-                  {(() => {
-                    try {
-                      return new URL(recipe.sourceUrl).hostname.replace(/^www\./, '')
-                    } catch {
-                      return 'Link'
-                    }
-                  })()}
-                </span>
-              </a>
-            )
-          })()}
-
-          {recipe.nutrition &&
-            (recipe.nutrition.kcal ||
-              recipe.nutrition.protein ||
-              recipe.nutrition.carbs ||
-              recipe.nutrition.fat) && (
-              <div className="nutrition-strip" aria-label="Nährwerte pro Portion">
-                <span>Pro Portion:</span>
-                {recipe.nutrition.kcal ? (
-                  <span>
-                    <strong>{recipe.nutrition.kcal}</strong> kcal
-                  </span>
-                ) : null}
-                {recipe.nutrition.protein ? (
-                  <span>
-                    · <strong>{recipe.nutrition.protein} g</strong> Protein
-                  </span>
-                ) : null}
-                {recipe.nutrition.carbs ? (
-                  <span>
-                    · <strong>{recipe.nutrition.carbs} g</strong> KH
-                  </span>
-                ) : null}
-                {recipe.nutrition.fat ? (
-                  <span>
-                    · <strong>{recipe.nutrition.fat} g</strong> Fett
-                  </span>
-                ) : null}
-              </div>
-            )}
-
-          {((recipe.tags && recipe.tags.length > 0) ||
-            (recipe.nutritionLabels && recipe.nutritionLabels.length > 0)) && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {(recipe.nutritionLabels ?? []).map((lbl) => (
-                <span key={lbl} className="tier-tag basic">
-                  {lbl === 'Proteinreich'
-                    ? '💪 '
-                    : lbl === 'Sättigend'
-                      ? '🥣 '
-                      : lbl === 'Leicht'
-                        ? '🪶 '
-                        : '🌾 '}
-                  {lbl}
-                </span>
-              ))}
-              {recipe.tags
-                .filter((t) => !['Klassiker', 'Familie', 'Basic', 'Proteinreich'].includes(t))
-                .map((t) => (
-                  <span key={t} className="tier-tag">
-                    {t}
-                  </span>
-                ))}
-            </div>
-          )}
-
-          {/* Persistent Household Note ("Wie war's? / Familien-Notiz") */}
-          {onUpdateFamilyNote &&
-            (editingFamilyNote ? (
-              <div className="family-note-box">
-                <span className="form-label" style={{ margin: 0 }}>
-                  Familien-Notiz für dieses Gericht
-                </span>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <input
-                    type="text"
-                    className="text-input"
-                    style={{ padding: '7px 10px', fontSize: '0.84rem' }}
-                    placeholder="z. B. Für uns reichen 400 g Nudeln, weniger Chili…"
-                    value={familyNoteDraft}
-                    onChange={(e) => setFamilyNoteDraft(e.target.value)}
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => {
-                      onUpdateFamilyNote(recipe.id, familyNoteDraft)
-                      setEditingFamilyNote(false)
-                    }}
-                  >
-                    OK
-                  </button>
-                </div>
-              </div>
-            ) : recipe.familyNote ? (
-              <div className="family-note-box">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
-                    📌 <strong>Familien-Notiz:</strong> {recipe.familyNote}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ padding: '2px 7px', fontSize: '0.74rem' }}
-                    onClick={() => {
-                      setFamilyNoteDraft(recipe.familyNote ?? '')
-                      setEditingFamilyNote(true)
-                    }}
-                  >
-                    Ändern
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="family-note-trigger"
-                onClick={() => {
-                  setFamilyNoteDraft('')
-                  setEditingFamilyNote(true)
-                }}
-              >
-                <MessageSquareText size={13} />
-                Familien-Notiz merken (z. B. Menge / Geschmack)
-              </button>
-            ))}
-
-          <div className="segment-group" role="tablist">
+          <div className="segment-group" role="tablist" aria-label="Ansicht wählen">
             <button
               type="button"
+              role="tab"
+              aria-selected={viewMode === 'plan'}
               className={`segment-btn ${viewMode === 'plan' ? 'active' : ''}`}
               onClick={() => setViewMode('plan')}
             >
-              Einplanen &amp; Zutaten
+              Einplanen &amp; Übersicht
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={viewMode === 'cook'}
               className={`segment-btn ${viewMode === 'cook' ? 'active' : ''}`}
               onClick={() => setViewMode('cook')}
             >
               <ChefHat size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-              Kochmodus ({recipe.steps.length})
+              Kochen{recipe.steps.length > 0 ? ` (${recipe.steps.length})` : ''}
             </button>
           </div>
+
+          {viewMode === 'plan' && (
+            <>
+              <div className="detail-hero-cover">
+                <DishCover recipe={recipe} />
+              </div>
+
+              {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (() => {
+                const social = detectSocialRecipeSource(recipe.sourceUrl)
+                const isInstagram = social === 'instagram'
+                const label =
+                  social === 'instagram'
+                    ? 'Auf Instagram ansehen'
+                    : social === 'tiktok'
+                      ? 'Auf TikTok ansehen'
+                      : social === 'youtube'
+                        ? 'Video auf YouTube ansehen'
+                        : 'Original-Rezept öffnen'
+                return (
+                  <a
+                    href={recipe.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`source-link-cta ${isInstagram ? 'instagram' : ''}`}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      <ExternalLink size={16} style={{ flexShrink: 0 }} />
+                      <span style={{ fontWeight: 700 }}>{label}</span>
+                    </span>
+                    <span className="source-link-host">
+                      {(() => {
+                        try {
+                          return new URL(recipe.sourceUrl).hostname.replace(/^www\./, '')
+                        } catch {
+                          return 'Link'
+                        }
+                      })()}
+                    </span>
+                  </a>
+                )
+              })()}
+
+              {recipe.nutrition &&
+                (recipe.nutrition.kcal ||
+                  recipe.nutrition.protein ||
+                  recipe.nutrition.carbs ||
+                  recipe.nutrition.fat) && (
+                  <div className="nutrition-strip" aria-label="Nährwerte pro Portion">
+                    <span>Pro Portion:</span>
+                    {recipe.nutrition.kcal ? (
+                      <span>
+                        <strong>{recipe.nutrition.kcal}</strong> kcal
+                      </span>
+                    ) : null}
+                    {recipe.nutrition.protein ? (
+                      <span>
+                        · <strong>{recipe.nutrition.protein} g</strong> Protein
+                      </span>
+                    ) : null}
+                    {recipe.nutrition.carbs ? (
+                      <span>
+                        · <strong>{recipe.nutrition.carbs} g</strong> KH
+                      </span>
+                    ) : null}
+                    {recipe.nutrition.fat ? (
+                      <span>
+                        · <strong>{recipe.nutrition.fat} g</strong> Fett
+                      </span>
+                    ) : null}
+                  </div>
+                )}
+
+              {((recipe.tags && recipe.tags.length > 0) ||
+                (recipe.nutritionLabels && recipe.nutritionLabels.length > 0)) && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {(recipe.nutritionLabels ?? []).map((lbl) => (
+                    <span key={lbl} className="tier-tag basic">
+                      {lbl === 'Proteinreich'
+                        ? '💪 '
+                        : lbl === 'Sättigend'
+                          ? '🥣 '
+                          : lbl === 'Leicht'
+                            ? '🪶 '
+                            : '🌾 '}
+                      {lbl}
+                    </span>
+                  ))}
+                  {recipe.tags
+                    .filter((t) => !['Klassiker', 'Familie', 'Basic', 'Proteinreich'].includes(t))
+                    .map((t) => (
+                      <span key={t} className="tier-tag">
+                        {t}
+                      </span>
+                    ))}
+                </div>
+              )}
+
+              {/* Persistent Household Note ("Wie war's? / Familien-Notiz") */}
+              {onUpdateFamilyNote &&
+                (editingFamilyNote ? (
+                  <div className="family-note-box">
+                    <span className="form-label" style={{ margin: 0 }}>
+                      Familien-Notiz für dieses Gericht
+                    </span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        type="text"
+                        className="text-input"
+                        style={{ padding: '7px 10px', fontSize: '0.84rem' }}
+                        placeholder="z. B. Für uns reichen 400 g Nudeln, weniger Chili…"
+                        value={familyNoteDraft}
+                        onChange={(e) => setFamilyNoteDraft(e.target.value)}
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => {
+                          onUpdateFamilyNote(recipe.id, familyNoteDraft)
+                          setEditingFamilyNote(false)
+                        }}
+                      >
+                        OK
+                      </button>
+                    </div>
+                  </div>
+                ) : recipe.familyNote ? (
+                  <div className="family-note-box">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                        📌 <strong>Familien-Notiz:</strong> {recipe.familyNote}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '2px 7px', fontSize: '0.74rem' }}
+                        onClick={() => {
+                          setFamilyNoteDraft(recipe.familyNote ?? '')
+                          setEditingFamilyNote(true)
+                        }}
+                      >
+                        Ändern
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="family-note-trigger"
+                    onClick={() => {
+                      setFamilyNoteDraft('')
+                      setEditingFamilyNote(true)
+                    }}
+                  >
+                    <MessageSquareText size={13} />
+                    Familien-Notiz merken (z. B. Menge / Geschmack)
+                  </button>
+                ))}
+            </>
+          )}
 
           {viewMode === 'plan' ? (
             <>
@@ -753,136 +832,622 @@ export function DishDetailSheet({
               </div>
             </>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className="cook-ingredients-panel">
-                <button
-                  type="button"
-                  className="cook-ingredients-toggle"
-                  aria-expanded={showCookIngredients}
-                  onClick={() => setShowCookIngredients((v) => !v)}
-                >
-                  <span>
-                    Zutaten für <strong>{servings} Pers.</strong> ({recipe.ingredients.length})
-                  </span>
-                  {showCookIngredients ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                </button>
-                {showCookIngredients && (
-                  <div className="cook-ingredients-grid">
-                    {recipe.ingredients.map((ing, idx) => (
-                      <div key={`cook-ing-${ing.name}-${idx}`} className="cook-ing-chip">
-                        <span className="cook-ing-amount">
-                          {formatAmount(ing.amount * factor, ing.unit)}
+            <div className="cook-studio">
+                {/* Compact Top Cook Bar: Live Portion Scaling + WakeLock Status */}
+                <div className="cook-topbar">
+                  <div className="cook-topbar-left">
+                    <div className="stepper" aria-label="Portionen anpassen">
+                      <button
+                        type="button"
+                        className="stepper-btn"
+                        onClick={() => setServings((s) => Math.max(1, s - 1))}
+                        aria-label="Eine Portion weniger"
+                      >
+                        <Minus size={13} />
+                      </button>
+                      <span className="stepper-val">{servings} Pers.</span>
+                      <button
+                        type="button"
+                        className="stepper-btn"
+                        onClick={() => setServings((s) => Math.min(12, s + 1))}
+                        aria-label="Eine Portion mehr"
+                      >
+                        <Plus size={13} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="cook-topbar-right">
+                    {wakeLockActive && (
+                      <span className="store-wake-pill" title="Display bleibt beim Kochen an">
+                        <Sun size={12} />
+                        <span>Display an</span>
+                      </span>
+                    )}
+                    {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (
+                      <a
+                        href={recipe.sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="cook-source-pill"
+                        title="Original-Rezept öffnen"
+                      >
+                        <ExternalLink size={12} />
+                        <span>
+                          {detectSocialRecipeSource(recipe.sourceUrl) === 'instagram'
+                            ? 'Instagram'
+                            : 'Original'}
                         </span>
-                        <span className="cook-ing-name">{ing.name}</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                {/* Contextual Family / Meal Note Reminder while cooking */}
+                {(recipe.familyNote || existingPlan?.note) && (
+                  <div className="cook-note-banner">
+                    <span>📌</span>
+                    <span>
+                      {recipe.familyNote}
+                      {recipe.familyNote && existingPlan?.note ? ' · ' : ''}
+                      {existingPlan?.note}
+                    </span>
+                  </div>
+                )}
+
+                {/* 2-Phase Cook Switcher: 1. Zutaten (Überblick) -> 2. Anleitung */}
+                <div className="cook-phase-tabs" role="tablist" aria-label="Koch-Ablauf">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={cookPhase === 'prep'}
+                    className={`cook-phase-tab ${cookPhase === 'prep' ? 'active' : ''}`}
+                    onClick={() => setCookPhase('prep')}
+                  >
+                    <span className={`cook-phase-badge ${allReady ? 'done' : ''}`}>
+                      {allReady ? <Check size={12} /> : '1'}
+                    </span>
+                    <span className="cook-phase-label">Zutaten</span>
+                    <span className="cook-phase-meta">
+                      {readyCount}/{totalIngredients}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={cookPhase === 'steps'}
+                    className={`cook-phase-tab ${cookPhase === 'steps' ? 'active' : ''}`}
+                    onClick={() => setCookPhase('steps')}
+                  >
+                    <span
+                      className={`cook-phase-badge ${
+                        totalSteps > 0 && doneSteps.length >= totalSteps ? 'done' : ''
+                      }`}
+                    >
+                      {totalSteps > 0 && doneSteps.length >= totalSteps ? <Check size={12} /> : '2'}
+                    </span>
+                    <span className="cook-phase-label">Anleitung</span>
+                    <span className="cook-phase-meta">
+                      {doneSteps.length}/{totalSteps}
+                    </span>
+                  </button>
+                </div>
+
+                {cookPhase === 'prep' ? (
+                  /* PHASE 1: Zutaten-Überblick & Mise-en-Place Check */
+                  <div className="cook-prep-view">
+                    {totalIngredients > 0 && (
+                      <div className="cook-progress-head">
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div className="cook-progress-label">
+                            <strong>Alles bereit legen</strong>
+                            <span>
+                              {readyCount} von {totalIngredients} bereit
+                            </span>
+                          </div>
+                          <div className="cook-progress-track" aria-hidden="true">
+                            <div
+                              className="cook-progress-fill"
+                              style={{ width: `${prepProgressPct}%` }}
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: '4px 9px', fontSize: '0.76rem' }}
+                          onClick={() =>
+                            setReadyIngIndices(
+                              allReady ? [] : recipe.ingredients.map((_, idx) => idx)
+                            )
+                          }
+                        >
+                          {allReady ? 'Zurücksetzen' : 'Alle bereit'}
+                        </button>
                       </div>
-                    ))}
+                    )}
+
+                    {totalIngredients === 0 ? (
+                      <div className="empty-state" style={{ padding: '18px 14px' }}>
+                        <p className="muted-note" style={{ margin: '0 0 10px' }}>
+                          Für dieses Rezept sind noch keine Zutaten hinterlegt — schau direkt im
+                          verlinkten Original-Rezept nach oder ergänze sie.
+                        </p>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => onEditRecipe(recipe)}
+                        >
+                          <Pencil size={13} /> Zutaten ergänzen
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="cook-prep-list">
+                        {recipe.ingredients.map((ing, idx) => {
+                          const isReady = readyIngIndices.includes(idx)
+                          const iconFallback = inferItemMeta(ing.name, ing.category).icon
+                          return (
+                            <button
+                              key={`prep-${ing.name}-${idx}`}
+                              type="button"
+                              className={`ing-check-row ${isReady ? 'owned' : ''}`}
+                              onClick={() => toggleReadyIng(idx)}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                                <ItemIcon name={ing.name} fallback={iconFallback} size={20} />
+                                <div style={{ minWidth: 0, textAlign: 'left' }}>
+                                  <span
+                                    style={{
+                                      fontWeight: 600,
+                                      fontSize: '0.9rem',
+                                      textDecoration: isReady ? 'line-through' : 'none',
+                                    }}
+                                  >
+                                    {ing.name}
+                                  </span>
+                                  {ing.note && (
+                                    <span className="muted-note" style={{ marginLeft: 5 }}>
+                                      ({ing.note})
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                                <span className="cook-prep-amount">
+                                  {formatAmount(ing.amount * factor, ing.unit)}
+                                </span>
+                                <span className={`ing-status-pill ${isReady ? 'owned' : 'neutral'}`}>
+                                  {isReady ? '✓ Bereit' : 'Bereitlegen'}
+                                </span>
+                              </div>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+
+                    {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (
+                      <a
+                        href={recipe.sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`source-link-cta ${
+                          detectSocialRecipeSource(recipe.sourceUrl) === 'instagram' ? 'instagram' : ''
+                        }`}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <ExternalLink size={16} style={{ flexShrink: 0 }} />
+                          <span style={{ fontWeight: 700 }}>
+                            {detectSocialRecipeSource(recipe.sourceUrl) === 'instagram'
+                              ? 'Rezept auf Instagram ansehen'
+                              : 'Original-Rezept öffnen'}
+                          </span>
+                        </span>
+                        <span className="source-link-host">
+                          {(() => {
+                            try {
+                              return new URL(recipe.sourceUrl).hostname.replace(/^www\./, '')
+                            } catch {
+                              return 'Link'
+                            }
+                          })()}
+                        </span>
+                      </a>
+                    )}
+
+                    {totalSteps > 0 && (
+                      <button
+                        type="button"
+                        id="btn-start-cooking-steps"
+                        className="btn btn-primary cook-start-cta"
+                        onClick={() => setCookPhase('steps')}
+                      >
+                        <ChefHat size={17} />
+                        <span>Loskochen — zur Anleitung ({totalSteps} Schritte)</span>
+                        <ArrowRight size={16} />
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  /* PHASE 2: Moderne Koch-Anleitung (Fokus-Ansicht oder Alle Schritte) */
+                  <div className="cook-steps-view">
+                    {totalSteps === 0 ? (
+                      <div className="empty-state" style={{ padding: '20px 14px' }}>
+                        <p className="muted-note" style={{ margin: '0 0 12px' }}>
+                          Für dieses Rezept sind noch keine einzelnen Schritte hinterlegt.
+                        </p>
+                        <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+                          {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (
+                            <a
+                              href={recipe.sourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn btn-primary btn-sm"
+                            >
+                              <ExternalLink size={14} /> Original-Rezept öffnen
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => onEditRecipe(recipe)}
+                          >
+                            <Pencil size={13} /> Schritte ergänzen
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Progress + Fokus / Alle Schritte Switch */}
+                        <div className="cook-steps-toolbar">
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="cook-progress-label">
+                              <strong>
+                                {cookStepLayout === 'focus'
+                                  ? `Schritt ${safeStepIdx + 1} von ${totalSteps}`
+                                  : `${doneSteps.length} von ${totalSteps} erledigt`}
+                              </strong>
+                              <span>{stepProgressPct} %</span>
+                            </div>
+                            <div className="cook-progress-track" aria-hidden="true">
+                              <div
+                                className="cook-progress-fill"
+                                style={{ width: `${stepProgressPct}%` }}
+                              />
+                            </div>
+                          </div>
+                          <div className="cook-layout-switch" role="group" aria-label="Darstellung">
+                            <button
+                              type="button"
+                              className={`cook-layout-btn ${cookStepLayout === 'focus' ? 'active' : ''}`}
+                              onClick={() => setCookStepLayout('focus')}
+                            >
+                              <Sparkles size={13} />
+                              <span>Fokus</span>
+                            </button>
+                            <button
+                              type="button"
+                              className={`cook-layout-btn ${cookStepLayout === 'all' ? 'active' : ''}`}
+                              onClick={() => setCookStepLayout('all')}
+                            >
+                              <ListChecks size={13} />
+                              <span>Alle</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {cookStepLayout === 'focus' ? (
+                          /* Modern Single-Step Focus Card */
+                          <>
+                            <div className="cook-step-dots" aria-label="Schritte">
+                              {recipe.steps.map((_, idx) => {
+                                const isDone = doneSteps.includes(idx)
+                                const isCurrent = idx === safeStepIdx
+                                return (
+                                  <button
+                                    key={`dot-${idx}`}
+                                    type="button"
+                                    className={`cook-step-dot ${isCurrent ? 'current' : ''} ${
+                                      isDone ? 'done' : ''
+                                    }`}
+                                    onClick={() => setActiveStepIdx(idx)}
+                                    aria-label={`Zu Schritt ${idx + 1}`}
+                                  >
+                                    {isDone ? <Check size={12} /> : idx + 1}
+                                  </button>
+                                )
+                              })}
+                            </div>
+
+                            <div className="cook-focus-card">
+                              <div className="cook-focus-head">
+                                <span className="cook-focus-badge">
+                                  Schritt {safeStepIdx + 1} / {totalSteps}
+                                </span>
+                                <button
+                                  type="button"
+                                  className={`cook-focus-check-btn ${
+                                    doneSteps.includes(safeStepIdx) ? 'done' : ''
+                                  }`}
+                                  onClick={() => toggleStep(safeStepIdx)}
+                                >
+                                  <Check size={13} />
+                                  <span>
+                                    {doneSteps.includes(safeStepIdx) ? 'Erledigt' : 'Abhaken'}
+                                  </span>
+                                </button>
+                              </div>
+
+                              <p className="cook-focus-text">{activeStepText}</p>
+
+                              {activeStepIngs.length > 0 && (
+                                <div className="cook-linked-ings" aria-label="Zutaten für diesen Schritt">
+                                  <span className="cook-linked-ings-label">Für diesen Schritt:</span>
+                                  <div className="cook-linked-ings-list">
+                                    {activeStepIngs.map((ing, i) => (
+                                      <span
+                                        key={`step-ing-${ing.name}-${i}`}
+                                        className="cook-linked-pill"
+                                      >
+                                        <strong>{formatAmount(ing.amount * factor, ing.unit)}</strong>
+                                        <span>{ing.name}</span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {activeStepTimers.length > 0 && (
+                                <div className="step-timer-row" style={{ marginTop: 12 }}>
+                                  {activeStepTimers.map((st) => (
+                                    <button
+                                      key={st.seconds}
+                                      type="button"
+                                      className="step-timer-chip"
+                                      onClick={() =>
+                                        startStepTimer(safeStepIdx + 1, st.label, st.seconds)
+                                      }
+                                    >
+                                      <Timer size={13} />
+                                      <span>Timer {st.label} starten</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+
+                              <div className="cook-focus-nav">
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => {
+                                    if (safeStepIdx > 0) {
+                                      setActiveStepIdx(safeStepIdx - 1)
+                                    } else {
+                                      setCookPhase('prep')
+                                    }
+                                  }}
+                                >
+                                  <ArrowLeft size={14} />
+                                  <span>{safeStepIdx === 0 ? 'Zutaten' : 'Zurück'}</span>
+                                </button>
+
+                                {!isLastStep ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    onClick={() => {
+                                      setDoneSteps((prev) =>
+                                        prev.includes(safeStepIdx) ? prev : [...prev, safeStepIdx]
+                                      )
+                                      setActiveStepIdx(safeStepIdx + 1)
+                                    }}
+                                  >
+                                    <span>Weiter</span>
+                                    <ArrowRight size={14} />
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sage btn-sm"
+                                    onClick={handleFinishCooking}
+                                  >
+                                    <CheckCircle2 size={15} />
+                                    <span>Fertig gekocht ✓</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          /* Full Steps Overview with Linked Ingredients & Timers */
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            {recipe.steps.map((step, idx) => {
+                              const isDone = doneSteps.includes(idx)
+                              const stepTimers = extractStepTimers(step)
+                              const linkedIngs = stepMatchedIngredients[idx] ?? []
+                              return (
+                                <div
+                                  key={idx}
+                                  className={`cook-step ${isDone ? 'done' : ''}`}
+                                  onClick={() => toggleStep(idx)}
+                                >
+                                  <span className="cook-step-num">
+                                    {isDone ? <Check size={14} /> : idx + 1}
+                                  </span>
+                                  <div style={{ flex: 1, minWidth: 0 }}>
+                                    <div style={{ fontSize: '0.93rem', lineHeight: 1.5 }}>{step}</div>
+                                    {linkedIngs.length > 0 && (
+                                      <div className="cook-linked-ings-list" style={{ marginTop: 8 }}>
+                                        {linkedIngs.map((ing, i) => (
+                                          <span
+                                            key={`all-ing-${idx}-${ing.name}-${i}`}
+                                            className="cook-linked-pill"
+                                          >
+                                            <strong>
+                                              {formatAmount(ing.amount * factor, ing.unit)}
+                                            </strong>
+                                            <span>{ing.name}</span>
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {stepTimers.length > 0 && (
+                                      <div className="step-timer-row">
+                                        {stepTimers.map((st) => (
+                                          <button
+                                            key={st.seconds}
+                                            type="button"
+                                            className="step-timer-chip"
+                                            onClick={(e) => {
+                                              e.stopPropagation()
+                                              startStepTimer(idx + 1, st.label, st.seconds)
+                                            }}
+                                          >
+                                            <Timer size={12} />
+                                            <span>{st.label} starten</span>
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+
+                        {/* Quick-Peek All Scaled Ingredients Drawer */}
+                        {totalIngredients > 0 && (
+                          <div className="cook-ingredients-panel">
+                            <button
+                              type="button"
+                              className="cook-ingredients-toggle"
+                              aria-expanded={showCookIngredients}
+                              onClick={() => setShowCookIngredients((v) => !v)}
+                            >
+                              <span>
+                                Alle Zutaten für <strong>{servings} Pers.</strong> ({totalIngredients})
+                              </span>
+                              {showCookIngredients ? (
+                                <ChevronUp size={16} />
+                              ) : (
+                                <ChevronDown size={16} />
+                              )}
+                            </button>
+                            {showCookIngredients && (
+                              <div className="cook-ingredients-grid">
+                                {recipe.ingredients.map((ing, idx) => (
+                                  <div key={`cook-ing-${ing.name}-${idx}`} className="cook-ing-chip">
+                                    <span className="cook-ing-amount">
+                                      {formatAmount(ing.amount * factor, ing.unit)}
+                                    </span>
+                                    <span className="cook-ing-name">{ing.name}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                 )}
               </div>
-
-              <p className="muted-note">
-                Tippe Schritte beim Kochen ab — alle Mengen oben sind bereits auf{' '}
-                <strong>{servings} Personen</strong> umgerechnet.
-              </p>
-              {recipe.steps.map((step, idx) => {
-                const isDone = doneSteps.includes(idx)
-                const stepTimers = extractStepTimers(step)
-                return (
-                  <div
-                    key={idx}
-                    className={`cook-step ${isDone ? 'done' : ''}`}
-                    onClick={() => toggleStep(idx)}
-                  >
-                    <span className="cook-step-num">
-                      {isDone ? <Check size={14} /> : idx + 1}
-                    </span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: '0.9rem' }}>{step}</div>
-                      {stepTimers.length > 0 && (
-                        <div className="step-timer-row">
-                          {stepTimers.map((st) => (
-                            <button
-                              key={st.seconds}
-                              type="button"
-                              className="step-timer-chip"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                startStepTimer(idx + 1, st.label, st.seconds)
-                              }}
-                            >
-                              <Timer size={12} />
-                              <span>{st.label} starten</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
           )}
         </div>
 
         <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', gap: 8 }}>
-            {existingPlan && (
+          {viewMode === 'cook' ? (
+            <>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
+                Schließen
+              </button>
+              {existingPlan && onToggleMealCooked ? (
+                <button
+                  type="button"
+                  id="btn-cook-mark-done"
+                  className={`btn ${existingPlan.cooked ? 'btn-secondary' : 'btn-sage'}`}
+                  onClick={() => {
+                    onToggleMealCooked(existingPlan.id)
+                    onClose()
+                  }}
+                >
+                  <CheckCircle2 size={16} />
+                  <span>
+                    {existingPlan.cooked ? 'Wieder als offen markieren' : 'Als gekocht abhaken'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setViewMode('plan')}
+                >
+                  Für Woche einplanen
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {existingPlan && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      onRemovePlan(existingPlan.id)
+                      onClose()
+                    }}
+                  >
+                    <Trash2 size={14} /> Aus Plan
+                  </button>
+                )}
+                {recipe.isCustom && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ color: 'var(--terracotta)' }}
+                    onClick={() => {
+                      onDeleteRecipe(recipe.id)
+                      onClose()
+                    }}
+                  >
+                    Löschen
+                  </button>
+                )}
+              </div>
+
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                id="btn-save-dish-plan"
+                className="btn btn-primary"
                 onClick={() => {
-                  onRemovePlan(existingPlan.id)
+                  const fridgeKeysToRemove = recipe.ingredients
+                    .filter((i) => !isLongLastingIngredient(i.name, i.category))
+                    .map((i) => normalizeKey(i.name))
+                    .filter((k) => {
+                      const canon = resolveCanonicalCatalogKey(k)
+                      return (fridgeSet.has(k) || fridgeSet.has(canon)) && !ownedKeys.includes(k)
+                    })
+
+                  onSavePlan({
+                    mealId: existingPlan?.id,
+                    recipeId: recipe.id,
+                    servings,
+                    dayIndex,
+                    slot: mealMode === 'single' ? 'main' : slot,
+                    note: note.trim(),
+                    cookForTwoDays: existingPlan?.isLeftover ? undefined : cookForTwoDays,
+                    ownedIngredientKeys: ownedKeys,
+                    fridgeKeysToRemove,
+                  })
                   onClose()
                 }}
               >
-                <Trash2 size={14} /> Aus Plan
+                <Check size={16} />
+                {existingPlan ? 'Speichern' : 'Für diese Woche einplanen'}
               </button>
-            )}
-            {recipe.isCustom && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                style={{ color: 'var(--terracotta)' }}
-                onClick={() => {
-                  onDeleteRecipe(recipe.id)
-                  onClose()
-                }}
-              >
-                Löschen
-              </button>
-            )}
-          </div>
-
-          <button
-            type="button"
-            id="btn-save-dish-plan"
-            className="btn btn-primary"
-            onClick={() => {
-              const fridgeKeysToRemove = recipe.ingredients
-                .filter((i) => !isLongLastingIngredient(i.name, i.category))
-                .map((i) => normalizeKey(i.name))
-                .filter((k) => {
-                  const canon = resolveCanonicalCatalogKey(k)
-                  return (fridgeSet.has(k) || fridgeSet.has(canon)) && !ownedKeys.includes(k)
-                })
-
-              onSavePlan({
-                mealId: existingPlan?.id,
-                recipeId: recipe.id,
-                servings,
-                dayIndex,
-                slot: mealMode === 'single' ? 'main' : slot,
-                note: note.trim(),
-                cookForTwoDays: existingPlan?.isLeftover ? undefined : cookForTwoDays,
-                ownedIngredientKeys: ownedKeys,
-                fridgeKeysToRemove,
-              })
-              onClose()
-            }}
-          >
-            <Check size={16} />
-            {existingPlan ? 'Speichern' : 'Für diese Woche einplanen'}
-          </button>
+            </>
+          )}
         </div>
     </ModalSheet>
   )
