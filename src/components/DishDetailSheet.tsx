@@ -894,40 +894,36 @@ export function DishDetailSheet({
                   </div>
                 )}
 
-                {/* 2-Phase Cook Switcher: 1. Zutaten (Überblick) -> 2. Anleitung */}
+                {/* Clean 2-Phase Cook Switcher: Zutaten -> Anleitung */}
                 <div className="cook-phase-tabs" role="tablist" aria-label="Koch-Ablauf">
                   <button
                     type="button"
                     role="tab"
                     aria-selected={cookPhase === 'prep'}
-                    className={`cook-phase-tab ${cookPhase === 'prep' ? 'active' : ''}`}
+                    className={`cook-phase-tab ${cookPhase === 'prep' ? 'active' : ''} ${allReady ? 'done' : ''}`}
                     onClick={() => setCookPhase('prep')}
                   >
-                    <span className={`cook-phase-badge ${allReady ? 'done' : ''}`}>
-                      {allReady ? <Check size={12} /> : '1'}
-                    </span>
                     <span className="cook-phase-label">Zutaten</span>
                     <span className="cook-phase-meta">
-                      {readyCount}/{totalIngredients}
+                      {allReady ? <Check size={13} color="var(--sage)" /> : `${readyCount}/${totalIngredients}`}
                     </span>
                   </button>
                   <button
                     type="button"
                     role="tab"
                     aria-selected={cookPhase === 'steps'}
-                    className={`cook-phase-tab ${cookPhase === 'steps' ? 'active' : ''}`}
+                    className={`cook-phase-tab ${cookPhase === 'steps' ? 'active' : ''} ${
+                      totalSteps > 0 && doneSteps.length >= totalSteps ? 'done' : ''
+                    }`}
                     onClick={() => setCookPhase('steps')}
                   >
-                    <span
-                      className={`cook-phase-badge ${
-                        totalSteps > 0 && doneSteps.length >= totalSteps ? 'done' : ''
-                      }`}
-                    >
-                      {totalSteps > 0 && doneSteps.length >= totalSteps ? <Check size={12} /> : '2'}
-                    </span>
                     <span className="cook-phase-label">Anleitung</span>
                     <span className="cook-phase-meta">
-                      {doneSteps.length}/{totalSteps}
+                      {totalSteps > 0 && doneSteps.length >= totalSteps ? (
+                        <Check size={13} color="var(--sage)" />
+                      ) : (
+                        `${doneSteps.length}/${totalSteps}`
+                      )}
                     </span>
                   </button>
                 </div>

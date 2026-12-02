@@ -2250,13 +2250,14 @@
 .cook-phase-tab {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 10px 14px;
   border-radius: var(--radius-md);
   border: 1.5px solid var(--border-soft);
   background: var(--bg-surface);
   color: var(--ink-secondary);
-  font-size: 0.86rem;
+  font-size: 0.88rem;
   font-weight: 700;
   cursor: pointer;
   transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
@@ -2268,38 +2269,15 @@
   color: var(--ink-primary);
 }
 
-.cook-phase-badge {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--bg-subtle);
-  color: var(--ink-secondary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.74rem;
-  font-weight: 800;
-  flex-shrink: 0;
-}
-
-.cook-phase-tab.active .cook-phase-badge {
-  background: var(--terracotta);
-  color: #ffffff;
-}
-
-.cook-phase-badge.done {
-  background: var(--sage) !important;
-  color: #ffffff !important;
-}
-
 .cook-phase-label {
-  flex: 1;
   text-align: left;
   min-width: 0;
 }
 
 .cook-phase-meta {
-  font-size: 0.74rem;
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.76rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
