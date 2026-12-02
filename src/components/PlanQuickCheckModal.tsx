@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Check, CopyPlus, Minus, Plus, ShoppingBasket, Sparkles, Users, X } from 'lucide-react'
+import { Check, Minus, Plus, ShoppingBasket, Sparkles, Users, X } from 'lucide-react'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import type { MealMode, MealSlot, PantryInventory, Recipe, ShoppingItem } from '../types'
 import {
@@ -28,7 +28,6 @@ interface PlanQuickCheckModalProps {
     dayIndex: number
     slot: MealSlot
     note: string
-    cookForTwoDays?: boolean
     ownedIngredientKeys: string[]
     learnedSpicesToAdd: string[]
     spicesToBuy: string[]
@@ -49,7 +48,6 @@ export function PlanQuickCheckModal({
 }: PlanQuickCheckModalProps) {
   useEscapeClose(onClose)
   const [servings, setServings] = useState(defaultServings)
-  const [cookForTwoDays, setCookForTwoDays] = useState(false)
   const [note, setNote] = useState('')
 
   const drySet = useMemo(() => buildCanonicalKeySet(pantry.dryStapleKeys), [pantry.dryStapleKeys])
@@ -95,16 +93,6 @@ export function PlanQuickCheckModal({
 
   const factor = servings / Math.max(1, recipe.defaultServings)
 
-  const handleToggleTwoDays = () => {
-    setCookForTwoDays((prev) => {
-      const next = !prev
-      setServings((curr) =>
-        next ? Math.min(12, curr * 2) : Math.max(1, Math.round(curr / 2))
-      )
-      return next
-    })
-  }
-
   const toggleOwnedConsumable = (key: string) => {
     setOwnedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
   }
@@ -148,7 +136,6 @@ export function PlanQuickCheckModal({
       dayIndex: defaultDayIndex,
       slot,
       note: note.trim(),
-      cookForTwoDays,
       ownedIngredientKeys: ownedKeys,
       learnedSpicesToAdd,
       spicesToBuy: buySpiceKeys,
@@ -203,19 +190,6 @@ export function PlanQuickCheckModal({
                 </button>
               </div>
             </div>
-
-            <button
-              type="button"
-              className={`leftover-toggle-btn ${cookForTwoDays ? 'active' : ''}`}
-              onClick={handleToggleTwoDays}
-            >
-              <CopyPlus size={15} />
-              <span>
-                {cookForTwoDays
-                  ? '✓ Für 2 Tage kochen (Reste morgen)'
-                  : 'Für 2 Tage vorkochen?'}
-              </span>
-            </button>
 
             <input
               type="text"

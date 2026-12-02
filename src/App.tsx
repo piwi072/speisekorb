@@ -518,11 +518,6 @@ export function App() {
             }
             existingPlan={detailTarget.meal}
             initialViewMode={detailTarget.initialViewMode}
-            hasLinkedLeftover={
-              detailTarget.meal
-                ? store.livePlannedMeals.some((m) => m.parentMealId === detailTarget.meal!.id)
-                : false
-            }
             defaultServings={store.state.settings.peopleCount}
             daysCount={store.state.settings.daysCount}
             planLayout={store.state.settings.planLayout}

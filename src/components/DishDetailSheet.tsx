@@ -8,7 +8,6 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  CopyPlus,
   ExternalLink,
   Heart,
   ListChecks,
@@ -70,7 +69,6 @@ interface DishDetailSheetProps {
   recipe: Recipe
   existingPlan?: PlannedMeal
   initialViewMode?: 'plan' | 'cook'
-  hasLinkedLeftover?: boolean
   defaultServings: number
   daysCount: number
   planLayout: PlanLayout
@@ -85,7 +83,6 @@ interface DishDetailSheetProps {
     dayIndex: number
     slot: MealSlot
     note: string
-    cookForTwoDays?: boolean
     ownedIngredientKeys?: string[]
     fridgeKeysToRemove?: string[]
   }) => void
@@ -109,7 +106,6 @@ export function DishDetailSheet({
   recipe,
   existingPlan,
   initialViewMode = 'plan',
-  hasLinkedLeftover = false,
   defaultServings,
   daysCount,
   planLayout,
@@ -128,7 +124,6 @@ export function DishDetailSheet({
 }: DishDetailSheetProps) {
   useEscapeClose(onClose)
   const [servings, setServings] = useState(existingPlan?.servings ?? defaultServings)
-  const [cookForTwoDays, setCookForTwoDays] = useState(hasLinkedLeftover)
   const [dayIndex, setDayIndex] = useState(existingPlan?.dayIndex ?? 0)
   const [slot, setSlot] = useState<MealSlot>(
     existingPlan?.slot ??
@@ -327,16 +322,6 @@ export function DishDetailSheet({
     setOwnedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
   }
 
-  const handleToggleTwoDays = () => {
-    setCookForTwoDays((prev) => {
-      const next = !prev
-      setServings((curr) =>
-        next ? Math.min(12, curr * 2) : Math.max(1, Math.round(curr / 2))
-      )
-      return next
-    })
-  }
-
   const totalIngredients = recipe.ingredients.length
   const readyCount = readyIngIndices.length
   const allReady = totalIngredients > 0 && readyCount >= totalIngredients
@@ -474,7 +459,7 @@ export function DishDetailSheet({
                 className="segment-btn active"
                 onClick={() => setViewMode('plan')}
               >
-                Einplanen &amp; Übersicht
+                Einplanen
               </button>
               <button
                 type="button"
@@ -676,21 +661,6 @@ export function DishDetailSheet({
                   </div>
                 </div>
 
-                {!existingPlan?.isLeftover && (
-                  <button
-                    type="button"
-                    className={`leftover-toggle-btn ${cookForTwoDays ? 'active' : ''}`}
-                    onClick={handleToggleTwoDays}
-                  >
-                    <CopyPlus size={15} />
-                    <span>
-                      {cookForTwoDays
-                        ? '✓ Für 2 Tage kochen (Reste am Folgetag eingeplant)'
-                        : 'Für 2 Tage vorkochen? (Reste am nächsten Tag)'}
-                    </span>
-                  </button>
-                )}
-
                 {planLayout === 'days' && (
                   <div className="form-grid-2">
                     <label className="form-field">
@@ -876,14 +846,6 @@ export function DishDetailSheet({
                         </span>
                       </a>
                     )}
-                    <button
-                      type="button"
-                      className="cook-source-pill"
-                      onClick={() => setViewMode('plan')}
-                      title="Zur Rezept-Übersicht & Einplanung wechseln"
-                    >
-                      <span>Übersicht</span>
-                    </button>
                   </div>
                 </div>
 
@@ -1421,7 +1383,6 @@ export function DishDetailSheet({
                     dayIndex,
                     slot: mealMode === 'single' ? 'main' : slot,
                     note: note.trim(),
-                    cookForTwoDays: existingPlan?.isLeftover ? undefined : cookForTwoDays,
                     ownedIngredientKeys: ownedKeys,
                     fridgeKeysToRemove,
                   })
