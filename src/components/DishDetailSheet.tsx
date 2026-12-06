@@ -265,6 +265,9 @@ export function DishDetailSheet({
     onClose()
   }
 
+  const isQuickDish =
+    recipe.ingredients.length === 0 && recipe.steps.length === 0 && !recipe.sourceUrl
+
   return (
     <ModalSheet onClose={onClose} ariaLabelledBy="dish-modal-title">
         <div className="modal-header">
@@ -273,8 +276,14 @@ export function DishDetailSheet({
               {recipe.title}
             </h2>
             <p className="muted-note" style={{ marginTop: 2 }}>
-              <Clock size={12} style={{ verticalAlign: '-1px', marginRight: 4 }} />
-              {recipe.prepMinutes} Min.
+              {recipe.prepMinutes > 0 ? (
+                <>
+                  <Clock size={12} style={{ verticalAlign: '-1px', marginRight: 4 }} />
+                  {recipe.prepMinutes} Min.
+                </>
+              ) : (
+                recipe.subtitle || 'Quick-Gericht'
+              )}
             </p>
           </div>
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -363,7 +372,7 @@ export function DishDetailSheet({
             </div>
           )}
 
-          {viewMode === 'plan' && (
+          {viewMode === 'plan' && !isQuickDish && (
             <div className="segment-group" role="tablist" aria-label="Ansicht wählen">
               <button
                 type="button"
@@ -550,29 +559,31 @@ export function DishDetailSheet({
           {viewMode === 'plan' ? (
             <>
               <div className="quick-plan-box">
-                <div className="quick-plan-row">
-                  <span className="quick-plan-label">
-                    <Users size={16} />
-                    Für wie viele Personen?
-                  </span>
-                  <div className="stepper">
-                    <button
-                      type="button"
-                      className="stepper-btn"
-                      onClick={() => setServings((s) => Math.max(1, s - 1))}
-                    >
-                      <Minus size={14} />
-                    </button>
-                    <span className="stepper-val">{servings} Pers.</span>
-                    <button
-                      type="button"
-                      className="stepper-btn"
-                      onClick={() => setServings((s) => Math.min(12, s + 1))}
-                    >
-                      <Plus size={14} />
-                    </button>
+                {recipe.ingredients.length > 0 && (
+                  <div className="quick-plan-row">
+                    <span className="quick-plan-label">
+                      <Users size={16} />
+                      Für wie viele Personen?
+                    </span>
+                    <div className="stepper">
+                      <button
+                        type="button"
+                        className="stepper-btn"
+                        onClick={() => setServings((s) => Math.max(1, s - 1))}
+                      >
+                        <Minus size={14} />
+                      </button>
+                      <span className="stepper-val">{servings} Pers.</span>
+                      <button
+                        type="button"
+                        className="stepper-btn"
+                        onClick={() => setServings((s) => Math.min(12, s + 1))}
+                      >
+                        <Plus size={14} />
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {planLayout === 'days' && (
                   <div className="form-grid-2">
@@ -622,7 +633,9 @@ export function DishDetailSheet({
 
               <div>
                 <div className="section-heading" style={{ marginTop: 4 }}>
-                  <h2>Zutaten ({servings} Pers.)</h2>
+                  <h2>
+                    {recipe.ingredients.length > 0 ? `Zutaten (${servings} Pers.)` : 'Zutaten'}
+                  </h2>
                   {recipe.ingredients.length > 0 && (
                     <span className="section-count">Antippen = habe ich schon da</span>
                   )}
@@ -630,7 +643,9 @@ export function DishDetailSheet({
                 {recipe.ingredients.length === 0 ? (
                   <div className="empty-state" style={{ padding: '14px 12px' }}>
                     <p className="muted-note" style={{ margin: '0 0 8px' }}>
-                      Noch keine Zutaten hinterlegt — schau oben direkt im Link nach oder ergänze sie jederzeit.
+                      {recipe.sourceUrl
+                        ? 'Noch keine Zutaten hinterlegt — schau oben direkt im Link nach oder ergänze sie jederzeit.'
+                        : 'Quick-Gericht ohne Zutatenliste — du kannst es direkt einplanen & abhaken oder jederzeit Zutaten ergänzen.'}
                     </p>
                     <button
                       type="button"

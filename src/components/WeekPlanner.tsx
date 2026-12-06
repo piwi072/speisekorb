@@ -58,6 +58,10 @@ interface WeekPlannerProps {
     slot: MealSlot,
     weekKey?: string
   ) => void
+  onQuickPlanNewDish?: (
+    title: string,
+    target: { dayIndex: number; slot?: MealSlot; weekKey?: string }
+  ) => void
   onMoveMeal: (mealId: string, target: { dayIndex: number; slot?: MealSlot; weekKey?: string }) => void
   onToggleMealCooked: (mealId: string) => void
   onToggleFavorite: (recipeId: string) => void
@@ -94,6 +98,7 @@ export function WeekPlanner({
   onOpenDishDetail,
   onOpenCookMode,
   onSelectRecipeForCheck,
+  onQuickPlanNewDish,
   onMoveMeal,
   onToggleMealCooked,
   onToggleFavorite,
@@ -204,7 +209,10 @@ export function WeekPlanner({
       }
       if (pickerFilter === 'voted' && (votes[r.id]?.length ?? 0) === 0) return false
       if (pickerFilter === 'favorite' && !r.favorite) return false
-      if (pickerFilter === 'quick' && !(r.prepMinutes <= 25 || r.tags.includes('Schnell'))) {
+      if (
+        pickerFilter === 'quick' &&
+        !((r.prepMinutes > 0 && r.prepMinutes <= 25) || r.tags.includes('Schnell'))
+      ) {
         return false
       }
       if (pickerFilter === 'veggie' && !r.tags.includes('Vegetarisch')) return false
@@ -253,6 +261,8 @@ export function WeekPlanner({
     const isMoving = movingMealId === meal.id
     const mealWeek = resolveMealWeekKey(meal, currentWeekKey)
     const moveDayCount = Math.max(1, Math.min(7, settings.daysCount))
+    const isQuickDish =
+      recipe.ingredients.length === 0 && recipe.steps.length === 0 && !recipe.sourceUrl
 
     if (meal.cooked) {
       return (
@@ -266,7 +276,7 @@ export function WeekPlanner({
                 {recipe.title}
               </div>
               <div className="planned-meal-sub">
-                {meal.servings} Pers. · gekocht
+                {recipe.ingredients.length > 0 ? `${meal.servings} Pers. · ` : ''}gekocht
                 {recipe.familyNote ? ` · 📌 ${recipe.familyNote}` : ''}
               </div>
             </div>
@@ -343,6 +353,13 @@ export function WeekPlanner({
       )
     }
 
+    const openSubText = [
+      recipe.prepMinutes > 0 ? `${recipe.prepMinutes} Min.` : isQuickDish ? 'Quick-Gericht' : '',
+      meal.note ?? '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+
     return (
       <div key={meal.id} className="plan-meal-card">
         <div className="plan-meal-top">
@@ -351,49 +368,60 @@ export function WeekPlanner({
           </div>
           <div className="planned-meal-info" onClick={() => onOpenDishDetail(recipe, meal)}>
             <div className="planned-meal-title">{recipe.title}</div>
-            <div className="planned-meal-sub">
-              {recipe.prepMinutes} Min.{meal.note ? ` · ${meal.note}` : ''}
-            </div>
+            {openSubText && <div className="planned-meal-sub">{openSubText}</div>}
           </div>
         </div>
 
         <div className="plan-meal-actions">
-          <button
-            type="button"
-            className="btn btn-primary btn-sm plan-cook-btn"
-            onClick={() => onOpenCookMode(recipe, meal)}
-          >
-            <ChefHat size={14} />
-            <span>Kochen</span>
-          </button>
+          {isQuickDish ? (
+            <button
+              type="button"
+              className="btn btn-sage btn-sm plan-cook-btn"
+              onClick={() => onToggleMealCooked(meal.id)}
+            >
+              <Check size={14} />
+              <span>Abhaken</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm plan-cook-btn"
+                onClick={() => onOpenCookMode(recipe, meal)}
+              >
+                <ChefHat size={14} />
+                <span>Kochen</span>
+              </button>
 
-          <div className="stepper stepper-compact" aria-label="Personen">
-            <button
-              type="button"
-              className="stepper-btn"
-              aria-label="Eine Portion weniger"
-              onClick={() =>
-                meal.servings > 1
-                  ? onChangeMealServings(meal.id, meal.servings - 1)
-                  : onRemoveMeal(meal.id)
-              }
-            >
-              <Minus size={12} />
-            </button>
-            <span className="stepper-val" style={{ minWidth: 22 }}>
-              {meal.servings}
-            </span>
-            <button
-              type="button"
-              className="stepper-btn"
-              aria-label="Eine Portion mehr"
-              onClick={() =>
-                onChangeMealServings(meal.id, Math.min(12, meal.servings + 1))
-              }
-            >
-              <Plus size={12} />
-            </button>
-          </div>
+              <div className="stepper stepper-compact" aria-label="Personen">
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  aria-label="Eine Portion weniger"
+                  onClick={() =>
+                    meal.servings > 1
+                      ? onChangeMealServings(meal.id, meal.servings - 1)
+                      : onRemoveMeal(meal.id)
+                  }
+                >
+                  <Minus size={12} />
+                </button>
+                <span className="stepper-val" style={{ minWidth: 22 }}>
+                  {meal.servings}
+                </span>
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  aria-label="Eine Portion mehr"
+                  onClick={() =>
+                    onChangeMealServings(meal.id, Math.min(12, meal.servings + 1))
+                  }
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
+            </>
+          )}
 
           <div className="plan-meal-trailing">
             {settings.planLayout === 'days' && (
@@ -413,15 +441,17 @@ export function WeekPlanner({
                 <ArrowRightLeft size={14} />
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm plan-done-btn"
-              title="Als gekocht abhaken"
-              onClick={() => onToggleMealCooked(meal.id)}
-            >
-              <Check size={14} />
-              <span className="hide-xs">Gekocht</span>
-            </button>
+            {!isQuickDish && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm plan-done-btn"
+                title="Als gekocht abhaken"
+                onClick={() => onToggleMealCooked(meal.id)}
+              >
+                <Check size={14} />
+                <span className="hide-xs">Gekocht</span>
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-ghost btn-icon"
@@ -1069,9 +1099,18 @@ export function WeekPlanner({
         </ModalSheet>
       )}
 
-      {/* Smart Dish Picker Modal (Votes & Favorites pinned + Already-Planned indicators) */}
-      {pickerTarget && (
-        <ModalSheet onClose={() => setPickerTarget(null)}>
+      {/* Smart Dish Picker Modal (Votes & Favorites pinned + Already-Planned indicators + 1-Tap Quick-Gericht) */}
+      {pickerTarget && (() => {
+        const trimmedPickerSearch = pickerSearch.trim()
+        const hasExactPickerMatch =
+          trimmedPickerSearch.length > 0 &&
+          recipes.some((r) => r.title.trim().toLowerCase() === trimmedPickerSearch.toLowerCase())
+        const showQuickPlanOption = Boolean(
+          onQuickPlanNewDish && trimmedPickerSearch.length >= 2 && !hasExactPickerMatch
+        )
+
+        return (
+          <ModalSheet onClose={() => setPickerTarget(null)}>
             <div className="modal-header">
               <h2 className="modal-title">Gericht wählen</h2>
               <button
@@ -1087,7 +1126,7 @@ export function WeekPlanner({
               <input
                 type="search"
                 className="text-input"
-                placeholder="Gericht suchen…"
+                placeholder="Gericht suchen oder neu eintippen (z. B. Eier mit Speck)…"
                 value={pickerSearch}
                 onChange={(e) => setPickerSearch(e.target.value)}
               />
@@ -1111,6 +1150,41 @@ export function WeekPlanner({
                   </button>
                 ))}
               </div>
+
+              {showQuickPlanOption && (
+                <button
+                  type="button"
+                  className="planned-meal-item"
+                  style={{
+                    border: '1.5px dashed var(--sage)',
+                    background: 'var(--sage-soft)',
+                    textAlign: 'left',
+                  }}
+                  onClick={() => {
+                    const target = pickerTarget
+                    setPickerTarget(null)
+                    onQuickPlanNewDish!(trimmedPickerSearch, {
+                      dayIndex: target.dayIndex,
+                      slot: target.slot,
+                      weekKey: target.weekKey,
+                    })
+                  }}
+                >
+                  <div className="planned-meal-thumb">
+                    <DishCover recipe={{ title: trimmedPickerSearch, tags: [], ingredients: [] }} compact />
+                  </div>
+                  <div className="planned-meal-info">
+                    <div className="planned-meal-title" style={{ color: 'var(--sage)' }}>
+                      „{trimmedPickerSearch}“ als Quick-Gericht einplanen
+                    </div>
+                    <div className="planned-meal-sub">
+                      Ohne Zutaten — direkt abhakbar im Plan
+                    </div>
+                  </div>
+                  <Plus size={18} color="var(--sage)" />
+                </button>
+              )}
+
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {filteredPickerRecipes.map((r) => {
                   const voteCount = votes[r.id]?.length ?? 0
@@ -1145,7 +1219,11 @@ export function WeekPlanner({
                           )}
                         </div>
                         <div className="planned-meal-sub" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span>{r.prepMinutes} Min.</span>
+                          {r.prepMinutes > 0 ? (
+                            <span>{r.prepMinutes} Min.</span>
+                          ) : r.ingredients.length === 0 && !r.sourceUrl ? (
+                            <span>Quick-Gericht</span>
+                          ) : null}
                           {voteCount > 0 && (
                             <span style={{ color: 'var(--terracotta)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 2 }}>
                               <ThumbsUp size={11} /> {voteCount}
@@ -1163,7 +1241,7 @@ export function WeekPlanner({
                     </button>
                   )
                 })}
-                {filteredPickerRecipes.length === 0 && (
+                {filteredPickerRecipes.length === 0 && !showQuickPlanOption && (
                   <div className="empty-state" style={{ padding: '16px 12px' }}>
                     <p className="muted-note" style={{ margin: 0 }}>
                       Keine passenden Gerichte gefunden.
@@ -1172,8 +1250,9 @@ export function WeekPlanner({
                 )}
               </div>
             </div>
-        </ModalSheet>
-      )}
+          </ModalSheet>
+        )
+      })()}
     </section>
   )
 }

@@ -5,6 +5,7 @@ import type {
   MealSlot,
   PlannedMeal,
   PurchaseRecord,
+  Recipe,
   ShoppingItem,
   StoreType,
   SupermarketId,
@@ -1100,3 +1101,57 @@ export function applyUpdateRecipeFamilyNote(
     ),
   }
 }
+
+export function createQuickRecipe(title: string, defaultServings = 4): Recipe {
+  const cleanTitle = title.trim()
+  return {
+    id: createId('custom'),
+    title: cleanTitle,
+    subtitle: 'Quick-Gericht',
+    prepMinutes: 0,
+    defaultServings: Math.max(1, Math.min(12, Math.round(defaultServings) || 4)),
+    proteinGrams: 0,
+    tier: 'normal',
+    mealTypes: ['main', 'lunch', 'dinner'],
+    tags: [],
+    ingredients: [],
+    steps: [],
+    isCustom: true,
+    favorite: false,
+  }
+}
+
+export function applyQuickPlanNewDish(
+  prev: AppState,
+  title: string,
+  target: { dayIndex: number; slot?: MealSlot; weekKey?: string },
+  actorName: string,
+  now = new Date().toISOString()
+): AppState {
+  const cleanTitle = title.trim()
+  if (!cleanTitle) return prev
+
+  const existing = prev.recipes.find(
+    (r) => !r.deletedAt && r.title.trim().toLowerCase() === cleanTitle.toLowerCase()
+  )
+  const targetRecipe = existing ?? {
+    ...createQuickRecipe(cleanTitle, prev.settings.peopleCount),
+    updatedAt: now,
+  }
+  const recipes = existing ? prev.recipes : [targetRecipe, ...prev.recipes]
+
+  return applySavePlanFromDetail(
+    { ...prev, recipes },
+    {
+      recipeId: targetRecipe.id,
+      servings: prev.settings.peopleCount,
+      dayIndex: target.dayIndex,
+      weekKey: target.weekKey,
+      slot: target.slot ?? (prev.settings.mealMode === 'single' ? 'main' : 'dinner'),
+      note: '',
+    },
+    actorName,
+    now
+  )
+}
+

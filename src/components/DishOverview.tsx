@@ -62,6 +62,7 @@ interface DishOverviewProps {
   onToggleVote: (recipeId: string) => void
   onToggleFavorite: (recipeId: string) => void
   onOpenNewRecipe: () => void
+  onQuickCreateRecipe?: (title: string) => void
   onOpenInstagramRecipe?: () => void
 }
 
@@ -106,6 +107,7 @@ export function DishOverview({
   onToggleVote,
   onToggleFavorite,
   onOpenNewRecipe,
+  onQuickCreateRecipe,
   onOpenInstagramRecipe,
 }: DishOverviewProps) {
   const [query, setQuery] = useState('')
@@ -133,7 +135,11 @@ export function DishOverview({
   const pantryMatchMap = useMemo(() => {
     const map = new Map<string, { have: number; total: number; ratio: number }>()
     for (const r of recipes) {
-      const total = Math.max(1, r.ingredients.length)
+      if (r.ingredients.length === 0) {
+        map.set(r.id, { have: 0, total: 0, ratio: 0 })
+        continue
+      }
+      const total = r.ingredients.length
       const have = r.ingredients.filter((ing) => {
         const k = normalizeKey(ing.name)
         return allPantrySet.has(k) || allPantrySet.has(resolveCanonicalCatalogKey(k))
@@ -167,7 +173,7 @@ export function DishOverview({
       if (filter === 'favorite') return Boolean(r.favorite)
       if (filter === 'planned') return plannedByRecipe.has(r.id)
       if (filter === 'voted') return (votes[r.id]?.length ?? 0) > 0
-      if (filter === 'Schnell') return r.prepMinutes <= 25
+      if (filter === 'Schnell') return (r.prepMinutes > 0 && r.prepMinutes <= 25) || r.tags.includes('Schnell')
       if (filter === 'Proteinreich') return isProteinRichRecipe(r)
       if (filter === 'pantry') return (pantryMatchMap.get(r.id)?.ratio ?? 0) >= 0.45
       if (filter !== 'all') return r.tags.includes(filter)
@@ -295,16 +301,32 @@ export function DishOverview({
       {filteredRecipes.length === 0 ? (
         <div className="empty-state">
           <p style={{ margin: '0 0 12px', fontWeight: 600 }}>Keine passenden Gerichte gefunden.</p>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              setQuery('')
-              setFilter('all')
-            }}
-          >
-            Filter zurücksetzen
-          </button>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+            {query.trim().length >= 2 && onQuickCreateRecipe && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  const title = query.trim()
+                  setQuery('')
+                  setFilter('all')
+                  onQuickCreateRecipe(title)
+                }}
+              >
+                <Plus size={15} /> „{query.trim()}“ als Quick-Gericht anlegen
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setQuery('')
+                setFilter('all')
+              }}
+            >
+              Filter zurücksetzen
+            </button>
+          </div>
         </div>
       ) : (
         <div className="dish-grid">
@@ -337,10 +359,12 @@ export function DishOverview({
                 <div className="dish-media" onClick={() => onOpenDetail(recipe)}>
                   <DishCover recipe={recipe} />
                   <div className="dish-media-badges">
-                    <span className="dish-pill">
-                      <Clock size={12} />
-                      {recipe.prepMinutes} Min.
-                    </span>
+                    {recipe.prepMinutes > 0 && (
+                      <span className="dish-pill">
+                        <Clock size={12} />
+                        {recipe.prepMinutes} Min.
+                      </span>
+                    )}
                     {isPlanned ? (
                       <span className="dish-pill planned-pill">
                         <Check size={12} />
@@ -419,7 +443,9 @@ export function DishOverview({
                       {primaryFoodTag ? (
                         <span className="tier-tag">{primaryFoodTag}</span>
                       ) : recipe.isCustom && !socialSource ? (
-                        <span className="tier-tag">Eigenes</span>
+                        <span className="tier-tag">
+                          {recipe.ingredients.length === 0 && !recipe.sourceUrl ? 'Quick' : 'Eigenes'}
+                        </span>
                       ) : null}
                     </div>
                   )}
@@ -474,7 +500,7 @@ export function DishOverview({
                           className="btn btn-ghost btn-sm"
                           onClick={() => onOpenDetail(recipe)}
                         >
-                          Zutaten
+                          {recipe.ingredients.length > 0 ? 'Zutaten' : 'Details'}
                         </button>
                         <button
                           type="button"

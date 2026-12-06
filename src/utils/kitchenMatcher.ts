@@ -111,7 +111,7 @@ export function matchRecipesToKitchen(
   }
 
   const matches: KitchenRecipeMatch[] = recipes
-    .filter((recipe) => !recipe.deletedAt)
+    .filter((recipe) => !recipe.deletedAt && recipe.ingredients.length > 0)
     .map((recipe) => {
       const missingIngredients: IngredientSpec[] = []
       const recentMatchedNames: string[] = []

@@ -2,6 +2,8 @@ import { useRef, useState } from 'react'
 import {
   Camera,
   Check,
+  ChevronDown,
+  ChevronUp,
   Download,
   ExternalLink,
   FileText,
@@ -195,12 +197,13 @@ export function RecipeEditorModal({
     return 'auto'
   })
   const [prepMinutesInput, setPrepMinutesInput] = useState(
-    String(initialRecipe?.prepMinutes ?? 25)
+    initialRecipe && initialRecipe.prepMinutes > 0 ? String(initialRecipe.prepMinutes) : ''
   )
   const [defaultServingsInput, setDefaultServingsInput] = useState(
     String(initialRecipe?.defaultServings ?? 4)
   )
-  const prepMinutes = Math.max(5, Number(prepMinutesInput) || 25)
+  const prepMinutes =
+    prepMinutesInput.trim() === '' ? 0 : Math.max(1, Math.min(360, Number(prepMinutesInput) || 0))
   const defaultServings = Math.max(1, Math.min(12, Number(defaultServingsInput) || 4))
   const [nutritionLabels, setNutritionLabels] = useState<NutritionLabel[]>(() => {
     if (initialRecipe?.nutritionLabels && initialRecipe.nutritionLabels.length > 0) {
@@ -245,9 +248,22 @@ export function RecipeEditorModal({
           amountText: String(i.amount),
           categoryLocked: true,
         }))
-      : [{ name: '', amount: 1, amountText: '1', unit: 'Stk', category: 'produce' }]
+      : []
   )
   const [stepsText, setStepsText] = useState(initialRecipe?.steps.join('\n') ?? '')
+  const [showMoreDetails, setShowMoreDetails] = useState(() =>
+    Boolean(
+      initialRecipe &&
+        (initialRecipe.subtitle ||
+          initialRecipe.sourceUrl ||
+          initialRecipe.prepMinutes > 0 ||
+          initialRecipe.image ||
+          initialRecipe.tags.length > 0 ||
+          initialRecipe.steps.length > 0 ||
+          initialRecipe.nutrition ||
+          (initialRecipe.nutritionLabels?.length ?? 0) > 0)
+    )
+  )
 
   const photoInputRef = useRef<HTMLInputElement | null>(null)
   const scanPhotoInputRef = useRef<HTMLInputElement | null>(null)
@@ -269,7 +285,7 @@ export function RecipeEditorModal({
   const applyImportedDraft = (draft: ImportedRecipeDraft, fallbackUrl?: string) => {
     setTitle(draft.title)
     setSubtitle(draft.subtitle)
-    setPrepMinutesInput(String(draft.prepMinutes))
+    setPrepMinutesInput(draft.prepMinutes > 0 ? String(draft.prepMinutes) : '')
     setDefaultServingsInput(String(draft.defaultServings))
     if (draft.tier) setTier(draft.tier)
     if (draft.tags) {
@@ -292,13 +308,14 @@ export function RecipeEditorModal({
             amountText: String(i.amount),
             categoryLocked: true,
           }))
-        : [{ name: '', amount: 1, amountText: '1', unit: 'Stk', category: 'produce' }]
+        : []
     )
     setStepsText(draft.steps.join('\n'))
     const resolvedUrl = normalizeRecipeUrl(draft.sourceUrl || fallbackUrl || '')
     if (resolvedUrl) {
       setSourceUrl(resolvedUrl)
     }
+    setShowMoreDetails(true)
     setImportSuccess(
       `${draft.usedAi ? '✨ KI hat ' : ''}„${draft.title}“ mit ${draft.ingredients.length} Zutaten ausgelesen — prüfe kurz alles & speichere ab!`
     )
@@ -458,12 +475,17 @@ export function RecipeEditorModal({
       setSourceUrl(cleanUrl)
       setIngredients(
         parsedIngredients.length > 0
-          ? parsedIngredients
-          : [{ name: '', amount: 1, unit: 'Stk', category: 'produce' }]
+          ? parsedIngredients.map((i) => ({
+              ...i,
+              amountText: String(i.amount),
+              categoryLocked: true,
+            }))
+          : []
       )
       setStepsText(
         socialCaptionText.trim() || `Zubereitung direkt im verlinkten ${sourceLabel} ansehen.`
       )
+      setShowMoreDetails(true)
       setImportSuccess(`„${cleanTitle}“ vorbereitet — du kannst jetzt Details ergänzen & speichern!`)
       setTab('edit')
       return
@@ -588,14 +610,12 @@ export function RecipeEditorModal({
           amount: safeAmount,
           unit: i.unit,
           category: i.category,
-          optional: i.optional,
+          ...(i.note ? { note: i.note } : {}),
         }
       })
 
-    if (!cleanTitle || (validIngredients.length === 0 && !hasLink)) {
-      setImportError(
-        'Bitte gib einen Namen und mindestens eine Zutat (oder einen Rezept-/Instagram-Link) ein.'
-      )
+    if (!cleanTitle) {
+      setImportError('Bitte gib einen Namen für das Gericht ein.')
       return
     }
 
@@ -634,10 +654,12 @@ export function RecipeEditorModal({
 
     const fallbackSubtitle =
       validIngredients.length > 0
-        ? `${validIngredients.length} Zutaten · ${prepMinutes} Min.`
-        : detectSocialRecipeSource(cleanSourceUrl) === 'instagram'
-          ? 'Instagram-Rezept — Original-Video verlinkt'
-          : 'Verlinktes Rezept'
+        ? `${validIngredients.length} Zutaten${prepMinutes > 0 ? ` · ${prepMinutes} Min.` : ''}`
+        : hasLink
+          ? detectSocialRecipeSource(cleanSourceUrl) === 'instagram'
+            ? 'Instagram-Rezept — Original-Video verlinkt'
+            : 'Verlinktes Rezept'
+          : 'Quick-Gericht'
 
     const resolvedMealTypes = initialRecipe?.mealTypes?.length
       ? tags.includes('Frühstück') && !initialRecipe.mealTypes.includes('breakfast')
@@ -667,7 +689,7 @@ export function RecipeEditorModal({
           ? steps
           : hasLink
             ? ['Zubereitung direkt im verlinkten Original-Rezept ansehen.']
-            : ['Zutaten vorbereiten und nach Geschmack zubereiten.'],
+            : [],
       sourceUrl: cleanSourceUrl || undefined,
       familyNote: initialRecipe?.familyNote,
       cookedCount: initialRecipe?.cookedCount,
@@ -1078,234 +1100,21 @@ export function RecipeEditorModal({
                 <input
                   type="text"
                   className="text-input"
-                  placeholder="z. B. Cremige Pilz-Pasta"
+                  placeholder="z. B. Eier mit Speck, Brotzeit oder Pilz-Pasta"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
+                  autoFocus={!initialRecipe}
                 />
+                <span className="muted-note">
+                  Name reicht — Zutaten, Zeit, Portionen &amp; Nährwerte sind optional.
+                </span>
               </label>
-
-              <label className="form-field">
-                <span className="form-label">Kurzbeschreibung</span>
-                <input
-                  type="text"
-                  className="text-input"
-                  placeholder="z. B. Schnell gemacht & ideal unter der Woche"
-                  value={subtitle}
-                  onChange={(e) => setSubtitle(e.target.value)}
-                />
-              </label>
-
-              <label className="form-field">
-                <span className="form-label">Instagram- / Rezept-Link (optional — direkt klickbar)</span>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <input
-                    type="url"
-                    className="text-input"
-                    placeholder="https://www.instagram.com/reel/… oder Rezept-URL"
-                    value={sourceUrl}
-                    onChange={(e) => setSourceUrl(e.target.value)}
-                  />
-                  {/^https?:\/\//i.test(normalizeRecipeUrl(sourceUrl)) && (
-                    <a
-                      href={normalizeRecipeUrl(sourceUrl)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn btn-secondary btn-icon"
-                      title="Link öffnen"
-                      aria-label="Link öffnen"
-                    >
-                      <ExternalLink size={16} />
-                    </a>
-                  )}
-                </div>
-              </label>
-
-              <div className="form-grid-2">
-                <label className="form-field">
-                  <span className="form-label">Portionen</span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    className="text-input"
-                    value={defaultServingsInput}
-                    onChange={(e) => setDefaultServingsInput(e.target.value.replace(/[^\d]/g, ''))}
-                    onBlur={() => setDefaultServingsInput(String(defaultServings))}
-                  />
-                </label>
-                <label className="form-field">
-                  <span className="form-label">Zeit (Min.)</span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    className="text-input"
-                    value={prepMinutesInput}
-                    onChange={(e) => setPrepMinutesInput(e.target.value.replace(/[^\d]/g, ''))}
-                    onBlur={() => setPrepMinutesInput(String(prepMinutes))}
-                  />
-                </label>
-              </div>
-
-              {/* Optional Nutrition: Quick Badges OR Exact Numbers */}
-              <div className="form-field">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span className="form-label">Nährwerte (optional)</span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ padding: '2px 8px', fontSize: '0.75rem' }}
-                    onClick={() => setShowExactNutrition((v) => !v)}
-                  >
-                    {showExactNutrition ? 'Zahlen ausblenden' : '+ Genaue Zahlen'}
-                  </button>
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {NUTRITION_BADGES.map((b) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      className={`chip ${nutritionLabels.includes(b.id) ? 'sage-active' : ''}`}
-                      onClick={() => toggleNutritionLabel(b.id)}
-                    >
-                      {b.emoji} {b.id}
-                    </button>
-                  ))}
-                </div>
-
-                {showExactNutrition && (
-                  <div className="nutrition-grid-4">
-                    <label className="form-field">
-                      <span className="form-label">Kalorien (kcal)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={3000}
-                        placeholder="z. B. 520"
-                        className="text-input"
-                        value={nutKcal}
-                        onChange={(e) => setNutKcal(e.target.value)}
-                      />
-                    </label>
-                    <label className="form-field">
-                      <span className="form-label">Protein (g)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={180}
-                        placeholder="z. B. 32"
-                        className="text-input"
-                        value={nutProtein}
-                        onChange={(e) => setNutProtein(e.target.value)}
-                      />
-                    </label>
-                    <label className="form-field">
-                      <span className="form-label">Kohlenhydrate (g)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={400}
-                        placeholder="z. B. 58"
-                        className="text-input"
-                        value={nutCarbs}
-                        onChange={(e) => setNutCarbs(e.target.value)}
-                      />
-                    </label>
-                    <label className="form-field">
-                      <span className="form-label">Fett (g)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={200}
-                        placeholder="z. B. 16"
-                        className="text-input"
-                        value={nutFat}
-                        onChange={(e) => setNutFat(e.target.value)}
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
-
-              {/* Own Photo Upload OR Automatic Painted Dish Illustration */}
-              <div className="form-field">
-                <span className="form-label">Gericht-Bild (eigenes Foto oder automatisches Motiv)</span>
-                <div className="editor-cover-row">
-                  <div className="editor-cover-preview">
-                    <DishCover
-                      recipe={{
-                        title: title.trim() || 'Gericht',
-                        image,
-                        tags,
-                        ingredients,
-                        coverEmoji: artChoice === 'auto' ? undefined : `art:${artChoice}`,
-                      }}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
-                    <input
-                      ref={photoInputRef}
-                      type="file"
-                      accept="image/*"
-                      style={{ display: 'none' }}
-                      onChange={handlePhotoSelect}
-                    />
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => photoInputRef.current?.click()}
-                      >
-                        <Camera size={15} />
-                        {image ? 'Foto wechseln' : 'Eigenes Foto hochladen'}
-                      </button>
-                      {image && (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => setImage(undefined)}
-                        >
-                          Foto entfernen
-                        </button>
-                      )}
-                    </div>
-                    {!image && (
-                      <select
-                        className="select-input"
-                        style={{ padding: '7px 32px 7px 10px', fontSize: '0.8rem' }}
-                        value={artChoice}
-                        onChange={(e) => setArtChoice(e.target.value as 'auto' | DishArtId)}
-                        aria-label="Gemaltes Gericht-Motiv wählen"
-                      >
-                        <option value="auto">Motiv: Automatisch ({autoArtLabel})</option>
-                        {DISH_ART_PRESETS.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            Motiv: {p.label}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="form-field">
-                <span className="form-label">Tags (optional)</span>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {TAG_SUGGESTIONS.map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      className={`chip ${tags.includes(t) ? 'active' : ''}`}
-                      onClick={() => toggleTag(t)}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
-              </div>
 
               <div className="form-field">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="form-label">Zutaten (für {defaultServings} Pers.) *</span>
+                  <span className="form-label">
+                    Zutaten (optional{ingredients.length > 0 ? ` · für ${defaultServings} Pers.` : ''})
+                  </span>
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -1320,95 +1129,349 @@ export function RecipeEditorModal({
                   </button>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {ingredients.map((ing, idx) => (
-                    <div
-                      key={idx}
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: '64px 80px 1fr auto',
-                        gap: 6,
-                        alignItems: 'center',
-                      }}
-                    >
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        className="text-input"
-                        style={{ padding: '8px 8px' }}
-                        value={ing.amountText ?? String(ing.amount)}
-                        onChange={(e) => {
-                          const raw = e.target.value
-                          const parsed = Number(raw.replace(',', '.'))
-                          updateIngredient(idx, {
-                            amountText: raw,
-                            ...(Number.isFinite(parsed) && parsed > 0 ? { amount: parsed } : {}),
-                          })
+                {ingredients.length === 0 ? (
+                  <p className="muted-note" style={{ margin: '4px 0 0' }}>
+                    Ohne Zutaten wird das Gericht als Quick-Gericht gespeichert (direkt abhakbar, nichts landet auf der Liste).
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {ingredients.map((ing, idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: '64px 80px 1fr auto',
+                          gap: 6,
+                          alignItems: 'center',
                         }}
-                        aria-label="Menge"
-                      />
-                      <select
-                        className="select-input"
-                        style={{ padding: '8px 6px' }}
-                        value={ing.unit}
-                        onChange={(e) => updateIngredient(idx, { unit: e.target.value as Unit })}
-                        aria-label="Einheit"
                       >
-                        {UNITS.map((u) => (
-                          <option key={u} value={u}>
-                            {u}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="text"
-                        className="text-input"
-                        style={{ padding: '8px 10px' }}
-                        placeholder="Zutat"
-                        value={ing.name}
-                        onChange={(e) => updateIngredient(idx, { name: e.target.value })}
-                        aria-label="Zutat"
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-icon"
-                        onClick={() => setIngredients((prev) => prev.filter((_, i) => i !== idx))}
-                        disabled={ingredients.length <= 1}
-                        aria-label="Entfernen"
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          className="text-input"
+                          style={{ padding: '8px 8px' }}
+                          value={ing.amountText ?? String(ing.amount)}
+                          onChange={(e) => {
+                            const raw = e.target.value
+                            const parsed = Number(raw.replace(',', '.'))
+                            updateIngredient(idx, {
+                              amountText: raw,
+                              ...(Number.isFinite(parsed) && parsed > 0 ? { amount: parsed } : {}),
+                            })
+                          }}
+                          aria-label="Menge"
+                        />
+                        <select
+                          className="select-input"
+                          style={{ padding: '8px 6px' }}
+                          value={ing.unit}
+                          onChange={(e) => updateIngredient(idx, { unit: e.target.value as Unit })}
+                          aria-label="Einheit"
+                        >
+                          {UNITS.map((u) => (
+                            <option key={u} value={u}>
+                              {u}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          className="text-input"
+                          style={{ padding: '8px 10px' }}
+                          placeholder="Zutat"
+                          value={ing.name}
+                          onChange={(e) => updateIngredient(idx, { name: e.target.value })}
+                          aria-label="Zutat"
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon"
+                          onClick={() => setIngredients((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label="Entfernen"
+                        >
+                          <Trash2 size={15} />
+                        </button>
 
-                      <select
-                        className="select-input"
-                        style={{ gridColumn: '1 / -1', padding: '6px 10px', fontSize: '0.78rem' }}
-                        value={ing.category}
-                        onChange={(e) =>
-                          updateIngredient(idx, { category: e.target.value as CategoryId })
-                        }
-                        aria-label="Abteilung"
-                      >
-                        {Object.values(CATEGORIES).map((cat) => (
-                          <option key={cat.id} value={cat.id}>
-                            {cat.emoji} {cat.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ))}
-                </div>
+                        <select
+                          className="select-input"
+                          style={{ gridColumn: '1 / -1', padding: '6px 10px', fontSize: '0.78rem' }}
+                          value={ing.category}
+                          onChange={(e) =>
+                            updateIngredient(idx, { category: e.target.value as CategoryId })
+                          }
+                          aria-label="Abteilung"
+                        >
+                          {Object.values(CATEGORIES).map((cat) => (
+                            <option key={cat.id} value={cat.id}>
+                              {cat.emoji} {cat.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              <label className="form-field">
-                <span className="form-label">Zubereitungsschritte (eine Zeile pro Schritt)</span>
-                <textarea
-                  rows={4}
-                  className="textarea-input"
-                  placeholder="1. Gemüse schneiden&#10;2. Anbraten und würzen…"
-                  value={stepsText}
-                  onChange={(e) => setStepsText(e.target.value)}
-                />
-              </label>
+              <div
+                style={{
+                  borderTop: '1px solid var(--border-soft)',
+                  paddingTop: 10,
+                  marginTop: 2,
+                }}
+              >
+                <button
+                  type="button"
+                  className="admin-accordion-btn"
+                  aria-expanded={showMoreDetails}
+                  onClick={() => setShowMoreDetails((v) => !v)}
+                >
+                  <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                    <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>
+                      Weitere Details (optional)
+                    </span>
+                    <span className="muted-note" style={{ fontSize: '0.75rem', fontWeight: 500 }}>
+                      Zeit · Portionen · Nährwerte/Protein · Foto · Tags · Link · Schritte
+                    </span>
+                  </span>
+                  {showMoreDetails ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+                </button>
+              </div>
+
+              {showMoreDetails && (
+                <>
+                  <label className="form-field">
+                    <span className="form-label">Kurzbeschreibung</span>
+                    <input
+                      type="text"
+                      className="text-input"
+                      placeholder="z. B. Schnell gemacht & ideal unter der Woche"
+                      value={subtitle}
+                      onChange={(e) => setSubtitle(e.target.value)}
+                    />
+                  </label>
+
+                  <div className="form-grid-2">
+                    <label className="form-field">
+                      <span className="form-label">Portionen</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        className="text-input"
+                        value={defaultServingsInput}
+                        onChange={(e) => setDefaultServingsInput(e.target.value.replace(/[^\d]/g, ''))}
+                        onBlur={() => setDefaultServingsInput(String(defaultServings))}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span className="form-label">Zeit (Min., optional)</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="z. B. 20"
+                        className="text-input"
+                        value={prepMinutesInput}
+                        onChange={(e) => setPrepMinutesInput(e.target.value.replace(/[^\d]/g, ''))}
+                        onBlur={() => setPrepMinutesInput(prepMinutes > 0 ? String(prepMinutes) : '')}
+                      />
+                    </label>
+                  </div>
+
+                  {/* Optional Nutrition: Quick Badges OR Exact Numbers */}
+                  <div className="form-field">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <span className="form-label">Nährwerte (optional)</span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                        onClick={() => setShowExactNutrition((v) => !v)}
+                      >
+                        {showExactNutrition ? 'Zahlen ausblenden' : '+ Genaue Zahlen'}
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {NUTRITION_BADGES.map((b) => (
+                        <button
+                          key={b.id}
+                          type="button"
+                          className={`chip ${nutritionLabels.includes(b.id) ? 'sage-active' : ''}`}
+                          onClick={() => toggleNutritionLabel(b.id)}
+                        >
+                          {b.emoji} {b.id}
+                        </button>
+                      ))}
+                    </div>
+
+                    {showExactNutrition && (
+                      <div className="nutrition-grid-4">
+                        <label className="form-field">
+                          <span className="form-label">Kalorien (kcal)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={3000}
+                            placeholder="z. B. 520"
+                            className="text-input"
+                            value={nutKcal}
+                            onChange={(e) => setNutKcal(e.target.value)}
+                          />
+                        </label>
+                        <label className="form-field">
+                          <span className="form-label">Protein (g)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={180}
+                            placeholder="z. B. 32"
+                            className="text-input"
+                            value={nutProtein}
+                            onChange={(e) => setNutProtein(e.target.value)}
+                          />
+                        </label>
+                        <label className="form-field">
+                          <span className="form-label">Kohlenhydrate (g)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={400}
+                            placeholder="z. B. 58"
+                            className="text-input"
+                            value={nutCarbs}
+                            onChange={(e) => setNutCarbs(e.target.value)}
+                          />
+                        </label>
+                        <label className="form-field">
+                          <span className="form-label">Fett (g)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={200}
+                            placeholder="z. B. 16"
+                            className="text-input"
+                            value={nutFat}
+                            onChange={(e) => setNutFat(e.target.value)}
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Own Photo Upload OR Automatic Painted Dish Illustration */}
+                  <div className="form-field">
+                    <span className="form-label">Gericht-Bild (eigenes Foto oder automatisches Motiv)</span>
+                    <div className="editor-cover-row">
+                      <div className="editor-cover-preview">
+                        <DishCover
+                          recipe={{
+                            title: title.trim() || 'Gericht',
+                            image,
+                            tags,
+                            ingredients,
+                            coverEmoji: artChoice === 'auto' ? undefined : `art:${artChoice}`,
+                          }}
+                        />
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+                        <input
+                          ref={photoInputRef}
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={handlePhotoSelect}
+                        />
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => photoInputRef.current?.click()}
+                          >
+                            <Camera size={15} />
+                            {image ? 'Foto wechseln' : 'Eigenes Foto hochladen'}
+                          </button>
+                          {image && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setImage(undefined)}
+                            >
+                              Foto entfernen
+                            </button>
+                          )}
+                        </div>
+                        {!image && (
+                          <select
+                            className="select-input"
+                            style={{ padding: '7px 32px 7px 10px', fontSize: '0.8rem' }}
+                            value={artChoice}
+                            onChange={(e) => setArtChoice(e.target.value as 'auto' | DishArtId)}
+                            aria-label="Gemaltes Gericht-Motiv wählen"
+                          >
+                            <option value="auto">Motiv: Automatisch ({autoArtLabel})</option>
+                            {DISH_ART_PRESETS.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                Motiv: {p.label}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="form-field">
+                    <span className="form-label">Tags (optional)</span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {TAG_SUGGESTIONS.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          className={`chip ${tags.includes(t) ? 'active' : ''}`}
+                          onClick={() => toggleTag(t)}
+                        >
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="form-field">
+                    <span className="form-label">Instagram- / Rezept-Link (optional — direkt klickbar)</span>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <input
+                        type="url"
+                        className="text-input"
+                        placeholder="https://www.instagram.com/reel/… oder Rezept-URL"
+                        value={sourceUrl}
+                        onChange={(e) => setSourceUrl(e.target.value)}
+                      />
+                      {/^https?:\/\//i.test(normalizeRecipeUrl(sourceUrl)) && (
+                        <a
+                          href={normalizeRecipeUrl(sourceUrl)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-secondary btn-icon"
+                          title="Link öffnen"
+                          aria-label="Link öffnen"
+                        >
+                          <ExternalLink size={16} />
+                        </a>
+                      )}
+                    </div>
+                  </label>
+
+                  <label className="form-field">
+                    <span className="form-label">Zubereitungsschritte (eine Zeile pro Schritt)</span>
+                    <textarea
+                      rows={4}
+                      className="textarea-input"
+                      placeholder="1. Gemüse schneiden&#10;2. Anbraten und würzen…"
+                      value={stepsText}
+                      onChange={(e) => setStepsText(e.target.value)}
+                    />
+                  </label>
+                </>
+              )}
             </>
           )}
         </div>

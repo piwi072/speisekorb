@@ -52,6 +52,7 @@ import {
   applyDeleteRecipe,
   applyLoadWeekTemplate,
   applyMovePlannedMeal,
+  applyQuickPlanNewDish,
   applyReceiptScanToState,
   applyRemovePlannedMeal,
   applySavePlanFromDetail,
@@ -59,6 +60,7 @@ import {
   applyToggleMealCooked,
   applyUpdateRecipeFamilyNote,
   applyUpdateShoppingItem,
+  createQuickRecipe,
   type ReceiptScanCommitPayload,
   type SavePlanPayload,
 } from './stateActions'
@@ -651,6 +653,36 @@ export function useSpeisekorbStore() {
       }
     },
     [commit, showToast]
+  )
+
+  const createQuickDish = useCallback(
+    (title: string): Recipe | null => {
+      const clean = title.trim()
+      if (!clean) return null
+      const existing = stateRef.current.recipes.find(
+        (r) => !r.deletedAt && r.title.trim().toLowerCase() === clean.toLowerCase()
+      )
+      if (existing) {
+        showToast(`„${existing.title}“ gibt es schon`)
+        return existing
+      }
+      const recipe = createQuickRecipe(clean, stateRef.current.settings.peopleCount)
+      saveRecipe(recipe)
+      return recipe
+    },
+    [saveRecipe, showToast]
+  )
+
+  const quickPlanNewDish = useCallback(
+    (title: string, target: { dayIndex: number; slot?: MealSlot; weekKey?: string }) => {
+      const clean = title.trim()
+      if (!clean) return
+      commit((prev) => applyQuickPlanNewDish(prev, clean, target, currentMember.name), {
+        undoable: true,
+      })
+      showToast(`„${clean}“ eingeplant`, true)
+    },
+    [commit, currentMember.name, showToast]
   )
 
   const markRecipeCooked = useCallback(
@@ -1600,6 +1632,8 @@ export function useSpeisekorbStore() {
     toggleVote,
     toggleFavorite,
     saveRecipe,
+    createQuickDish,
+    quickPlanNewDish,
     markRecipeCooked,
     updateRecipeFamilyNote,
     deleteRecipe,

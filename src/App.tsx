@@ -342,6 +342,7 @@ export function App() {
               onToggleVote={store.toggleVote}
               onToggleFavorite={store.toggleFavorite}
               onOpenNewRecipe={() => setEditorTarget({ open: true, recipe: null, shareDraft: null })}
+              onQuickCreateRecipe={store.createQuickDish}
               onOpenInstagramRecipe={() =>
                 setEditorTarget({
                   open: true,
@@ -372,6 +373,7 @@ export function App() {
               onSelectRecipeForCheck={(recipe, dayIndex, slot, weekKey) =>
                 setQuickCheckTarget({ recipe, dayIndex, slot, weekKey })
               }
+              onQuickPlanNewDish={store.quickPlanNewDish}
               onMoveMeal={store.movePlannedMeal}
               onToggleMealCooked={store.toggleMealCooked}
               onToggleFavorite={store.toggleFavorite}

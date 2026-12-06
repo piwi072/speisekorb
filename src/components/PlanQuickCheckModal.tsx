@@ -191,7 +191,9 @@ export function PlanQuickCheckModal({
               {recipe.title}
             </h2>
             <p className="muted-note" style={{ marginTop: 2 }}>
-              Tippe ab, was schon zu Hause ist.
+              {recipe.ingredients.length === 0
+                ? 'Quick-Gericht direkt in den Plan übernehmen.'
+                : 'Tippe ab, was schon zu Hause ist.'}
             </p>
           </div>
           <button
@@ -206,31 +208,33 @@ export function PlanQuickCheckModal({
 
         <div className="modal-body">
           <div className="quick-plan-box">
-            <div className="quick-plan-row">
-              <span className="quick-plan-label">
-                <Users size={15} />
-                Portionen
-              </span>
-              <div className="stepper">
-                <button
-                  type="button"
-                  className="stepper-btn"
-                  aria-label="Eine Portion weniger"
-                  onClick={() => setServings((s) => Math.max(1, s - 1))}
-                >
-                  <Minus size={14} />
-                </button>
-                <span className="stepper-val">{servings} Pers.</span>
-                <button
-                  type="button"
-                  className="stepper-btn"
-                  aria-label="Eine Portion mehr"
-                  onClick={() => setServings((s) => Math.min(12, s + 1))}
-                >
-                  <Plus size={14} />
-                </button>
+            {recipe.ingredients.length > 0 && (
+              <div className="quick-plan-row">
+                <span className="quick-plan-label">
+                  <Users size={15} />
+                  Portionen
+                </span>
+                <div className="stepper">
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    aria-label="Eine Portion weniger"
+                    onClick={() => setServings((s) => Math.max(1, s - 1))}
+                  >
+                    <Minus size={14} />
+                  </button>
+                  <span className="stepper-val">{servings} Pers.</span>
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    aria-label="Eine Portion mehr"
+                    onClick={() => setServings((s) => Math.min(12, s + 1))}
+                  >
+                    <Plus size={14} />
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
 
             {planLayout === 'days' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

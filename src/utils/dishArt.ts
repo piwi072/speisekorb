@@ -78,7 +78,7 @@ const TITLE_RULES: Array<[RegExp, DishArtId]> = [
     'oven',
   ],
   [
-    /frühstück|fruehstueck|porridge|haferflocken|müsli|muesli|overnight|joghurt|quark|skyr|smoothie|rührei|ruehrei|omelett|spiegelei|shakshuka/i,
+    /frühstück|fruehstueck|porridge|haferflocken|müsli|muesli|overnight|joghurt|quark|skyr|smoothie|rührei|ruehrei|omelett|spiegelei|spiegeleier|\beier\b|speck|bacon|brotzeit|abendbrot|stulle|\btoast\b|shakshuka/i,
     'breakfast',
   ],
   [
