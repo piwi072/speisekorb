@@ -708,20 +708,20 @@ export async function importRecipeFromUrl(
     const timer = setTimeout(() => controller.abort(), 5000)
     try {
       const baseUrl = sbCfg.url.replace(/\/+$/, '')
-      const headers: Record<string, string> = {
-        apikey: sbCfg.anonKey,
-        Authorization: `Bearer ${sbCfg.anonKey}`,
-      }
+      const payload: { url: string; code?: string } = { url: cleanUrl }
       if (householdCode.length >= 8) {
-        headers['x-household-code'] = householdCode
+        payload.code = householdCode
       }
-      const edgeRes = await fetch(
-        `${baseUrl}/functions/v1/recipe-proxy?url=${encodeURIComponent(cleanUrl)}`,
-        {
-          signal: controller.signal,
-          headers,
-        }
-      )
+      const edgeRes = await fetch(`${baseUrl}/functions/v1/recipe-proxy`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          apikey: sbCfg.anonKey,
+          Authorization: `Bearer ${sbCfg.anonKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      })
       if (edgeRes.ok) {
         const edgeJson = (await edgeRes.json()) as { html?: string }
         if (edgeJson.html && edgeJson.html.length > 200) {

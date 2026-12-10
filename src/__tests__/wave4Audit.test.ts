@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createInitialState, createJoiningState } from '../data/defaultState'
 import { STARTER_RECIPES } from '../data/recipes'
 import type { AppState } from '../types'
+import { mergeAppStates } from '../utils/merge'
 import { migrateAppState } from '../utils/migrate'
 import {
   clearLocalSupabaseConfig,
@@ -460,5 +461,80 @@ describe('Welle 4 — Sync Engine, Quota Resilience, Theme & WebP Migration', ()
       }
       restore()
     }
+  })
+
+  it('never lets untouched Person 1-4 or default household name overwrite real family names', () => {
+    const freshBase = createInitialState('KORB-FAMILY')
+    const fresh: AppState = {
+      ...freshBase,
+      updatedAt: '2026-12-10T12:00:00.000Z',
+      household: {
+        ...freshBase.household,
+        name: 'Unser Haushalt',
+        nameUpdatedAt: undefined,
+        membersUpdatedAt: undefined,
+      },
+    }
+
+    const family: AppState = {
+      ...createInitialState('KORB-FAMILY'),
+      updatedAt: '2026-12-09T12:00:00.000Z',
+      household: {
+        code: 'KORB-FAMILY',
+        name: 'Familie Weber',
+        members: [
+          { id: 'm1', name: 'Papa', avatar: '🧑‍🍳', color: '#D8523A' },
+          { id: 'm2', name: 'Mama', avatar: '🥗', color: '#2B7A54' },
+          { id: 'm3', name: 'Tim', avatar: '🍝', color: '#C87B1A' },
+          { id: 'm4', name: 'Lisa', avatar: '🥑', color: '#3A6684' },
+        ],
+        activeShopper: null,
+        nameUpdatedAt: undefined,
+        membersUpdatedAt: undefined,
+      },
+    }
+
+    // Direction 1: Fresh phone (Person 1-4, newer updatedAt) merges with older v3.6 cloud state
+    const mergedFromFresh = mergeAppStates(fresh, family)
+    expect(mergedFromFresh.household.name).toBe('Familie Weber')
+    expect(mergedFromFresh.household.members.map((m) => m.name)).toEqual([
+      'Papa',
+      'Mama',
+      'Tim',
+      'Lisa',
+    ])
+
+    // Direction 2: Family phone receives fresh phone push with newer updatedAt
+    const mergedOntoFamily = mergeAppStates(family, fresh)
+    expect(mergedOntoFamily.household.name).toBe('Familie Weber')
+    expect(mergedOntoFamily.household.members.map((m) => m.name)).toEqual([
+      'Papa',
+      'Mama',
+      'Tim',
+      'Lisa',
+    ])
+
+    // Explicit rename with newer membersUpdatedAt / nameUpdatedAt propagates cleanly
+    const renamed: AppState = {
+      ...family,
+      updatedAt: '2026-12-10T13:00:00.000Z',
+      household: {
+        ...family.household,
+        name: 'Weber-Bande',
+        nameUpdatedAt: '2026-12-10T13:00:00.000Z',
+        membersUpdatedAt: '2026-12-10T13:00:00.000Z',
+        members: family.household.members.map((m) =>
+          m.id === 'm3' ? { ...m, name: 'Timo' } : m
+        ),
+      },
+    }
+    const mergedRename = mergeAppStates(family, renamed)
+    expect(mergedRename.household.name).toBe('Weber-Bande')
+    expect(mergedRename.household.members.map((m) => m.name)).toEqual([
+      'Papa',
+      'Mama',
+      'Timo',
+      'Lisa',
+    ])
   })
 })

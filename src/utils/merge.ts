@@ -4,6 +4,7 @@ import type {
   BasicBoardItem,
   BasicCollection,
   CustomItemTemplate,
+  HouseholdMember,
   PantryInventory,
   PlannedMeal,
   PurchaseRecord,
@@ -15,6 +16,16 @@ import type {
 import { buildSyncedShoppingList, normalizeKey } from './ingredients'
 
 const STARTER_RECIPE_IDS = new Set(STARTER_RECIPES.map((r) => r.id))
+
+function isDefaultMemberList(members?: HouseholdMember[]): boolean {
+  if (!members || members.length === 0) return true
+  return members.every((m) => /^Person\s+\d+$/i.test(m.name.trim()))
+}
+
+function isDefaultHouseholdName(name?: string): boolean {
+  const clean = (name ?? '').trim().toLowerCase()
+  return clean === '' || clean === 'unser haushalt' || clean === 'haushalt wird geladen…'
+}
 
 function mergeByIdTimestamp<T extends { id: string; updatedAt?: string; deletedAt?: string }>(
   localList: T[],
@@ -325,18 +336,33 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
 
   const baseHousehold = remoteIsNewer ? remote.household : local.household
 
-  const mergedName = pickBySectionTs(
-    local.household.name,
-    remote.household.name,
-    local.household.nameUpdatedAt,
-    remote.household.nameUpdatedAt
-  )
-  const mergedMembers = pickBySectionTs(
-    local.household.members,
-    remote.household.members,
-    local.household.membersUpdatedAt,
-    remote.household.membersUpdatedAt
-  )
+  const localIsDefaultName = isDefaultHouseholdName(local.household.name)
+  const remoteIsDefaultName = isDefaultHouseholdName(remote.household.name)
+  const mergedName =
+    localIsDefaultName && !local.household.nameUpdatedAt && !remoteIsDefaultName
+      ? { value: remote.household.name, ts: remote.household.nameUpdatedAt }
+      : remoteIsDefaultName && !remote.household.nameUpdatedAt && !localIsDefaultName
+        ? { value: local.household.name, ts: local.household.nameUpdatedAt }
+        : pickBySectionTs(
+            local.household.name,
+            remote.household.name,
+            local.household.nameUpdatedAt,
+            remote.household.nameUpdatedAt
+          )
+
+  const localIsDefaultMembers = isDefaultMemberList(local.household.members)
+  const remoteIsDefaultMembers = isDefaultMemberList(remote.household.members)
+  const mergedMembers =
+    localIsDefaultMembers && !local.household.membersUpdatedAt && !remoteIsDefaultMembers
+      ? { value: remote.household.members, ts: remote.household.membersUpdatedAt }
+      : remoteIsDefaultMembers && !remote.household.membersUpdatedAt && !localIsDefaultMembers
+        ? { value: local.household.members, ts: local.household.membersUpdatedAt }
+        : pickBySectionTs(
+            local.household.members,
+            remote.household.members,
+            local.household.membersUpdatedAt,
+            remote.household.membersUpdatedAt
+          )
   const mergedActiveShopper = pickBySectionTs(
     local.household.activeShopper,
     remote.household.activeShopper,

@@ -186,6 +186,16 @@ export function useSpeisekorbStore() {
   }, [])
 
   useEffect(() => {
+    if (typeof navigator === 'undefined') return
+    const storage = navigator.storage
+    if (storage && typeof storage.persist === 'function') {
+      void storage.persist().catch(() => {
+        // Best-effort hint so mobile browsers keep PWA localStorage longer
+      })
+    }
+  }, [])
+
+  useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
     document.documentElement.style.colorScheme = theme
     const hex = theme === 'dark' ? '#171513' : '#FAF8F4'
@@ -1460,6 +1470,16 @@ export function useSpeisekorbStore() {
     (code: string) => {
       const cleanCode = code.trim().toUpperCase()
       if (cleanCode.length < 8) return
+      const cur = stateRef.current
+      if (
+        cleanCode === cur.household.code &&
+        cur.updatedAt !== '' &&
+        (cur.shoppingItems.length > 0 || cur.plannedMeals.length > 0)
+      ) {
+        setSyncVersion((v) => v + 1)
+        showToast(`Haushalt ${cleanCode} wird neu synchronisiert…`)
+        return
+      }
       // Clear local Gemini key & reset to neutral join placeholder so previous household data never overwrites target!
       saveGeminiApiKey('')
       const placeholder = createJoiningState(cleanCode)
