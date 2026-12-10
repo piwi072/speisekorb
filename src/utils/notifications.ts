@@ -223,10 +223,10 @@ async function persistSubscriptionToSupabase(
   cachedSub = sub
   cachedPushEndpoint = sub.endpoint
 
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 8000)
   try {
     const baseUrl = cfg.url.replace(/\/+$/, '')
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 8000)
     const res = await fetch(`${baseUrl}/rest/v1/rpc/upsert_push_subscription`, {
       method: 'POST',
       signal: controller.signal,
@@ -242,7 +242,6 @@ async function persistSubscriptionToSupabase(
         p_member_name: memberName,
       }),
     })
-    clearTimeout(timer)
 
     if (!res.ok) {
       let errMsg = `HTTP ${res.status}`
@@ -284,6 +283,8 @@ async function persistSubscriptionToSupabase(
       endpoint: sub.endpoint,
     }
     return lastSubscribeResult
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -518,53 +519,56 @@ export async function triggerHouseholdWebPush(payload: {
     const baseUrl = cfg.url.replace(/\/+$/, '')
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 16_000)
-    const res = await fetch(`${baseUrl}/functions/v1/household-push`, {
-      method: 'POST',
-      signal: controller.signal,
-      keepalive: true,
-      headers: {
-        apikey: cfg.anonKey,
-        Authorization: `Bearer ${cfg.anonKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        ...payload,
-        senderEndpoint: senderEndpoint || undefined,
-      }),
-    })
-    clearTimeout(timer)
+    try {
+      const res = await fetch(`${baseUrl}/functions/v1/household-push`, {
+        method: 'POST',
+        signal: controller.signal,
+        keepalive: true,
+        headers: {
+          apikey: cfg.anonKey,
+          Authorization: `Bearer ${cfg.anonKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ...payload,
+          senderEndpoint: senderEndpoint || undefined,
+        }),
+      })
 
-    if (!res.ok) {
-      let errText = ''
-      try {
-        errText = (await res.text()).trim().slice(0, 160)
-      } catch {
-        // ignore
+      if (!res.ok) {
+        let errText = ''
+        try {
+          errText = (await res.text()).trim().slice(0, 160)
+        } catch {
+          // ignore
+        }
+        const hint =
+          res.status === 401
+            ? 'Edge Function blockiert Anfragen (HTTP 401) — bitte mit `--no-verify-jwt` neu deployen!'
+            : res.status === 404
+              ? 'Edge Function `household-push` nicht gefunden (HTTP 404).'
+              : errText || `HTTP ${res.status}`
+        const out: PushDispatchResult = { ok: false, status: res.status, sent: 0, total: 0, reason: hint }
+        lastDispatchResult = out
+        return out
       }
-      const hint =
-        res.status === 401
-          ? 'Edge Function blockiert Anfragen (HTTP 401) — bitte mit `--no-verify-jwt` neu deployen!'
-          : res.status === 404
-            ? 'Edge Function `household-push` nicht gefunden (HTTP 404).'
-            : errText || `HTTP ${res.status}`
-      const out: PushDispatchResult = { ok: false, status: res.status, sent: 0, total: 0, reason: hint }
+
+      const data = (await res.json()) as Partial<PushDispatchResult>
+      const out: PushDispatchResult = {
+        ok: Boolean(data.ok),
+        status: res.status,
+        sent: Number(data.sent) || 0,
+        total: Number(data.total) || 0,
+        skippedSelf: Number(data.skippedSelf) || 0,
+        deliveredHosts: Array.isArray(data.deliveredHosts) ? data.deliveredHosts : undefined,
+        reason: data.reason,
+        errors: Array.isArray(data.errors) ? data.errors : undefined,
+      }
       lastDispatchResult = out
       return out
+    } finally {
+      clearTimeout(timer)
     }
-
-    const data = (await res.json()) as Partial<PushDispatchResult>
-    const out: PushDispatchResult = {
-      ok: Boolean(data.ok),
-      status: res.status,
-      sent: Number(data.sent) || 0,
-      total: Number(data.total) || 0,
-      skippedSelf: Number(data.skippedSelf) || 0,
-      deliveredHosts: Array.isArray(data.deliveredHosts) ? data.deliveredHosts : undefined,
-      reason: data.reason,
-      errors: Array.isArray(data.errors) ? data.errors : undefined,
-    }
-    lastDispatchResult = out
-    return out
   } catch (err) {
     const out: PushDispatchResult = {
       ok: false,
@@ -576,6 +580,10 @@ export async function triggerHouseholdWebPush(payload: {
     lastDispatchResult = out
     return out
   }
+}
+
+export function hasActiveWebPushSubscription(): boolean {
+  return Boolean(cachedPushEndpoint)
 }
 
 /**
@@ -595,7 +603,7 @@ export function sendLocalNotification(
     icon: './icon-192.png',
     badge: './icon-192.png',
     tag: opts?.tag || 'speisekorb-alert',
-    renotify: true,
+    renotify: false,
     data: { url: opts?.url || './?tab=shopping' },
   } as NotificationOptions
 

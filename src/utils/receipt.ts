@@ -85,9 +85,32 @@ function normalizeReceiptUnit(raw: unknown, fallback?: Unit): Unit {
   return fallback ?? 'Stk'
 }
 
+function isExactOrWordMatch(a: string, b: string): boolean {
+  if (a === b) return true
+  const aTokens = a.split('-').filter((t) => t.length >= 3)
+  const bTokens = b.split('-').filter((t) => t.length >= 3)
+  if (aTokens.length === 0 || bTokens.length === 0) return false
+  // Only match multi-word variants when every token of the shorter name appears as a whole word in the longer one
+  // (e.g. "bio-milch" <-> "milch", NEVER "tomaten" <-> "tomatenmark" or "butter" <-> "erdnussbutter")
+  const [shorter, longer] = aTokens.length <= bTokens.length ? [aTokens, bTokens] : [bTokens, aTokens]
+  if (shorter.length === longer.length) return false
+  const longerSet = new Set(longer)
+  return shorter.every((t) => longerSet.has(t))
+}
+
+const NON_KITCHEN_RECEIPT_KEYS = new Set([
+  'chips',
+  'gummibaerchen',
+  'kekse',
+  'schokolade',
+  'tk-pizza',
+  'eiscreme',
+  'muesliriegel',
+])
+
 /**
  * Matches a normalized receipt item against active shopping list items (both open and checked in cart)
- * so scanning a receipt checks off matching list entries automatically.
+ * so scanning a receipt checks off matching list entries automatically without substring false positives.
  */
 export function matchReceiptItemToShoppingList(
   cleanName: string,
@@ -95,12 +118,15 @@ export function matchReceiptItemToShoppingList(
 ): string[] {
   const norm = normalizeKey(cleanName)
   if (!norm) return []
-  const catalog = lookupCatalogItem(cleanName)
-  const catalogNorm = catalog ? normalizeKey(catalog.name) : null
+  const exactCatalog = lookupCatalogItem(cleanName)
+  const catalogNorm =
+    exactCatalog && isExactCatalogMatch(cleanName, exactCatalog)
+      ? normalizeKey(exactCatalog.name)
+      : null
 
   const matchedIds: string[] = []
   for (const item of shoppingItems) {
-    if (item.deletedAt) continue
+    if (item.deletedAt || item.listId) continue
     const itemNorm = item.normalizedKey || normalizeKey(item.name)
     if (itemNorm === norm || (catalogNorm && itemNorm === catalogNorm)) {
       matchedIds.push(item.id)
@@ -108,16 +134,18 @@ export function matchReceiptItemToShoppingList(
     }
 
     const itemCatalog = lookupCatalogItem(item.name)
-    if (catalog && itemCatalog && catalog.name === itemCatalog.name) {
+    if (
+      exactCatalog &&
+      itemCatalog &&
+      isExactCatalogMatch(cleanName, exactCatalog) &&
+      isExactCatalogMatch(item.name, itemCatalog) &&
+      exactCatalog.name === itemCatalog.name
+    ) {
       matchedIds.push(item.id)
       continue
     }
 
-    if (
-      norm.length >= 4 &&
-      itemNorm.length >= 4 &&
-      (norm.includes(itemNorm) || itemNorm.includes(norm))
-    ) {
+    if (isExactOrWordMatch(norm, itemNorm)) {
       matchedIds.push(item.id)
     }
   }
@@ -168,7 +196,7 @@ export function sanitizeReceiptExtraction(
       const meta = inferItemMeta(rawName, undefined, customItems)
       const displayName =
         meta.customItem?.name ??
-        (meta.catalog && (isExactCatalogMatch(rawName, meta.catalog) || rawName.length <= 22)
+        (meta.catalog && isExactCatalogMatch(rawName, meta.catalog)
           ? meta.catalog.name
           : rawName.charAt(0).toUpperCase() + rawName.slice(1))
 
@@ -197,14 +225,22 @@ export function sanitizeReceiptExtraction(
           ? Math.round(priceRaw * 100) / 100
           : undefined
 
-      const goesToKitchen = category !== 'household' && category !== 'drinks'
+      const goesToKitchen =
+        category !== 'household' &&
+        category !== 'drinks' &&
+        !NON_KITCHEN_RECEIPT_KEYS.has(normalizedKey)
       const matchedIds = matchReceiptItemToShoppingList(displayName, currentShoppingItems)
 
       const existing = mergedByKey.get(normalizedKey)
       if (existing) {
-        existing.quantity = Math.round((existing.quantity + quantity) * 100) / 100
-        if (price && existing.price) {
-          existing.price = Math.round((existing.price + price) * 100) / 100
+        if (existing.unit === unit) {
+          existing.quantity = Math.round((existing.quantity + quantity) * 100) / 100
+        }
+        if (price !== undefined) {
+          existing.price =
+            existing.price !== undefined
+              ? Math.round((existing.price + price) * 100) / 100
+              : price
         }
         existing.matchedShoppingItemIds = Array.from(
           new Set([...existing.matchedShoppingItemIds, ...matchedIds])

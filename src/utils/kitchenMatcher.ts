@@ -1,4 +1,4 @@
-import { GROCERY_CATALOG, type CatalogItem } from '../data/catalog'
+import { DRY_DRAWER_STAPLES, GROCERY_CATALOG, type CatalogItem } from '../data/catalog'
 import type {
   CategoryId,
   CookingGoal,
@@ -21,6 +21,41 @@ import {
   resolveCanonicalCatalogKey,
 } from './ingredients'
 import { getRecentlyBoughtItems } from './tracker'
+
+const DRY_DRAWER_BY_KEY = new Map(DRY_DRAWER_STAPLES.map((d) => [normalizeKey(d.name), d]))
+
+/**
+ * Resolves a normalized pantry key back to a clean German display label & icon
+ * without corrupting words like Sauerkraut or Baguette via naive umlaut substitution.
+ */
+export function prettyLabelForKey(key: string): { name: string; label: string; icon: string } {
+  const catMatch =
+    getCatalogItemByNormKey(key) ?? getCatalogItemByNormKey(resolveCanonicalCatalogKey(key))
+  if (catMatch) {
+    return {
+      name: catMatch.name,
+      label: catMatch.shortLabel ?? catMatch.name,
+      icon: catMatch.icon,
+    }
+  }
+  const dryMatch = DRY_DRAWER_BY_KEY.get(key)
+  if (dryMatch) {
+    return {
+      name: dryMatch.name,
+      label: dryMatch.shortLabel ?? dryMatch.name,
+      icon: dryMatch.icon,
+    }
+  }
+
+  const readable = key.replace(/-/g, ' ').replace(/\s+/g, ' ').trim()
+  const capitalized = readable
+    ? readable
+        .split(' ')
+        .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : w))
+        .join(' ')
+    : key
+  return { name: capitalized, label: capitalized, icon: inferItemMeta(capitalized).icon }
+}
 
 export interface KitchenRecipeMatch {
   recipe: Recipe
@@ -76,7 +111,7 @@ export function matchRecipesToKitchen(
   }
 
   const matches: KitchenRecipeMatch[] = recipes
-    .filter((recipe) => !recipe.deletedAt)
+    .filter((recipe) => !recipe.deletedAt && recipe.ingredients.length > 0)
     .map((recipe) => {
       const missingIngredients: IngredientSpec[] = []
       const recentMatchedNames: string[] = []
@@ -149,12 +184,12 @@ export function matchRecipesToKitchen(
         const hasProtLabel =
           Boolean(recipe.nutritionLabels?.includes('Proteinreich')) ||
           recipe.tags.includes('Proteinreich')
-        if (effectiveProt >= 30 || hasProtLabel) {
+        if (effectiveProt >= 28 || hasProtLabel) {
           score += 38
           reasons.push(
             recipe.nutrition?.protein
               ? `💪 ${recipe.nutrition.protein} g Protein`
-              : !recipe.isCustom && effectiveProt >= 30
+              : !recipe.isCustom && effectiveProt >= 28
                 ? `💪 ${effectiveProt} g Protein`
                 : '💪 Proteinreich'
           )
@@ -248,8 +283,31 @@ export function buildDynamicFridgeRecipe(
   const drySet = new Set(pantry.dryStapleKeys)
   const veggies = fridgeItems.filter((i) => i.fridgeGroup === 'gemuese')
   const fruits = fridgeItems.filter((i) => i.fridgeGroup === 'obst')
+  const dairyBowlKeys = new Set([
+    'quark',
+    'skyr',
+    'quark-skyr',
+    'joghurt',
+    'griechischer-joghurt',
+    'kefir',
+    'buttermilch',
+    'milch',
+    'hafermilch',
+    'huettenkaese',
+    'hüttenkäse',
+  ])
+  const isPlantProteinItem = (item: CatalogItem) =>
+    /tofu|tempeh|seitan|falafel|linse|bohne|kichererbse|ei\b|eier|käse|feta|mozzarella|halloumi|frischkäse/i.test(
+      item.name
+    )
+  const isFishProteinItem = (item: CatalogItem) =>
+    /lachs|fisch|garnele|shrimp|forelle|kabeljau|makrele|hering|matjes|thunfisch|seelachs/i.test(
+      item.name
+    )
   const proteins = fridgeItems.filter((i) => {
-    if (goals.includes('veggie') && i.category === 'meat' && normalizeKey(i.name) !== 'tofu') {
+    const norm = normalizeKey(i.name)
+    if (dairyBowlKeys.has(norm)) return false
+    if (goals.includes('veggie') && (i.category === 'meat' || isFishProteinItem(i)) && !isPlantProteinItem(i)) {
       return false
     }
     return i.isProtein || i.fridgeGroup === 'protein'
@@ -259,7 +317,6 @@ export function buildDynamicFridgeRecipe(
   const isProteinFocus = goals.includes('protein')
   const isQuick = goals.includes('quick')
 
-  const dairyBowlKeys = new Set(['quark', 'skyr', 'quark-skyr', 'joghurt', 'griechischer-joghurt'])
   const hasQuarkOrJog = fridgeItems.some((i) => dairyBowlKeys.has(normalizeKey(i.name)))
   if (fruits.length >= 1 && hasQuarkOrJog && veggies.length === 0) {
     const used = [
@@ -296,7 +353,11 @@ export function buildDynamicFridgeRecipe(
 
   const chosenVeggies = veggies.slice(0, 3)
   const chosenProtein =
-    proteins[0] ?? dairy.find((d) => ['Feta', 'Mozzarella', 'Frischkäse'].includes(d.name))
+    proteins[0] ?? dairy.find((d) => ['Feta', 'Mozzarella', 'Frischkäse', 'Halloumi'].includes(d.name))
+
+  if (!chosenProtein && chosenVeggies.length === 0) {
+    return null
+  }
 
   const ingredients: IngredientSpec[] = []
   if (chosenProtein) {
@@ -328,9 +389,16 @@ export function buildDynamicFridgeRecipe(
   const vegNames = chosenVeggies.map((v) => v.name).join(' & ')
   const title = chosenProtein
     ? `${isProteinFocus ? 'High-Protein ' : ''}${chosenProtein.name}-Pfanne${vegNames ? ` mit ${vegNames}` : ''}`
-    : `Schnelle ${vegNames || 'Gemüse'}-Pfanne`
+    : `Schnelle ${vegNames}-Pfanne`
 
   const isProt = Boolean(isProteinFocus || chosenProtein?.isProtein)
+  const dietaryTag = !chosenProtein || goals.includes('veggie') || isPlantProteinItem(chosenProtein)
+    ? 'Vegetarisch'
+    : isFishProteinItem(chosenProtein)
+      ? 'Fisch'
+      : chosenProtein.category === 'meat'
+        ? 'Fleisch'
+        : 'Vegetarisch'
 
   return {
     id: createId('fridge-idea'),
@@ -343,13 +411,7 @@ export function buildDynamicFridgeRecipe(
     nutritionLabels: isProt ? ['Proteinreich'] : undefined,
     tier: 'basic',
     mealTypes: ['main', 'lunch', 'dinner'],
-    tags: [
-      'Pfanne',
-      'Schnell',
-      ...(goals.includes('veggie') || chosenProtein?.category !== 'meat'
-        ? ['Vegetarisch']
-        : ['Fleisch']),
-    ],
+    tags: ['Pfanne', 'Schnell', dietaryTag],
     ingredients,
     steps: [
       'Alle frischen Zutaten waschen und mundgerecht schneiden (optional Reis oder Nudeln dazu kochen).',

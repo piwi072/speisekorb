@@ -5,6 +5,7 @@ import type {
   MealSlot,
   PlannedMeal,
   PurchaseRecord,
+  Recipe,
   ShoppingItem,
   StoreType,
   SupermarketId,
@@ -24,7 +25,15 @@ import {
   resolveCanonicalCatalogKey,
 } from '../utils/ingredients'
 import { parseSingleQuickEntry } from '../utils/smartItemMeta'
+import { getIsoWeekKey, resolveMealWeekKey } from '../utils/weekCalendar'
 import { updatePantryWithTimestamps } from './pantryHelpers'
+
+function syncOptsFromState(state: AppState) {
+  return {
+    planLayout: state.settings.planLayout,
+    includeNextWeekInShopping: state.settings.includeNextWeekInShopping,
+  }
+}
 
 function expandPantryRemovalKeys(
   existingKeys: string[],
@@ -46,9 +55,9 @@ export interface SavePlanPayload {
   recipeId: string
   servings: number
   dayIndex: number
+  weekKey?: string
   slot: MealSlot
   note: string
-  cookForTwoDays?: boolean
   ownedIngredientKeys?: string[]
   learnedSpicesToAdd?: string[]
   spicesToBuy?: string[]
@@ -78,11 +87,7 @@ export function applySavePlanFromDetail(
   )
 
   const mainId = payload.mealId ?? createId('plan')
-  const daysCount = Math.max(1, prev.settings.daysCount)
-  const nextDayIndex = (payload.dayIndex + 1) % daysCount
-  const existingLeftover = prev.plannedMeals.find(
-    (m) => !m.deletedAt && m.parentMealId === mainId
-  )
+  const targetWeekKey = payload.weekKey ?? getIsoWeekKey()
 
   let plannedMeals: PlannedMeal[]
   if (payload.mealId) {
@@ -92,14 +97,12 @@ export function applySavePlanFromDetail(
           ...m,
           servings: payload.servings,
           dayIndex: payload.dayIndex,
+          weekKey: payload.weekKey ?? m.weekKey ?? targetWeekKey,
           slot: payload.slot,
           note: payload.note || undefined,
           ownedIngredientKeys: payload.ownedIngredientKeys ?? m.ownedIngredientKeys,
           updatedAt: now,
         }
-      }
-      if (m.parentMealId === payload.mealId && payload.cookForTwoDays === false && !m.deletedAt) {
-        return { ...m, deletedAt: now, updatedAt: now }
       }
       return m
     })
@@ -110,33 +113,13 @@ export function applySavePlanFromDetail(
         id: mainId,
         recipeId: payload.recipeId,
         dayIndex: payload.dayIndex,
+        weekKey: targetWeekKey,
         slot: payload.slot,
         servings: payload.servings,
-        note:
-          payload.note ||
-          (payload.cookForTwoDays ? 'Für 2 Tage gekocht' : undefined),
+        note: payload.note || undefined,
         addedBy: actorName,
         cooked: false,
         ownedIngredientKeys: payload.ownedIngredientKeys ?? [],
-        updatedAt: now,
-      },
-    ]
-  }
-
-  if (payload.cookForTwoDays && !existingLeftover) {
-    plannedMeals = [
-      ...plannedMeals,
-      {
-        id: createId('plan-leftover'),
-        recipeId: payload.recipeId,
-        dayIndex: nextDayIndex,
-        slot: payload.slot,
-        servings: Math.max(1, Math.round(payload.servings / 2)),
-        note: 'Reste vom Vortag · schon mitgekauft',
-        addedBy: actorName,
-        cooked: false,
-        isLeftover: true,
-        parentMealId: mainId,
         updatedAt: now,
       },
     ]
@@ -147,10 +130,41 @@ export function applySavePlanFromDetail(
     prev.recipes,
     pantry,
     prev.shoppingItems,
-    dismissedAutoKeys
+    dismissedAutoKeys,
+    syncOptsFromState(prev)
   )
 
   return { ...prev, pantry, plannedMeals, shoppingItems, dismissedAutoKeys }
+}
+
+export function applyMovePlannedMeal(
+  prev: AppState,
+  mealId: string,
+  target: { dayIndex: number; slot?: MealSlot; weekKey?: string },
+  now = new Date().toISOString()
+): AppState {
+  const daysCount = Math.max(1, prev.settings.daysCount)
+  const clampedDay = Math.max(0, Math.min(daysCount - 1, target.dayIndex))
+  const plannedMeals = prev.plannedMeals.map((m) =>
+    m.id === mealId
+      ? {
+          ...m,
+          dayIndex: clampedDay,
+          ...(target.slot ? { slot: target.slot } : {}),
+          ...(target.weekKey ? { weekKey: target.weekKey } : {}),
+          updatedAt: now,
+        }
+      : m
+  )
+  const shoppingItems = buildSyncedShoppingList(
+    plannedMeals,
+    prev.recipes,
+    prev.pantry,
+    prev.shoppingItems,
+    prev.dismissedAutoKeys,
+    syncOptsFromState(prev)
+  )
+  return { ...prev, plannedMeals, shoppingItems }
 }
 
 function toBaseAmount(amount: number, unit: Unit): { baseAmount: number; baseUnit: Unit } {
@@ -193,22 +207,20 @@ export function applyToggleMealCooked(
         }
 
         // Remove consumed ingredients (including exact catalog synonyms like lachs/lachsfilet) when cooked
-        if (!targetMeal.isLeftover) {
-          const matchingFridgeKeys = prev.pantry.fridgeKeys.filter(
-            (fk) => fk === k || resolveCanonicalCatalogKey(fk) === canonK
+        const matchingFridgeKeys = prev.pantry.fridgeKeys.filter(
+          (fk) => fk === k || resolveCanonicalCatalogKey(fk) === canonK
+        )
+        if (matchingFridgeKeys.length > 0) {
+          const meta = inferItemMeta(ing.name, ing.category)
+          const pack = meta.catalog?.pack
+          const scaled = toBaseAmount(ing.amount * factor, ing.unit)
+          const isSmallMultiUseAmount = Boolean(
+            pack?.pantryCoversUpTo &&
+              scaled.baseUnit === pack.baseUnit &&
+              scaled.baseAmount <= pack.pantryCoversUpTo
           )
-          if (matchingFridgeKeys.length > 0) {
-            const meta = inferItemMeta(ing.name, ing.category)
-            const pack = meta.catalog?.pack
-            const scaled = toBaseAmount(ing.amount * factor, ing.unit)
-            const isSmallMultiUseAmount = Boolean(
-              pack?.pantryCoversUpTo &&
-                scaled.baseUnit === pack.baseUnit &&
-                scaled.baseAmount <= pack.pantryCoversUpTo
-            )
-            if (!isSmallMultiUseAmount) {
-              consumedFridgeKeys.push(...matchingFridgeKeys)
-            }
+          if (!isSmallMultiUseAmount) {
+            consumedFridgeKeys.push(...matchingFridgeKeys)
           }
         }
       }
@@ -221,19 +233,28 @@ export function applyToggleMealCooked(
         )
       }
 
-      if (!targetMeal.isLeftover) {
-        recipes = prev.recipes.map((r) =>
-          r.id === recipe.id
-            ? {
-                ...r,
-                cookedCount: (r.cookedCount ?? 0) + 1,
-                lastCookedAt: now,
-                updatedAt: now,
-              }
-            : r
-        )
-      }
+      recipes = prev.recipes.map((r) =>
+        r.id === recipe.id
+          ? {
+              ...r,
+              cookedCount: (r.cookedCount ?? 0) + 1,
+              lastCookedAt: now,
+              updatedAt: now,
+            }
+          : r
+      )
     }
+  } else if (!becomingCooked && targetMeal) {
+    // Re-opening a cooked meal reverts the cookedCount increment cleanly
+    recipes = prev.recipes.map((r) =>
+      r.id === targetMeal.recipeId && (r.cookedCount ?? 0) > 0
+        ? {
+            ...r,
+            cookedCount: Math.max(0, (r.cookedCount ?? 0) - 1),
+            updatedAt: now,
+          }
+        : r
+    )
   }
 
   const shoppingItems = buildSyncedShoppingList(
@@ -241,7 +262,8 @@ export function applyToggleMealCooked(
     recipes,
     pantry,
     prev.shoppingItems,
-    prev.dismissedAutoKeys
+    prev.dismissedAutoKeys,
+    syncOptsFromState(prev)
   )
   return { ...prev, recipes, pantry, plannedMeals, shoppingItems }
 }
@@ -252,16 +274,15 @@ export function applyRemovePlannedMeal(
   now = new Date().toISOString()
 ): AppState {
   const plannedMeals = prev.plannedMeals.map((m) =>
-    m.id === mealId || (m.parentMealId === mealId && !m.deletedAt)
-      ? { ...m, deletedAt: now, updatedAt: now }
-      : m
+    m.id === mealId ? { ...m, deletedAt: now, updatedAt: now } : m
   )
   const shoppingItems = buildSyncedShoppingList(
     plannedMeals,
     prev.recipes,
     prev.pantry,
     prev.shoppingItems,
-    prev.dismissedAutoKeys
+    prev.dismissedAutoKeys,
+    syncOptsFromState(prev)
   )
   return { ...prev, plannedMeals, shoppingItems }
 }
@@ -269,39 +290,68 @@ export function applyRemovePlannedMeal(
 export function applyAutoFillWeek(
   prev: AppState,
   actorName: string,
-  now = new Date().toISOString()
+  now = new Date().toISOString(),
+  weekKey?: string
 ): AppState {
-  const active = prev.plannedMeals.filter((m) => !m.deletedAt)
+  const currentWeekKey = getIsoWeekKey()
+  const targetWeekKey = weekKey ?? currentWeekKey
+  const activeInWeek = prev.plannedMeals.filter(
+    (m) =>
+      !m.deletedAt &&
+      (prev.settings.planLayout !== 'days' ||
+        resolveMealWeekKey(m, currentWeekKey) === targetWeekKey)
+  )
   const planned = [...prev.plannedMeals]
-  const usedRecipeIds = new Set(active.map((m) => m.recipeId))
+  const usedRecipeIds = new Set(activeInWeek.map((m) => m.recipeId))
 
   const liveRecipes = prev.recipes.filter((r) => !r.deletedAt)
   const nonBreakfast = liveRecipes.filter((r) => !r.tags.includes('Frühstück'))
+  const effectivePool = nonBreakfast.length >= 3 ? nonBreakfast : liveRecipes
 
-  const pool = [...nonBreakfast]
-    .filter((r) => (prev.settings.budgetTier === 'basic' ? r.tier === 'basic' : true))
-    .sort((a, b) => {
-      const voteDiff = (prev.votes[b.id]?.length ?? 0) - (prev.votes[a.id]?.length ?? 0)
-      if (voteDiff !== 0) return voteDiff
-      return Number(Boolean(b.favorite)) - Number(Boolean(a.favorite))
-    })
+  const daysCount = Math.max(1, prev.settings.daysCount)
+  const occupiedDays = new Set(activeInWeek.filter((m) => !m.cooked).map((m) => m.dayIndex))
+  const emptyDayIndices: number[] = []
+  for (let d = 0; d < daysCount; d++) {
+    if (!occupiedDays.has(d)) emptyDayIndices.push(d)
+  }
 
-  const effectivePool = pool.length >= 3 ? pool : nonBreakfast
   const neededCount = Math.max(
     0,
-    prev.settings.daysCount - active.filter((m) => !m.cooked).length
+    daysCount - activeInWeek.filter((m) => !m.cooked).length
   )
 
   for (let i = 0; i < neededCount; i++) {
     const candidates = effectivePool.filter((r) => !usedRecipeIds.has(r.id))
-    const pickFrom = candidates.length > 0 ? candidates : effectivePool
-    const pick = pickFrom[0] ?? pickFrom[secureRandomIndex(pickFrom.length)]
-    if (!pick) break
+    const pool = candidates.length > 0 ? candidates : effectivePool
+    if (pool.length === 0) break
+
+    // Respect family votes first, then randomly pick among favorites or general pool via secureRandomIndex
+    const voted = pool
+      .filter((r) => (prev.votes[r.id]?.length ?? 0) > 0)
+      .sort((a, b) => (prev.votes[b.id]?.length ?? 0) - (prev.votes[a.id]?.length ?? 0))
+    const favorites = pool.filter((r) => Boolean(r.favorite))
+
+    let pick: (typeof pool)[number]
+    if (voted.length > 0) {
+      const topVotes = prev.votes[voted[0].id]?.length ?? 0
+      const topTied = voted.filter((r) => (prev.votes[r.id]?.length ?? 0) === topVotes)
+      pick = topTied[secureRandomIndex(topTied.length)]
+    } else if (favorites.length > 0 && secureRandomIndex(3) > 0) {
+      pick = favorites[secureRandomIndex(favorites.length)]
+    } else {
+      pick = pool[secureRandomIndex(pool.length)]
+    }
+
     usedRecipeIds.add(pick.id)
+    const dayIndex =
+      emptyDayIndices[i] !== undefined
+        ? emptyDayIndices[i]
+        : (activeInWeek.length + i) % daysCount
     planned.push({
       id: createId('plan-auto'),
       recipeId: pick.id,
-      dayIndex: (active.length + i) % Math.max(1, prev.settings.daysCount),
+      dayIndex,
+      weekKey: targetWeekKey,
       slot: prev.settings.mealMode === 'single' ? 'main' : 'dinner',
       servings: prev.settings.peopleCount,
       addedBy: actorName,
@@ -315,7 +365,8 @@ export function applyAutoFillWeek(
     prev.recipes,
     prev.pantry,
     prev.shoppingItems,
-    []
+    [],
+    syncOptsFromState(prev)
   )
   return { ...prev, plannedMeals: planned, shoppingItems, dismissedAutoKeys: [] }
 }
@@ -337,7 +388,8 @@ export function applyDeleteRecipe(
     recipes,
     prev.pantry,
     prev.shoppingItems,
-    prev.dismissedAutoKeys
+    prev.dismissedAutoKeys,
+    syncOptsFromState(prev)
   )
   return { ...prev, recipes, plannedMeals, shoppingItems }
 }
@@ -346,9 +398,19 @@ export function applySaveWeekTemplate(
   prev: AppState,
   name: string,
   emoji = '📋',
-  now = new Date().toISOString()
+  now = new Date().toISOString(),
+  weekKey?: string
 ): AppState {
-  const openMeals = prev.plannedMeals.filter((m) => !m.deletedAt && !m.cooked)
+  const currentWeekKey = getIsoWeekKey()
+  const targetWeekKey = weekKey ?? currentWeekKey
+  const openMeals = prev.plannedMeals.filter(
+    (m) =>
+      !m.deletedAt &&
+      !m.cooked &&
+      (prev.settings.planLayout !== 'days' ||
+        !weekKey ||
+        resolveMealWeekKey(m, currentWeekKey) === targetWeekKey)
+  )
   if (openMeals.length === 0) return prev
 
   const tpl: WeekTemplate = {
@@ -362,7 +424,6 @@ export function applySaveWeekTemplate(
       slot: m.slot,
       servings: m.servings,
       note: m.note,
-      isLeftover: m.isLeftover,
     })),
   }
   return { ...prev, weekTemplates: [tpl, ...(prev.weekTemplates ?? [])] }
@@ -372,49 +433,42 @@ export function applyLoadWeekTemplate(
   prev: AppState,
   templateId: string,
   actorName: string,
-  now = new Date().toISOString()
+  now = new Date().toISOString(),
+  weekKey?: string
 ): AppState {
   const tpl = (prev.weekTemplates ?? []).find((t) => t.id === templateId && !t.deletedAt)
   if (!tpl) return prev
 
+  const currentWeekKey = getIsoWeekKey()
+  const targetWeekKey = weekKey ?? currentWeekKey
   const liveRecipeIds = new Set(prev.recipes.filter((r) => !r.deletedAt).map((r) => r.id))
-  const cleared = prev.plannedMeals.map((m) =>
-    m.deletedAt || m.cooked ? m : { ...m, deletedAt: now, updatedAt: now }
-  )
+  const cleared = prev.plannedMeals.map((m) => {
+    if (m.deletedAt || m.cooked) return m
+    if (
+      prev.settings.planLayout === 'days' &&
+      weekKey &&
+      resolveMealWeekKey(m, currentWeekKey) !== targetWeekKey
+    ) {
+      return m
+    }
+    return { ...m, deletedAt: now, updatedAt: now }
+  })
 
-  let lastMainId: string | undefined
-  let lastMainRecipeId: string | undefined
   const instantiated: PlannedMeal[] = []
-
   for (const entry of tpl.meals) {
     if (!liveRecipeIds.has(entry.recipeId)) continue
-    const id = createId('plan-tpl')
-    const isLeftover = Boolean(entry.isLeftover)
-    const parentMealId =
-      isLeftover && lastMainRecipeId === entry.recipeId ? lastMainId : undefined
-
-    const basePeople = prev.settings.peopleCount
-    const servings =
-      !isLeftover && entry.note?.includes('2 Tage') ? basePeople * 2 : basePeople
-
     instantiated.push({
-      id,
+      id: createId('plan-tpl'),
       recipeId: entry.recipeId,
       dayIndex: entry.dayIndex,
+      weekKey: targetWeekKey,
       slot: entry.slot,
-      servings,
+      servings: prev.settings.peopleCount,
       note: entry.note,
       addedBy: actorName,
       cooked: false,
-      isLeftover,
-      parentMealId,
       updatedAt: now,
     })
-
-    if (!isLeftover) {
-      lastMainId = id
-      lastMainRecipeId = entry.recipeId
-    }
   }
 
   const plannedMeals = [...cleared, ...instantiated]
@@ -423,7 +477,8 @@ export function applyLoadWeekTemplate(
     prev.recipes,
     prev.pantry,
     prev.shoppingItems,
-    []
+    [],
+    syncOptsFromState(prev)
   )
   return { ...prev, plannedMeals, shoppingItems, dismissedAutoKeys: [] }
 }
@@ -655,7 +710,8 @@ export function applyAddShoppingItem(
     prev.recipes,
     pantry,
     shoppingItems,
-    dismissedAutoKeys
+    dismissedAutoKeys,
+    syncOptsFromState(prev)
   )
 
   return {
@@ -768,16 +824,24 @@ export function applyCompleteShopping(
 
   const addDry: string[] = []
   const addFridge: string[] = []
-  for (const item of checked) {
-    if (isLongLastingIngredient(item.name, item.category)) {
-      addDry.push(item.normalizedKey)
-    } else if (item.category !== 'household' && item.category !== 'drinks') {
-      // All bought edible foods (produce, dairy, meat, bakery, canned, frozen, pantry) appear as "Da" in Kitchen!
-      addFridge.push(item.normalizedKey)
+  if (!targetListId) {
+    for (const item of checked) {
+      if (isLongLastingIngredient(item.name, item.category)) {
+        addDry.push(item.normalizedKey)
+      } else if (item.category !== 'household' && item.category !== 'drinks') {
+        // All bought edible foods (produce, dairy, meat, bakery, canned, frozen, pantry) appear as "Da" in Kitchen!
+        addFridge.push(item.normalizedKey)
+      }
     }
   }
 
-  const pantry = updatePantryWithTimestamps(prev.pantry, { addDry, addFridge }, nowIso)
+  const pantry =
+    addDry.length > 0 || addFridge.length > 0
+      ? updatePantryWithTimestamps(prev.pantry, { addDry, addFridge }, nowIso)
+      : prev.pantry
+
+  const clearsActiveShopper =
+    !targetListId && prev.household.activeShopper?.memberName === currentMemberName
 
   return {
     ...prev,
@@ -786,7 +850,9 @@ export function applyCompleteShopping(
     shoppingItems: prev.shoppingItems.map((i) =>
       checkedIds.has(i.id) ? { ...i, deletedAt: nowIso, updatedAt: nowIso } : i
     ),
-    purchaseHistory: [...prev.purchaseHistory, ...newRecords].slice(-600),
+    purchaseHistory: targetListId
+      ? prev.purchaseHistory
+      : [...prev.purchaseHistory, ...newRecords].slice(-600),
     spendHistory: actualSpend
       ? [
           {
@@ -801,10 +867,8 @@ export function applyCompleteShopping(
       : prev.spendHistory,
     household: {
       ...prev.household,
-      activeShopper:
-        prev.household.activeShopper?.memberName === currentMemberName
-          ? null
-          : prev.household.activeShopper,
+      activeShopper: clearsActiveShopper ? null : prev.household.activeShopper,
+      ...(clearsActiveShopper ? { activeShopperUpdatedAt: nowIso } : {}),
     },
   }
 }
@@ -840,6 +904,9 @@ export function applyCancelShopping(
     return { nextState: prev, restoredCount: 0 }
   }
 
+  const clearsActiveShopper =
+    !targetListId && prev.household.activeShopper?.memberName === currentMemberName
+
   return {
     restoredCount,
     nextState: {
@@ -847,10 +914,8 @@ export function applyCancelShopping(
       shoppingItems,
       household: {
         ...prev.household,
-        activeShopper:
-          prev.household.activeShopper?.memberName === currentMemberName
-            ? null
-            : prev.household.activeShopper,
+        activeShopper: clearsActiveShopper ? null : prev.household.activeShopper,
+        ...(clearsActiveShopper ? { activeShopperUpdatedAt: nowIso } : {}),
       },
     },
   }
@@ -877,7 +942,7 @@ export function applyReceiptScanToState(
 ): AppState {
   const selected = payload.items.filter((i) => i.selected)
   const extraChecked = payload.alsoCompleteCheckedItems
-    ? prev.shoppingItems.filter((i) => !i.deletedAt && i.checked)
+    ? prev.shoppingItems.filter((i) => !i.deletedAt && i.checked && !i.listId)
     : []
 
   if (selected.length === 0 && extraChecked.length === 0 && !payload.actualSpend) {
@@ -939,7 +1004,8 @@ export function applyReceiptScanToState(
         prev.recipes,
         pantry,
         rawShopping,
-        dismissedAutoKeys
+        dismissedAutoKeys,
+        syncOptsFromState(prev)
       )
     : prev.shoppingItems
 
@@ -1035,3 +1101,57 @@ export function applyUpdateRecipeFamilyNote(
     ),
   }
 }
+
+export function createQuickRecipe(title: string, defaultServings = 4): Recipe {
+  const cleanTitle = title.trim()
+  return {
+    id: createId('custom'),
+    title: cleanTitle,
+    subtitle: 'Quick-Gericht',
+    prepMinutes: 0,
+    defaultServings: Math.max(1, Math.min(12, Math.round(defaultServings) || 4)),
+    proteinGrams: 0,
+    tier: 'normal',
+    mealTypes: ['main', 'lunch', 'dinner'],
+    tags: [],
+    ingredients: [],
+    steps: [],
+    isCustom: true,
+    favorite: false,
+  }
+}
+
+export function applyQuickPlanNewDish(
+  prev: AppState,
+  title: string,
+  target: { dayIndex: number; slot?: MealSlot; weekKey?: string },
+  actorName: string,
+  now = new Date().toISOString()
+): AppState {
+  const cleanTitle = title.trim()
+  if (!cleanTitle) return prev
+
+  const existing = prev.recipes.find(
+    (r) => !r.deletedAt && r.title.trim().toLowerCase() === cleanTitle.toLowerCase()
+  )
+  const targetRecipe = existing ?? {
+    ...createQuickRecipe(cleanTitle, prev.settings.peopleCount),
+    updatedAt: now,
+  }
+  const recipes = existing ? prev.recipes : [targetRecipe, ...prev.recipes]
+
+  return applySavePlanFromDetail(
+    { ...prev, recipes },
+    {
+      recipeId: targetRecipe.id,
+      servings: prev.settings.peopleCount,
+      dayIndex: target.dayIndex,
+      weekKey: target.weekKey,
+      slot: target.slot ?? (prev.settings.mealMode === 'single' ? 'main' : 'dinner'),
+      note: '',
+    },
+    actorName,
+    now
+  )
+}
+

@@ -11,7 +11,27 @@ export const GEMINI_MODELS = [
   'gemini-2.5-flash',
 ] as const
 
-let lastWorkingModel: string | null = null
+const STORAGE_GEMINI_MODEL_KEY = 'speisekorb_gemini_model_v1'
+
+function loadCachedGeminiModel(): string | null {
+  try {
+    const saved = localStorage.getItem(STORAGE_GEMINI_MODEL_KEY)?.trim()
+    return saved || null
+  } catch {
+    return null
+  }
+}
+
+function saveCachedGeminiModel(model: string | null): void {
+  try {
+    if (model) localStorage.setItem(STORAGE_GEMINI_MODEL_KEY, model)
+    else localStorage.removeItem(STORAGE_GEMINI_MODEL_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+let lastWorkingModel: string | null = loadCachedGeminiModel()
 
 export type GeminiPart =
   | { text: string }
@@ -66,7 +86,11 @@ function parseGeminiJson<T>(raw: string): T {
     const start = isArrayFirst ? arrStart : objStart
     const end = isArrayFirst ? cleaned.lastIndexOf(']') : cleaned.lastIndexOf('}')
     if (start !== -1 && end > start) {
-      return JSON.parse(cleaned.slice(start, end + 1)) as T
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1)) as T
+      } catch {
+        // Fall through to clean localized error
+      }
     }
     throw new Error('Antwort der KI war kein gültiges JSON.')
   }
@@ -80,15 +104,14 @@ function isInvalidApiKeyError(status: number, errStatus: string, apiMsg: string)
 }
 
 async function discoverFlashModels(cleanKey: string, alreadyTried: Set<string>): Promise<string[]> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 10_000)
   try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 10_000)
     const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
       method: 'GET',
       signal: controller.signal,
       headers: { 'x-goog-api-key': cleanKey },
     })
-    clearTimeout(timer)
     if (!res.ok) return []
 
     const json = (await res.json()) as {
@@ -109,6 +132,8 @@ async function discoverFlashModels(cleanKey: string, alreadyTried: Set<string>):
     return candidates.slice(0, 4)
   } catch {
     return []
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -140,7 +165,6 @@ async function requestGeminiModel<T>(
         }),
       }
     )
-    clearTimeout(timer)
 
     if (!res.ok) {
       let apiMsg = ''
@@ -188,12 +212,13 @@ async function requestGeminiModel<T>(
     const parsed = parseGeminiJson<T>(rawText)
     return { ok: true, data: parsed }
   } catch (err) {
-    clearTimeout(timer)
     return {
       ok: false,
       fatalAuth: false,
       error: err instanceof Error ? err.message : 'Verbindungsfehler zu Gemini.',
     }
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -220,6 +245,7 @@ export async function callGeminiJson<T>(
     const attempt = await requestGeminiModel<T>(cleanKey, model, parts, timeoutMs)
     if (attempt.ok) {
       lastWorkingModel = model
+      saveCachedGeminiModel(model)
       return { data: attempt.data, model }
     }
     if (attempt.fatalAuth) {
@@ -234,6 +260,7 @@ export async function callGeminiJson<T>(
     const attempt = await requestGeminiModel<T>(cleanKey, model, parts, timeoutMs)
     if (attempt.ok) {
       lastWorkingModel = model
+      saveCachedGeminiModel(model)
       return { data: attempt.data, model }
     }
     if (attempt.fatalAuth) {
@@ -247,6 +274,7 @@ export async function callGeminiJson<T>(
 
 export async function testGeminiApiKey(apiKey: string): Promise<{ ok: true; model: string }> {
   lastWorkingModel = null
+  saveCachedGeminiModel(null)
   const { model } = await callGeminiJson<{ ok: boolean }>(apiKey, [
     { text: 'Antworte exakt mit diesem JSON: {"ok": true}' },
   ])
@@ -311,6 +339,7 @@ export function sanitizeGeminiRecipe(
     'Frühstück',
     'Süß',
     'Mealprep',
+    'Griechisch',
   ])
   const rawTagList = Array.isArray(raw.tags) ? raw.tags.map(String) : []
   const tags = Array.from(new Set(rawTagList.filter((t) => allowedTags.has(t))))

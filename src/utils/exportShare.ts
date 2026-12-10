@@ -9,6 +9,7 @@ import type {
 } from '../types'
 import { formatAmount } from './ingredients'
 import { serializeBackup } from './migrate'
+import { getIsoWeekKey, getWeekKeyForOffset, resolveMealWeekKey } from './weekCalendar'
 
 export function resolveAisleOrder(
   supermarket: SupermarketId,
@@ -151,8 +152,12 @@ export function formatWeekPlanText(
     baseDate = new Date(),
   } = options
 
+  const currentWeekKey = getIsoWeekKey(baseDate)
+  const targetWeekKey = getWeekKeyForOffset(weekOffset, baseDate)
   const recipeMap = new Map(recipes.filter((r) => !r.deletedAt).map((r) => [r.id, r]))
-  const active = plannedMeals.filter((m) => !m.deletedAt && !m.cooked)
+  const active = plannedMeals.filter(
+    (m) => !m.deletedAt && !m.cooked && resolveMealWeekKey(m, currentWeekKey) === targetWeekKey
+  )
   if (active.length === 0) return `📅 Wochenplan (${householdName}): noch keine Gerichte geplant.`
 
   const days = getWeekCalendarDays(daysCount, weekOffset, baseDate)
@@ -166,9 +171,7 @@ export function formatWeekPlanText(
       .map((m) => {
         const r = recipeMap.get(m.recipeId)
         if (!r) return null
-        return m.isLeftover
-          ? `🍱 Reste: ${r.title}`
-          : `${r.title} (${m.servings} Pers.)`
+        return `${r.title} (${m.servings} Pers.)`
       })
       .filter(Boolean)
     if (items.length > 0) {

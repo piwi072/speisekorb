@@ -89,13 +89,12 @@ export interface PlannedMeal {
   id: string
   recipeId: string
   dayIndex: number // 0 .. days-1 (used in 'days' layout)
+  weekKey?: string // ISO week e.g. "2026-W49" (omitted defaults to current week)
   slot: MealSlot
   servings: number
   note?: string
   addedBy?: string
   cooked?: boolean
-  isLeftover?: boolean // Second-day leftover portion (ingredients already covered by parent meal)
-  parentMealId?: string
   ownedIngredientKeys?: string[] // Ingredients user already has at home for THIS meal (e.g. Reis, Nudeln)
   updatedAt: string
   deletedAt?: string
@@ -107,7 +106,6 @@ export interface WeekTemplateMeal {
   slot: MealSlot
   servings: number
   note?: string
-  isLeftover?: boolean
 }
 
 export interface WeekTemplate {
@@ -253,6 +251,7 @@ export interface PlannerSettings {
   daysCount: number // 1 .. 14
   planLayout: PlanLayout
   mealMode: MealMode
+  includeNextWeekInShopping?: boolean // Opt-in: include next ISO week's planned meals in shopping list
   budgetEnabled: boolean
   weeklyBudget: number
   budgetTier: BudgetTier
@@ -262,9 +261,12 @@ export interface PlannerSettings {
 
 export interface HouseholdInfo {
   name: string
+  nameUpdatedAt?: string
   code: string
   members: HouseholdMember[]
+  membersUpdatedAt?: string
   activeShopper: ActiveShopper | null
+  activeShopperUpdatedAt?: string
   latestPing?: HouseholdPing | null
   geminiApiKey?: string // Shared securely across this household via code-scoped Supabase RPC
   geminiApiKeyUpdatedAt?: string
@@ -295,6 +297,7 @@ export interface AppState {
   updatedAt: string
   household: HouseholdInfo
   settings: PlannerSettings
+  settingsUpdatedAt?: string
   recipes: Recipe[]
   plannedMeals: PlannedMeal[]
   weekTemplates: WeekTemplate[]
@@ -304,6 +307,7 @@ export interface AppState {
   dismissedAutoKeys: string[] // Synced & persisted! Prevents bought recipe items from reappearing
   pantry: PantryInventory
   votes: Record<string, string[]> // recipeId -> array of memberIds who want this dish this week
+  votesUpdatedAt?: Record<string, string> // Per-recipe vote timestamps so un-voting never resurrects on sync
   votesDemoCleared?: boolean // One-time migration flag ensuring preview demo likes stay cleared
   weeklyBasics: BasicBoardItem[] // Fully customizable Bring-style quick-add everyday basics!
   basicCollections: BasicCollection[]
@@ -311,4 +315,5 @@ export interface AppState {
   purchaseHistory: PurchaseRecord[]
   spendHistory: SpendRecord[]
   reminders: ReminderSetting[]
+  remindersUpdatedAt?: string
 }

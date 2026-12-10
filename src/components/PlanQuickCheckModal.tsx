@@ -1,7 +1,15 @@
 import { useMemo, useState } from 'react'
-import { Check, Minus, Plus, ShoppingBasket, Sparkles, Users, X } from 'lucide-react'
+import { CalendarDays, Check, Minus, Plus, ShoppingBasket, Sparkles, Users, X } from 'lucide-react'
+import { PLAN_DAY_NAMES } from '../data/catalog'
 import { useEscapeClose } from '../hooks/useEscapeClose'
-import type { MealMode, MealSlot, PantryInventory, Recipe, ShoppingItem } from '../types'
+import type {
+  MealMode,
+  MealSlot,
+  PantryInventory,
+  PlanLayout,
+  Recipe,
+  ShoppingItem,
+} from '../types'
 import {
   buildCanonicalKeySet,
   formatAmount,
@@ -13,11 +21,21 @@ import {
 import { ItemIcon } from './ItemIcon'
 import { ModalSheet } from './ModalSheet'
 
+const SHORT_WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
+const SLOT_OPTIONS: Array<{ id: MealSlot; label: string }> = [
+  { id: 'breakfast', label: 'Frühstück' },
+  { id: 'lunch', label: 'Mittag' },
+  { id: 'dinner', label: 'Abend' },
+]
+
 interface PlanQuickCheckModalProps {
   recipe: Recipe
   defaultServings: number
   defaultDayIndex: number
+  defaultWeekKey?: string
   defaultSlot?: MealSlot
+  planLayout?: PlanLayout
+  daysCount?: number
   mealMode: MealMode
   pantry: PantryInventory
   openShoppingItems: ShoppingItem[]
@@ -26,6 +44,7 @@ interface PlanQuickCheckModalProps {
     recipeId: string
     servings: number
     dayIndex: number
+    weekKey?: string
     slot: MealSlot
     note: string
     ownedIngredientKeys: string[]
@@ -39,7 +58,10 @@ export function PlanQuickCheckModal({
   recipe,
   defaultServings,
   defaultDayIndex,
+  defaultWeekKey,
   defaultSlot,
+  planLayout = 'flexible',
+  daysCount = 7,
   mealMode,
   pantry,
   openShoppingItems,
@@ -48,6 +70,18 @@ export function PlanQuickCheckModal({
 }: PlanQuickCheckModalProps) {
   useEscapeClose(onClose)
   const [servings, setServings] = useState(defaultServings)
+  const [dayIndex, setDayIndex] = useState(() =>
+    Math.max(0, Math.min(Math.max(1, daysCount) - 1, defaultDayIndex))
+  )
+  const [slot, setSlot] = useState<MealSlot>(
+    () =>
+      defaultSlot ??
+      (mealMode === 'single'
+        ? 'main'
+        : recipe.mealTypes.includes('breakfast') && !recipe.mealTypes.includes('dinner')
+          ? 'breakfast'
+          : 'dinner')
+  )
   const [note, setNote] = useState('')
 
   const drySet = useMemo(() => buildCanonicalKeySet(pantry.dryStapleKeys), [pantry.dryStapleKeys])
@@ -55,10 +89,13 @@ export function PlanQuickCheckModal({
   const onListSet = useMemo(
     () =>
       buildCanonicalKeySet(
-        openShoppingItems.filter((i) => !i.checked).map((i) => i.normalizedKey)
+        openShoppingItems.filter((i) => !i.checked && !i.listId).map((i) => i.normalizedKey)
       ),
     [openShoppingItems]
   )
+
+  const hasInSet = (set: Set<string>, key: string) =>
+    set.has(key) || set.has(resolveCanonicalCatalogKey(key))
 
   const { consumables, longLastingItems } = useMemo(() => {
     const cons: typeof recipe.ingredients = []
@@ -76,65 +113,65 @@ export function PlanQuickCheckModal({
   const [ownedKeys, setOwnedKeys] = useState<string[]>(() =>
     consumables
       .map((i) => normalizeKey(i.name))
-      .filter((k) => {
-        const canon = resolveCanonicalCatalogKey(k)
-        return (fridgeSet.has(k) || fridgeSet.has(canon)) && !onListSet.has(k) && !onListSet.has(canon)
-      })
+      .filter((k) => hasInSet(fridgeSet, k) && !hasInSet(onListSet, k))
   )
 
   const [buySpiceKeys, setBuySpiceKeys] = useState<string[]>(() =>
     longLastingItems
       .map((i) => normalizeKey(i.name))
-      .filter((k) => {
-        const canon = resolveCanonicalCatalogKey(k)
-        return !drySet.has(k) && !drySet.has(canon) && !onListSet.has(k) && !onListSet.has(canon)
-      })
+      .filter((k) => !hasInSet(drySet, k) && !hasInSet(onListSet, k))
   )
+
+  const ownedCanonicalSet = useMemo(() => buildCanonicalKeySet(ownedKeys), [ownedKeys])
+  const buySpiceCanonicalSet = useMemo(() => buildCanonicalKeySet(buySpiceKeys), [buySpiceKeys])
 
   const factor = servings / Math.max(1, recipe.defaultServings)
 
   const toggleOwnedConsumable = (key: string) => {
-    setOwnedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
+    const canon = resolveCanonicalCatalogKey(key)
+    setOwnedKeys((prev) =>
+      prev.some((k) => k === key || resolveCanonicalCatalogKey(k) === canon)
+        ? prev.filter((k) => k !== key && resolveCanonicalCatalogKey(k) !== canon)
+        : [...prev, key]
+    )
   }
 
   const toggleSpiceBuy = (key: string) => {
+    const canon = resolveCanonicalCatalogKey(key)
     setBuySpiceKeys((prev) =>
-      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+      prev.some((k) => k === key || resolveCanonicalCatalogKey(k) === canon)
+        ? prev.filter((k) => k !== key && resolveCanonicalCatalogKey(k) !== canon)
+        : [...prev, key]
     )
   }
 
   const newBuyCount =
     consumables.filter((i) => {
       const k = normalizeKey(i.name)
-      return !ownedKeys.includes(k) && !onListSet.has(k)
+      return !hasInSet(ownedCanonicalSet, k) && !hasInSet(onListSet, k)
     }).length +
     longLastingItems.filter((i) => {
       const k = normalizeKey(i.name)
-      return buySpiceKeys.includes(k) && !onListSet.has(k)
+      return hasInSet(buySpiceCanonicalSet, k) && !hasInSet(onListSet, k)
     }).length
 
   const handleConfirm = () => {
-    const slot: MealSlot =
-      defaultSlot ??
-      (mealMode === 'single'
-        ? 'main'
-        : recipe.mealTypes.includes('breakfast') && !recipe.mealTypes.includes('dinner')
-          ? 'breakfast'
-          : 'dinner')
+    const resolvedSlot: MealSlot = mealMode === 'single' ? 'main' : slot
 
     const learnedSpicesToAdd = longLastingItems
       .map((i) => normalizeKey(i.name))
-      .filter((k) => !buySpiceKeys.includes(k) && !onListSet.has(k))
+      .filter((k) => !hasInSet(buySpiceCanonicalSet, k) && !hasInSet(onListSet, k))
 
     const fridgeKeysToRemove = consumables
       .map((i) => normalizeKey(i.name))
-      .filter((k) => fridgeSet.has(k) && !ownedKeys.includes(k))
+      .filter((k) => hasInSet(fridgeSet, k) && !hasInSet(ownedCanonicalSet, k))
 
     onConfirm({
       recipeId: recipe.id,
       servings,
-      dayIndex: defaultDayIndex,
-      slot,
+      dayIndex,
+      weekKey: defaultWeekKey,
+      slot: resolvedSlot,
       note: note.trim(),
       ownedIngredientKeys: ownedKeys,
       learnedSpicesToAdd,
@@ -144,6 +181,8 @@ export function PlanQuickCheckModal({
     onClose()
   }
 
+  const visibleDaysCount = Math.max(1, Math.min(7, daysCount))
+
   return (
     <ModalSheet onClose={onClose} ariaLabelledBy="quick-check-title">
         <div className="modal-header">
@@ -152,7 +191,9 @@ export function PlanQuickCheckModal({
               {recipe.title}
             </h2>
             <p className="muted-note" style={{ marginTop: 2 }}>
-              Tippe ab, was schon zu Hause ist.
+              {recipe.ingredients.length === 0
+                ? 'Quick-Gericht direkt in den Plan übernehmen.'
+                : 'Tippe ab, was schon zu Hause ist.'}
             </p>
           </div>
           <button
@@ -167,29 +208,68 @@ export function PlanQuickCheckModal({
 
         <div className="modal-body">
           <div className="quick-plan-box">
-            <div className="quick-plan-row">
-              <span className="quick-plan-label">
-                <Users size={15} />
-                Portionen
-              </span>
-              <div className="stepper">
-                <button
-                  type="button"
-                  className="stepper-btn"
-                  onClick={() => setServings((s) => Math.max(1, s - 1))}
-                >
-                  <Minus size={14} />
-                </button>
-                <span className="stepper-val">{servings} Pers.</span>
-                <button
-                  type="button"
-                  className="stepper-btn"
-                  onClick={() => setServings((s) => Math.min(12, s + 1))}
-                >
-                  <Plus size={14} />
-                </button>
+            {recipe.ingredients.length > 0 && (
+              <div className="quick-plan-row">
+                <span className="quick-plan-label">
+                  <Users size={15} />
+                  Portionen
+                </span>
+                <div className="stepper">
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    aria-label="Eine Portion weniger"
+                    onClick={() => setServings((s) => Math.max(1, s - 1))}
+                  >
+                    <Minus size={14} />
+                  </button>
+                  <span className="stepper-val">{servings} Pers.</span>
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    aria-label="Eine Portion mehr"
+                    onClick={() => setServings((s) => Math.min(12, s + 1))}
+                  >
+                    <Plus size={14} />
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
+
+            {planLayout === 'days' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span className="quick-plan-label" style={{ fontSize: '0.8rem' }}>
+                  <CalendarDays size={14} />
+                  Tag: <strong>{PLAN_DAY_NAMES[dayIndex % 7]}</strong>
+                </span>
+                <div className="chip-row" style={{ marginBottom: 0 }}>
+                  {Array.from({ length: visibleDaysCount }, (_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      className={`chip ${dayIndex === idx ? 'active' : ''}`}
+                      onClick={() => setDayIndex(idx)}
+                    >
+                      {SHORT_WEEKDAYS[idx % 7]}
+                    </button>
+                  ))}
+                </div>
+                {mealMode === 'three_meals' && (
+                  <div className="chip-row" style={{ marginBottom: 0 }}>
+                    {SLOT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`chip ${slot === opt.id ? 'sage-active' : ''}`}
+                        onClick={() => setSlot(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <input
               type="text"
@@ -219,8 +299,8 @@ export function PlanQuickCheckModal({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {consumables.map((ing) => {
                   const key = normalizeKey(ing.name)
-                  const alreadyOwned = ownedKeys.includes(key)
-                  const alreadyOnList = onListSet.has(key)
+                  const alreadyOwned = hasInSet(ownedCanonicalSet, key)
+                  const alreadyOnList = hasInSet(onListSet, key)
                   const iconFallback = inferItemMeta(ing.name, ing.category).icon
 
                   return (
@@ -280,8 +360,8 @@ export function PlanQuickCheckModal({
               <div className="pantry-grid">
                 {longLastingItems.map((ing) => {
                   const key = normalizeKey(ing.name)
-                  const alreadyOnList = onListSet.has(key)
-                  const willBuy = buySpiceKeys.includes(key)
+                  const alreadyOnList = hasInSet(onListSet, key)
+                  const willBuy = hasInSet(buySpiceCanonicalSet, key)
 
                   if (alreadyOnList) {
                     return (

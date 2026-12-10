@@ -65,14 +65,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const cleanCode = (body.householdCode || '').trim().toUpperCase()
-    if (cleanCode.length < 8) {
+    if (cleanCode.length < 8 || cleanCode.length > 32) {
       return jsonResponse({ ok: false, sent: 0, total: 0, reason: 'Ungültiger Haushalts-Code.' }, 400)
-    }
-
-    // Optional short server-side delay (max 6s) for 1-phone lock-screen push tests
-    const delayMs = Math.max(0, Math.min(6000, Math.round(Number(body.delayMs) || 0)))
-    if (delayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs))
     }
 
     const admin = createClient(supabaseUrl, serviceRoleKey)
@@ -91,11 +85,35 @@ Deno.serve(async (req: Request) => {
     }
 
     const rows = subs ?? []
+    if (rows.length === 0) {
+      return jsonResponse({
+        ok: true,
+        sent: 0,
+        total: 0,
+        skippedSelf: 0,
+        removedExpired: 0,
+        deliveredHosts: [],
+        errors: [],
+      })
+    }
+
+    // Optional short server-side delay (max 5s) for 1-phone lock-screen push tests — only when subscriptions exist
+    const delayMs = Math.max(0, Math.min(5000, Math.round(Number(body.delayMs) || 0)))
+    if (delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs))
+    }
+
+    const rawUrl = typeof body.url === 'string' ? body.url.trim() : ''
+    const safeUrl =
+      rawUrl.startsWith('./') && !rawUrl.includes('://') && !rawUrl.startsWith('.//')
+        ? rawUrl.slice(0, 120)
+        : './?tab=shopping'
+
     const payloadJson = JSON.stringify({
-      title: body.title || 'Speisekorb',
-      body: body.body || 'Neues Update im Haushalt',
-      tag: body.tag || `speisekorb-${Date.now()}`,
-      url: body.url || './?tab=shopping',
+      title: String(body.title || 'Speisekorb').trim().slice(0, 120) || 'Speisekorb',
+      body: String(body.body || 'Neues Update im Haushalt').trim().slice(0, 300) || 'Neues Update im Haushalt',
+      tag: String(body.tag || `speisekorb-${Date.now()}`).trim().slice(0, 80),
+      url: safeUrl,
     })
 
     let sent = 0
@@ -103,6 +121,7 @@ Deno.serve(async (req: Request) => {
     let removedExpired = 0
     const errors: Array<{ host: string; status: number; message: string }> = []
     const deliveredHosts: string[] = []
+    const targets: typeof rows = []
 
     for (const row of rows) {
       if (!body.includeSelf) {
@@ -116,18 +135,32 @@ Deno.serve(async (req: Request) => {
           continue
         }
       }
+      targets.push(row)
+    }
 
-      const result = await sendWebPushMessage(
-        row.subscription as WebPushSubscription,
-        payloadJson,
-        {
-          publicKey: vapidPublic,
-          privateKey: vapidPrivate,
-          subject: vapidSubject,
-        },
-        { ttl: 3600, urgency: 'high' }
-      )
+    const expiredEndpoints: string[] = []
+    const results = await Promise.allSettled(
+      targets.map(async (row) => {
+        const result = await sendWebPushMessage(
+          row.subscription as WebPushSubscription,
+          payloadJson,
+          {
+            publicKey: vapidPublic,
+            privateKey: vapidPrivate,
+            subject: vapidSubject,
+          },
+          { ttl: 3600, urgency: 'high' }
+        )
+        return { row, result }
+      })
+    )
 
+    for (const outcome of results) {
+      if (outcome.status !== 'fulfilled') {
+        errors.push({ host: 'unknown', status: 0, message: 'Push-Versand fehlgeschlagen' })
+        continue
+      }
+      const { row, result } = outcome.value
       if (result.ok) {
         sent++
         deliveredHosts.push(result.host)
@@ -138,9 +171,18 @@ Deno.serve(async (req: Request) => {
           message: result.error || `HTTP ${result.status}`,
         })
         if (result.status === 404 || result.status === 410) {
-          await admin.from('push_subscriptions').delete().eq('endpoint', row.endpoint)
-          removedExpired++
+          expiredEndpoints.push(row.endpoint)
         }
+      }
+    }
+
+    if (expiredEndpoints.length > 0) {
+      const { error: delErr } = await admin
+        .from('push_subscriptions')
+        .delete()
+        .in('endpoint', expiredEndpoints)
+      if (!delErr) {
+        removedExpired = expiredEndpoints.length
       }
     }
 

@@ -15,6 +15,11 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
     const hadController = Boolean(navigator.serviceWorker.controller)
     let refreshing = false
+    let userRequestedUpdate = false
+
+    window.addEventListener('speisekorb-sw-apply-update', () => {
+      userRequestedUpdate = true
+    })
 
     navigator.serviceWorker
       .register('./sw.js', { updateViaCache: 'none' })
@@ -52,9 +57,8 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (refreshing) return
-      // On fresh app launch (or when a previous SW was just replaced), reload once to pick up new assets;
-      // avoid jarring mid-session reloads while shopping.
-      if (hadController && performance.now() < 4500) {
+      // Reload immediately when user explicitly tapped "Aktualisieren" or on fresh launch
+      if (userRequestedUpdate || (hadController && performance.now() < 4500)) {
         refreshing = true
         window.location.reload()
       }

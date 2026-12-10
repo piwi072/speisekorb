@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SUPERMARKETS } from '../data/catalog'
-import { createInitialState } from '../data/defaultState'
+import { createInitialState, createJoiningState } from '../data/defaultState'
 import type {
   AppState,
   BasicBoardItem,
@@ -8,6 +8,7 @@ import type {
   CategoryId,
   CustomShoppingList,
   LoyaltyCard,
+  MealSlot,
   PlannerSettings,
   Recipe,
   ReminderSetting,
@@ -16,9 +17,11 @@ import type {
   Unit,
 } from '../types'
 import { createId } from '../utils/id'
-import { buildSyncedShoppingList, formatAmount, normalizeKey } from '../utils/ingredients'
+import { buildSyncedShoppingList, normalizeKey } from '../utils/ingredients'
+import { restampBackupForCloud, restampRestoredSnapshot } from '../utils/merge'
 import { parseBackupJson } from '../utils/migrate'
 import {
+  hasActiveWebPushSubscription,
   sendLocalNotification,
   syncExistingWebPushSubscription,
   triggerHouseholdWebPush,
@@ -39,6 +42,7 @@ import {
   type SyncStatus,
 } from '../utils/sync'
 import { createSamplePurchaseHistory } from '../utils/tracker'
+import { getIsoWeekKey, resolveMealWeekKey } from '../utils/weekCalendar'
 import { updatePantryWithTimestamps } from './pantryHelpers'
 import {
   applyAddShoppingItem,
@@ -47,6 +51,8 @@ import {
   applyCompleteShopping,
   applyDeleteRecipe,
   applyLoadWeekTemplate,
+  applyMovePlannedMeal,
+  applyQuickPlanNewDish,
   applyReceiptScanToState,
   applyRemovePlannedMeal,
   applySavePlanFromDetail,
@@ -54,6 +60,7 @@ import {
   applyToggleMealCooked,
   applyUpdateRecipeFamilyNote,
   applyUpdateShoppingItem,
+  createQuickRecipe,
   type ReceiptScanCommitPayload,
   type SavePlanPayload,
 } from './stateActions'
@@ -68,7 +75,7 @@ export interface ToastState {
 export function useSpeisekorbStore() {
   const [state, setState] = useState<AppState>(() => {
     const urlParams = getJoinParamsFromUrl()
-    if (urlParams.sbUrl && urlParams.sbKey) {
+    if (urlParams.sbUrl && urlParams.sbKey && /^https:\/\//i.test(urlParams.sbUrl)) {
       saveLocalSupabaseConfig(urlParams.sbUrl, urlParams.sbKey)
     }
 
@@ -76,15 +83,15 @@ export function useSpeisekorbStore() {
     let base: AppState
     if (saved) {
       if (urlParams.code && urlParams.code !== saved.household.code) {
-        base = {
-          ...saved,
-          household: { ...saved.household, code: urlParams.code },
-        }
+        saveGeminiApiKey('')
+        base = createJoiningState(urlParams.code)
       } else {
         base = saved
       }
+    } else if (urlParams.code) {
+      base = createJoiningState(urlParams.code)
     } else {
-      base = createInitialState(urlParams.code)
+      base = createInitialState()
     }
 
     // Siri / iOS Kurzbefehle URL-Shortcut: ?add=Milch,2x Eier
@@ -143,7 +150,7 @@ export function useSpeisekorbStore() {
         }
       }
     }
-    return params.code ? { message: `Haushalt ${params.code} verbunden!` } : null
+    return params.code ? { message: `Haushalt ${params.code} wird verbunden…` } : null
   })
 
   const stateRef = useRef(state)
@@ -151,10 +158,19 @@ export function useSpeisekorbStore() {
   const syncClientRef = useRef<HouseholdSyncClient | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const hasRemoteHydratedRef = useRef(false)
+  const quotaWarnedRef = useRef(false)
 
   useEffect(() => {
     stateRef.current = state
-    saveLocalState(state)
+    const ok = saveLocalState(state)
+    if (!ok && !quotaWarnedRef.current) {
+      quotaWarnedRef.current = true
+      setToast({
+        message: 'Lokaler Speicher voll — bitte große Produkt- oder Kartenfotos verkleinern.',
+      })
+    } else if (ok) {
+      quotaWarnedRef.current = false
+    }
   }, [state])
 
   useEffect(() => {
@@ -166,6 +182,16 @@ export function useSpeisekorbStore() {
     return () => {
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined') return
+    const storage = navigator.storage
+    if (storage && typeof storage.persist === 'function') {
+      void storage.persist().catch(() => {
+        // Best-effort hint so mobile browsers keep PWA localStorage longer
+      })
     }
   }, [])
 
@@ -199,8 +225,8 @@ export function useSpeisekorbStore() {
       window.history.replaceState({}, '', clean.toString())
     }
     if (params.code || params.quickAdd) {
-      const t = window.setTimeout(() => setToast(null), 3200)
-      return () => window.clearTimeout(t)
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+      toastTimerRef.current = window.setTimeout(() => setToast(null), 3200)
     }
   }, [])
 
@@ -261,6 +287,9 @@ export function useSpeisekorbStore() {
         const prev = stateRef.current
         const shopper = merged.household.activeShopper
         let showedBannerToast = false
+        const shouldMirrorLocalNotif =
+          !hasActiveWebPushSubscription() &&
+          (typeof document === 'undefined' || document.visibilityState === 'hidden')
 
         if (
           shopper &&
@@ -269,16 +298,21 @@ export function useSpeisekorbStore() {
         ) {
           lastNotifiedShopperRef.current = shopper.startedAt
           const ageMs = Date.now() - new Date(shopper.startedAt).getTime()
-          if (ageMs >= 0 && ageMs < 25 * 60 * 1000) {
+          // Tolerate up to 60s of clock skew across family phones
+          if (ageMs >= -60_000 && ageMs < 25 * 60 * 1000) {
             const storeLabel = SUPERMARKETS[shopper.store]?.label ?? 'Supermarkt'
-            const openCount = merged.shoppingItems.filter((i) => !i.deletedAt && !i.checked).length
-            sendLocalNotification(
-              `🛒 ${shopper.memberName} geht zu ${storeLabel}`,
-              openCount > 0
-                ? `${openCount} Artikel offen — braucht noch jemand was?`
-                : 'Braucht noch jemand etwas? Schnell in Speisekorb ergänzen!',
-              { tag: 'speisekorb-shopper', url: './?tab=shopping' }
-            )
+            const openCount = merged.shoppingItems.filter(
+              (i) => !i.deletedAt && !i.checked && !i.listId
+            ).length
+            if (shouldMirrorLocalNotif) {
+              sendLocalNotification(
+                `🛒 ${shopper.memberName} geht zu ${storeLabel}`,
+                openCount > 0
+                  ? `${openCount} Artikel offen — braucht noch jemand was?`
+                  : 'Braucht noch jemand etwas? Schnell in Speisekorb ergänzen!',
+                { tag: 'speisekorb-shopper', url: './?tab=shopping' }
+              )
+            }
             showToast(`🛒 ${shopper.memberName} geht gerade zu ${storeLabel}!`)
             showedBannerToast = true
           }
@@ -295,11 +329,13 @@ export function useSpeisekorbStore() {
         ) {
           lastNotifiedPingRef.current = ping.id
           const ageMs = Date.now() - new Date(ping.sentAt).getTime()
-          if (ageMs >= 0 && ageMs < 25 * 60 * 1000) {
-            sendLocalNotification(`💬 ${ping.memberName}`, ping.message, {
-              tag: `speisekorb-ping-${ping.id}`,
-              url: './?tab=shopping',
-            })
+          if (ageMs >= -60_000 && ageMs < 25 * 60 * 1000) {
+            if (shouldMirrorLocalNotif) {
+              sendLocalNotification(`💬 ${ping.memberName}`, ping.message, {
+                tag: `speisekorb-ping-${ping.id}`,
+                url: './?tab=shopping',
+              })
+            }
             if (!showedBannerToast) {
               showToast(`💬 ${ping.memberName}: ${ping.message}`)
               showedBannerToast = true
@@ -368,7 +404,7 @@ export function useSpeisekorbStore() {
     const snap = undoSnapshotRef.current
     if (!snap) return
     undoSnapshotRef.current = null
-    const restored: AppState = { ...snap, updatedAt: new Date().toISOString() }
+    const restored = restampRestoredSnapshot(stateRef.current, snap, new Date().toISOString())
     stateRef.current = restored
     setState(restored)
     syncClientRef.current?.schedulePush(restored, currentMember.name, handleSyncStatus)
@@ -421,7 +457,7 @@ export function useSpeisekorbStore() {
       commit((prev) => applySavePlanFromDetail(prev, payload, currentMember.name), {
         undoable: true,
       })
-      showToast(payload.cookForTwoDays ? 'Für 2 Tage eingeplant' : 'Eingeplant', true)
+      showToast('Eingeplant', true)
     },
     [commit, currentMember.name, showToast]
   )
@@ -438,12 +474,24 @@ export function useSpeisekorbStore() {
           prev.recipes,
           prev.pantry,
           prev.shoppingItems,
-          prev.dismissedAutoKeys
+          prev.dismissedAutoKeys,
+          {
+            planLayout: prev.settings.planLayout,
+            includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+          }
         )
         return { ...prev, plannedMeals, shoppingItems }
       })
     },
     [commit]
+  )
+
+  const movePlannedMeal = useCallback(
+    (mealId: string, target: { dayIndex: number; slot?: MealSlot; weekKey?: string }) => {
+      commit((prev) => applyMovePlannedMeal(prev, mealId, target), { undoable: true })
+      showToast('Verschoben', true)
+    },
+    [commit, showToast]
   )
 
   const toggleMealCooked = useCallback(
@@ -465,47 +513,69 @@ export function useSpeisekorbStore() {
     [commit, showToast]
   )
 
-  const autoFillWeek = useCallback(() => {
-    commit((prev) => applyAutoFillWeek(prev, currentMember.name), { undoable: true })
-    showToast('Woche vorgeschlagen', true)
-  }, [commit, currentMember.name, showToast])
+  const autoFillWeek = useCallback(
+    (weekKey?: string) => {
+      commit((prev) => applyAutoFillWeek(prev, currentMember.name, undefined, weekKey), {
+        undoable: true,
+      })
+      showToast('Woche vorgeschlagen', true)
+    },
+    [commit, currentMember.name, showToast]
+  )
 
-  const clearWeek = useCallback(() => {
-    const now = new Date().toISOString()
-    commit(
-      (prev) => {
-        const plannedMeals = prev.plannedMeals.map((m) =>
-          m.deletedAt ? m : { ...m, deletedAt: now, updatedAt: now }
-        )
-        const shoppingItems = buildSyncedShoppingList(
-          plannedMeals,
-          prev.recipes,
-          prev.pantry,
-          prev.shoppingItems,
-          []
-        )
-        return { ...prev, plannedMeals, shoppingItems, dismissedAutoKeys: [] }
-      },
-      { undoable: true }
-    )
-    showToast('Wochenplan geleert', true)
-  }, [commit, showToast])
+  const clearWeek = useCallback(
+    (weekKey?: string) => {
+      const now = new Date().toISOString()
+      const currentWeekKey = getIsoWeekKey()
+      commit(
+        (prev) => {
+          const plannedMeals = prev.plannedMeals.map((m) => {
+            if (m.deletedAt) return m
+            if (
+              prev.settings.planLayout === 'days' &&
+              weekKey &&
+              resolveMealWeekKey(m, currentWeekKey) !== weekKey
+            ) {
+              return m
+            }
+            return { ...m, deletedAt: now, updatedAt: now }
+          })
+          const shoppingItems = buildSyncedShoppingList(
+            plannedMeals,
+            prev.recipes,
+            prev.pantry,
+            prev.shoppingItems,
+            [],
+            {
+              planLayout: prev.settings.planLayout,
+              includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+            }
+          )
+          return { ...prev, plannedMeals, shoppingItems, dismissedAutoKeys: [] }
+        },
+        { undoable: true }
+      )
+      showToast('Wochenplan geleert', true)
+    },
+    [commit, showToast]
+  )
 
   const saveWeekTemplate = useCallback(
-    (name: string, emoji = '📋') => {
+    (name: string, emoji = '📋', weekKey?: string) => {
       if (!name.trim()) return
-      commit((prev) => applySaveWeekTemplate(prev, name, emoji))
+      commit((prev) => applySaveWeekTemplate(prev, name, emoji, undefined, weekKey))
       showToast(`Wochenvorlage „${name.trim()}“ gespeichert!`)
     },
     [commit, showToast]
   )
 
   const loadWeekTemplate = useCallback(
-    (templateId: string) => {
+    (templateId: string, weekKey?: string) => {
       const found = (stateRef.current.weekTemplates ?? []).find((t) => t.id === templateId)
-      commit((prev) => applyLoadWeekTemplate(prev, templateId, currentMember.name), {
-        undoable: true,
-      })
+      commit(
+        (prev) => applyLoadWeekTemplate(prev, templateId, currentMember.name, undefined, weekKey),
+        { undoable: true }
+      )
       if (found) showToast(`Vorlage „${found.name}“ geladen!`, true)
     },
     [commit, currentMember.name, showToast]
@@ -530,15 +600,23 @@ export function useSpeisekorbStore() {
 
   const toggleVote = useCallback(
     (recipeId: string) => {
+      const now = new Date().toISOString()
       commit((prev) => {
         const current = prev.votes[recipeId] ?? []
         const hasVoted = current.includes(currentMember.id)
         const nextVotes = hasVoted
           ? current.filter((id) => id !== currentMember.id)
           : [...current, currentMember.id]
+        const nextVotesMap = { ...prev.votes }
+        if (nextVotes.length > 0) {
+          nextVotesMap[recipeId] = nextVotes
+        } else {
+          delete nextVotesMap[recipeId]
+        }
         return {
           ...prev,
-          votes: { ...prev.votes, [recipeId]: nextVotes },
+          votes: nextVotesMap,
+          votesUpdatedAt: { ...(prev.votesUpdatedAt ?? {}), [recipeId]: now },
         }
       })
     },
@@ -559,7 +637,7 @@ export function useSpeisekorbStore() {
   )
 
   const saveRecipe = useCallback(
-    (recipe: Recipe) => {
+    (recipe: Recipe, options?: { silent?: boolean }) => {
       const now = new Date().toISOString()
       const stamped: Recipe = { ...recipe, deletedAt: undefined, updatedAt: now }
       commit((prev) => {
@@ -572,11 +650,68 @@ export function useSpeisekorbStore() {
           recipes,
           prev.pantry,
           prev.shoppingItems,
-          prev.dismissedAutoKeys
+          prev.dismissedAutoKeys,
+          {
+            planLayout: prev.settings.planLayout,
+            includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+          }
         )
         return { ...prev, recipes, shoppingItems }
       })
-      showToast(`„${recipe.title}“ gespeichert!`)
+      if (!options?.silent) {
+        showToast(`„${recipe.title}“ gespeichert!`)
+      }
+    },
+    [commit, showToast]
+  )
+
+  const createQuickDish = useCallback(
+    (title: string): Recipe | null => {
+      const clean = title.trim()
+      if (!clean) return null
+      const existing = stateRef.current.recipes.find(
+        (r) => !r.deletedAt && r.title.trim().toLowerCase() === clean.toLowerCase()
+      )
+      if (existing) {
+        showToast(`„${existing.title}“ gibt es schon`)
+        return existing
+      }
+      const recipe = createQuickRecipe(clean, stateRef.current.settings.peopleCount)
+      saveRecipe(recipe)
+      return recipe
+    },
+    [saveRecipe, showToast]
+  )
+
+  const quickPlanNewDish = useCallback(
+    (title: string, target: { dayIndex: number; slot?: MealSlot; weekKey?: string }) => {
+      const clean = title.trim()
+      if (!clean) return
+      commit((prev) => applyQuickPlanNewDish(prev, clean, target, currentMember.name), {
+        undoable: true,
+      })
+      showToast(`„${clean}“ eingeplant`, true)
+    },
+    [commit, currentMember.name, showToast]
+  )
+
+  const markRecipeCooked = useCallback(
+    (recipeId: string) => {
+      const now = new Date().toISOString()
+      commit((prev) => ({
+        ...prev,
+        recipes: prev.recipes.map((r) =>
+          r.id === recipeId
+            ? {
+                ...r,
+                cookedCount: (r.cookedCount ?? 0) + 1,
+                lastCookedAt: now,
+                updatedAt: now,
+              }
+            : r
+        ),
+      }))
+      showToast('Guten Appetit! Als gekocht gezählt 🍽️')
     },
     [commit, showToast]
   )
@@ -591,7 +726,31 @@ export function useSpeisekorbStore() {
 
   const updateSettings = useCallback(
     (patch: Partial<PlannerSettings>) => {
-      commit((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }))
+      const now = new Date().toISOString()
+      commit((prev) => {
+        const nextSettings = { ...prev.settings, ...patch }
+        const shouldResyncShopping =
+          patch.planLayout !== undefined || patch.includeNextWeekInShopping !== undefined
+        const shoppingItems = shouldResyncShopping
+          ? buildSyncedShoppingList(
+              prev.plannedMeals,
+              prev.recipes,
+              prev.pantry,
+              prev.shoppingItems,
+              prev.dismissedAutoKeys,
+              {
+                planLayout: nextSettings.planLayout,
+                includeNextWeekInShopping: nextSettings.includeNextWeekInShopping,
+              }
+            )
+          : prev.shoppingItems
+        return {
+          ...prev,
+          settings: nextSettings,
+          settingsUpdatedAt: now,
+          shoppingItems,
+        }
+      })
     },
     [commit]
   )
@@ -608,7 +767,11 @@ export function useSpeisekorbStore() {
           prev.recipes,
           prev.pantry,
           prev.shoppingItems,
-          prev.dismissedAutoKeys
+          prev.dismissedAutoKeys,
+          {
+            planLayout: prev.settings.planLayout,
+            includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+          }
         )
         return { ...prev, plannedMeals, shoppingItems }
       })
@@ -635,7 +798,11 @@ export function useSpeisekorbStore() {
           prev.recipes,
           pantry,
           prev.shoppingItems,
-          prev.dismissedAutoKeys
+          prev.dismissedAutoKeys,
+          {
+            planLayout: prev.settings.planLayout,
+            includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+          }
         )
         return { ...prev, pantry, shoppingItems }
       })
@@ -660,7 +827,11 @@ export function useSpeisekorbStore() {
           prev.recipes,
           pantry,
           prev.shoppingItems,
-          prev.dismissedAutoKeys
+          prev.dismissedAutoKeys,
+          {
+            planLayout: prev.settings.planLayout,
+            includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+          }
         )
         return { ...prev, pantry, shoppingItems }
       })
@@ -680,7 +851,11 @@ export function useSpeisekorbStore() {
           prev.recipes,
           pantry,
           prev.shoppingItems,
-          prev.dismissedAutoKeys
+          prev.dismissedAutoKeys,
+          {
+            planLayout: prev.settings.planLayout,
+            includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+          }
         )
         return { ...prev, pantry, shoppingItems }
       })
@@ -702,7 +877,11 @@ export function useSpeisekorbStore() {
             prev.recipes,
             pantry,
             prev.shoppingItems,
-            prev.dismissedAutoKeys
+            prev.dismissedAutoKeys,
+            {
+              planLayout: prev.settings.planLayout,
+              includeNextWeekInShopping: prev.settings.includeNextWeekInShopping,
+            }
           )
           return { ...prev, pantry, shoppingItems }
         },
@@ -873,51 +1052,34 @@ export function useSpeisekorbStore() {
       let added = 0
       const now = new Date().toISOString()
       commit((prev) => {
-        const openKeys = new Set(
-          prev.shoppingItems.filter((i) => !i.deletedAt && !i.checked).map((i) => i.normalizedKey)
+        const openMainKeys = new Set(
+          prev.shoppingItems
+            .filter((i) => !i.deletedAt && !i.checked && !i.listId)
+            .map((i) => i.normalizedKey)
         )
-        const additions: ShoppingItem[] = []
-        const addedKeys: string[] = []
+        let next = prev
         for (const entry of col.items) {
           const key = normalizeKey(entry.name)
-          if (openKeys.has(key)) continue
+          if (!key || openMainKeys.has(key)) continue
+          openMainKeys.add(key)
           added++
-          addedKeys.push(key)
-          const amt = entry.amount ?? 1
-          const unit = entry.unit ?? 'Stk'
-          additions.push({
-            id: createId(`manual-${key}`),
-            name: entry.name,
-            normalizedKey: key,
-            amount: amt,
-            unit,
-            displayAmount: formatAmount(amt, unit),
-            specification: entry.specification,
-            category: entry.category,
-            store: entry.store ?? 'supermarket',
-            checked: false,
-            sourceRecipes: [],
-            sourceType: 'staple',
-            addedBy: currentMember.name,
-            isManual: true,
-            icon: entry.icon,
-            updatedAt: now,
-          })
+          next = applyAddShoppingItem(
+            next,
+            {
+              name: entry.name,
+              amount: entry.amount ?? 1,
+              unit: entry.unit ?? 'Stk',
+              category: entry.category,
+              store: entry.store ?? 'supermarket',
+              icon: entry.icon,
+              specification: entry.specification,
+              sourceType: 'staple',
+            },
+            currentMember.name,
+            now
+          ).nextState
         }
-        const removeFridge = addedKeys.filter((k) => prev.pantry.fridgeKeys.includes(k))
-        const removeDry = addedKeys.filter((k) => prev.pantry.dryStapleKeys.includes(k))
-        const pantry =
-          removeFridge.length > 0 || removeDry.length > 0
-            ? updatePantryWithTimestamps(prev.pantry, { removeFridge, removeDry }, now)
-            : prev.pantry
-        const merged = buildSyncedShoppingList(
-          prev.plannedMeals,
-          prev.recipes,
-          pantry,
-          [...additions, ...prev.shoppingItems],
-          prev.dismissedAutoKeys
-        )
-        return { ...prev, pantry, shoppingItems: merged }
+        return next
       })
       if (added > 0) showToast(`${col.name}: ${added} Artikel ergänzt`)
     },
@@ -1123,7 +1285,7 @@ export function useSpeisekorbStore() {
       const pingId = createId('ping')
       const sentAt = new Date().toISOString()
       lastNotifiedPingRef.current = pingId
-      commit((prev) => ({
+      const next = commit((prev) => ({
         ...prev,
         household: {
           ...prev.household,
@@ -1135,17 +1297,24 @@ export function useSpeisekorbStore() {
           },
         },
       }))
-      void triggerHouseholdWebPush({
-        householdCode: stateRef.current.household.code,
-        senderName: currentMember.name,
-        title: `💬 ${currentMember.name}`,
-        body: clean,
-        tag: `speisekorb-ping-${pingId}`,
-        url: './?tab=shopping',
-      })
+      const dispatchPush = () =>
+        void triggerHouseholdWebPush({
+          householdCode: next.household.code,
+          senderName: currentMember.name,
+          title: `💬 ${currentMember.name}`,
+          body: clean,
+          tag: `speisekorb-ping-${pingId}`,
+          url: './?tab=shopping',
+        })
+      const client = syncClientRef.current
+      if (client) {
+        void client.flushPushNow(next, currentMember.name, handleSyncStatus).finally(dispatchPush)
+      } else {
+        dispatchPush()
+      }
       showToast('Nachricht an die Familie gesendet!')
     },
-    [commit, currentMember.name, showToast]
+    [commit, currentMember.name, handleSyncStatus, showToast]
   )
 
   const applyReceiptScan = useCallback(
@@ -1176,10 +1345,11 @@ export function useSpeisekorbStore() {
     const isStarting = !cur.household.activeShopper
     const startedAt = new Date().toISOString()
 
-    commit((prev) => ({
+    const next = commit((prev) => ({
       ...prev,
       household: {
         ...prev.household,
+        activeShopperUpdatedAt: startedAt,
         activeShopper: prev.household.activeShopper
           ? null
           : {
@@ -1192,21 +1362,30 @@ export function useSpeisekorbStore() {
 
     if (isStarting) {
       lastNotifiedShopperRef.current = startedAt
-      const storeLabel = SUPERMARKETS[cur.settings.supermarket]?.label ?? 'Supermarkt'
-      const openCount = cur.shoppingItems.filter((i) => !i.deletedAt && !i.checked).length
-      void triggerHouseholdWebPush({
-        householdCode: cur.household.code,
-        senderName: currentMember.name,
-        title: `🛒 ${currentMember.name} geht zu ${storeLabel}`,
-        body:
-          openCount > 0
-            ? `${openCount} Artikel offen — braucht noch jemand was?`
-            : 'Braucht noch jemand was? Schnell in Speisekorb ergänzen!',
-        tag: 'speisekorb-shopper',
-        url: './?tab=shopping',
-      })
+      const storeLabel = SUPERMARKETS[next.settings.supermarket]?.label ?? 'Supermarkt'
+      const openCount = next.shoppingItems.filter(
+        (i) => !i.deletedAt && !i.checked && !i.listId
+      ).length
+      const dispatchPush = () =>
+        void triggerHouseholdWebPush({
+          householdCode: next.household.code,
+          senderName: currentMember.name,
+          title: `🛒 ${currentMember.name} geht zu ${storeLabel}`,
+          body:
+            openCount > 0
+              ? `${openCount} Artikel offen — braucht noch jemand was?`
+              : 'Braucht noch jemand was? Schnell in Speisekorb ergänzen!',
+          tag: 'speisekorb-shopper',
+          url: './?tab=shopping',
+        })
+      const client = syncClientRef.current
+      if (client) {
+        void client.flushPushNow(next, currentMember.name, handleSyncStatus).finally(dispatchPush)
+      } else {
+        dispatchPush()
+      }
     }
-  }, [commit, currentMember.name])
+  }, [commit, currentMember.name, handleSyncStatus])
 
   // --- Household, Backup & Admin Actions ---
   const selectMember = useCallback(
@@ -1221,17 +1400,23 @@ export function useSpeisekorbStore() {
 
   const updateHouseholdName = useCallback(
     (name: string) => {
-      commit((prev) => ({ ...prev, household: { ...prev.household, name } }))
+      const now = new Date().toISOString()
+      commit((prev) => ({
+        ...prev,
+        household: { ...prev.household, name, nameUpdatedAt: now },
+      }))
     },
     [commit]
   )
 
   const addMember = useCallback(
     (name: string, avatar: string) => {
+      const now = new Date().toISOString()
       commit((prev) => ({
         ...prev,
         household: {
           ...prev.household,
+          membersUpdatedAt: now,
           members: [
             ...prev.household.members,
             {
@@ -1249,10 +1434,12 @@ export function useSpeisekorbStore() {
 
   const renameMember = useCallback(
     (memberId: string, name: string) => {
+      const now = new Date().toISOString()
       commit((prev) => ({
         ...prev,
         household: {
           ...prev.household,
+          membersUpdatedAt: now,
           members: prev.household.members.map((m) => (m.id === memberId ? { ...m, name } : m)),
         },
       }))
@@ -1262,22 +1449,46 @@ export function useSpeisekorbStore() {
 
   const removeMember = useCallback(
     (memberId: string) => {
-      commit((prev) => {
-        const remaining = prev.household.members.filter((m) => m.id !== memberId)
-        if (remaining.length === 0) return prev
-        return { ...prev, household: { ...prev.household, members: remaining } }
-      })
+      const now = new Date().toISOString()
+      commit(
+        (prev) => {
+          const remaining = prev.household.members.filter((m) => m.id !== memberId)
+          if (remaining.length === 0) return prev
+          return {
+            ...prev,
+            household: { ...prev.household, members: remaining, membersUpdatedAt: now },
+          }
+        },
+        { undoable: true }
+      )
+      showToast('Mitglied entfernt', true)
     },
-    [commit]
+    [commit, showToast]
   )
 
   const joinHouseholdCode = useCallback(
     (code: string) => {
-      commit((prev) => ({ ...prev, household: { ...prev.household, code } }))
+      const cleanCode = code.trim().toUpperCase()
+      if (cleanCode.length < 8) return
+      const cur = stateRef.current
+      if (
+        cleanCode === cur.household.code &&
+        cur.updatedAt !== '' &&
+        (cur.shoppingItems.length > 0 || cur.plannedMeals.length > 0)
+      ) {
+        setSyncVersion((v) => v + 1)
+        showToast(`Haushalt ${cleanCode} wird neu synchronisiert…`)
+        return
+      }
+      // Clear local Gemini key & reset to neutral join placeholder so previous household data never overwrites target!
+      saveGeminiApiKey('')
+      const placeholder = createJoiningState(cleanCode)
+      stateRef.current = placeholder
+      setState(placeholder)
       setSyncVersion((v) => v + 1)
-      showToast(`Haushalt ${code} verbunden`)
+      showToast(`Haushalt ${cleanCode} wird verbunden…`)
     },
-    [commit, showToast]
+    [showToast]
   )
 
   const reconnectSync = useCallback(() => setSyncVersion((v) => v + 1), [])
@@ -1290,9 +1501,11 @@ export function useSpeisekorbStore() {
 
   const updateReminder = useCallback(
     (id: string, patch: Partial<ReminderSetting>) => {
+      const now = new Date().toISOString()
       commit((prev) => ({
         ...prev,
         reminders: prev.reminders.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+        remindersUpdatedAt: now,
       }))
     },
     [commit]
@@ -1300,37 +1513,81 @@ export function useSpeisekorbStore() {
 
   const addReminder = useCallback(
     (rem: ReminderSetting) => {
-      commit((prev) => ({ ...prev, reminders: [...prev.reminders, rem] }))
+      const now = new Date().toISOString()
+      commit((prev) => ({
+        ...prev,
+        reminders: [...prev.reminders, rem],
+        remindersUpdatedAt: now,
+      }))
     },
     [commit]
   )
 
   const deleteReminder = useCallback(
     (id: string) => {
-      commit((prev) => ({ ...prev, reminders: prev.reminders.filter((r) => r.id !== id) }))
+      const now = new Date().toISOString()
+      commit(
+        (prev) => ({
+          ...prev,
+          reminders: prev.reminders.filter((r) => r.id !== id),
+          remindersUpdatedAt: now,
+        }),
+        { undoable: true }
+      )
+      showToast('Erinnerung gelöscht', true)
     },
-    [commit]
+    [commit, showToast]
   )
 
   const resetTrackerHistory = useCallback(
     (loadDemo: boolean) => {
-      commit((prev) => ({
-        ...prev,
-        purchaseHistory: loadDemo ? createSamplePurchaseHistory() : [],
-      }))
-      showToast(loadDemo ? 'Beispiel-Analyse geladen' : 'Verbrauchsverlauf zurückgesetzt')
+      commit(
+        (prev) => ({
+          ...prev,
+          purchaseHistory: loadDemo ? createSamplePurchaseHistory() : [],
+        }),
+        { undoable: true }
+      )
+      showToast(loadDemo ? 'Beispiel-Analyse geladen' : 'Verbrauchsverlauf zurückgesetzt', true)
     },
     [commit, showToast]
   )
 
   const restoreFromBackup = useCallback(
     (jsonText: string) => {
-      const restored = parseBackupJson(jsonText)
-      commit(() => restored, { undoable: true })
-      setSyncVersion((v) => v + 1)
+      const parsed = parseBackupJson(jsonText)
+      const now = new Date().toISOString()
+      // Preserve active household Gemini key if backup stripped it (security hygiene) and target code matches
+      const cur = stateRef.current
+      const sameHousehold = parsed.household.code === cur.household.code
+      const restored = restampBackupForCloud(
+        {
+          ...parsed,
+          household: {
+            ...parsed.household,
+            geminiApiKey:
+              parsed.household.geminiApiKey ??
+              (sameHousehold ? cur.household.geminiApiKey : undefined),
+            geminiApiKeyUpdatedAt:
+              parsed.household.geminiApiKeyUpdatedAt ??
+              (sameHousehold ? cur.household.geminiApiKeyUpdatedAt : undefined),
+          },
+        },
+        now
+      )
+      undoSnapshotRef.current = cur
+      stateRef.current = restored
+      setState(restored)
+
+      const client = syncClientRef.current
+      if (client && sameHousehold) {
+        void client.flushPushNow(restored, currentMember.name, handleSyncStatus)
+      } else {
+        setSyncVersion((v) => v + 1)
+      }
       showToast('Backup erfolgreich wiederhergestellt!', true)
     },
-    [commit, showToast]
+    [currentMember.name, handleSyncStatus, showToast]
   )
 
   const updateHouseholdGeminiKey = useCallback(
@@ -1384,6 +1641,7 @@ export function useSpeisekorbStore() {
     handleUndo,
     savePlanFromDetail,
     changePlannedServings,
+    movePlannedMeal,
     toggleMealCooked,
     removePlannedMeal,
     autoFillWeek,
@@ -1394,6 +1652,9 @@ export function useSpeisekorbStore() {
     toggleVote,
     toggleFavorite,
     saveRecipe,
+    createQuickDish,
+    quickPlanNewDish,
+    markRecipeCooked,
     updateRecipeFamilyNote,
     deleteRecipe,
     updateSettings,

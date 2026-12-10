@@ -184,11 +184,14 @@ export function encodeEan8Bars(rawInput: string): EncodedBarcode | null {
  * long PAYBACK / Lidl / IKEA numbers stay crisp and wide on phone screens.
  */
 export function encodeCode128Bars(rawInput: string): EncodedBarcode | null {
-  const cleanValue = rawInput.replace(/\s+/g, '').trim()
-  if (!cleanValue) return null
+  const withoutSpaces = rawInput.replace(/\s+/g, '').trim()
+  if (!withoutSpaces) return null
+
+  const digitsOnly = withoutSpaces.replace(/-/g, '')
+  const isLongNumeric = /^\d{4,}$/.test(digitsOnly)
+  const cleanValue = isLongNumeric ? digitsOnly : withoutSpaces
 
   const values: number[] = []
-  const isLongNumeric = /^\d{4,}$/.test(cleanValue)
 
   if (isLongNumeric) {
     values.push(START_CODE_C)
@@ -269,4 +272,52 @@ export function formatCardNumberGroups(raw: string): string {
   if (!compact) return ''
   return compact.replace(/(.{4})(?=.)/g, '$1 ')
 }
+
+const SUPERMARKET_CARD_KEYWORDS: Record<string, Array<{ pattern: RegExp; weight: number }>> = {
+  rewe: [{ pattern: /\brewe\b/i, weight: 3 }],
+  edeka: [
+    { pattern: /\bedeka\b/i, weight: 3 },
+    { pattern: /\bpayback\b/i, weight: 2 },
+    { pattern: /\bdeutschland\s*card\b/i, weight: 1 },
+  ],
+  lidl: [{ pattern: /\blidl\b/i, weight: 3 }],
+  aldi: [{ pattern: /\baldi\b/i, weight: 3 }],
+  dm: [
+    { pattern: /\bdm\b/i, weight: 3 },
+    { pattern: /\bpayback\b/i, weight: 2 },
+  ],
+}
+
+/**
+ * Returns >0 when a loyalty card matches the currently selected supermarket
+ * (e.g., REWE Bonus at REWE, Lidl Plus at Lidl, dm/PAYBACK at dm, EDEKA/PAYBACK at EDEKA).
+ */
+export function scoreLoyaltyCardForSupermarket(
+  cardName: string,
+  supermarket?: string
+): number {
+  if (!supermarket || supermarket === 'standard' || supermarket === 'custom') return 0
+  const rules = SUPERMARKET_CARD_KEYWORDS[supermarket.toLowerCase()]
+  if (!rules) return 0
+  let best = 0
+  for (const rule of rules) {
+    if (rule.pattern.test(cardName) && rule.weight > best) {
+      best = rule.weight
+    }
+  }
+  return best
+}
+
+export function sortLoyaltyCardsForSupermarket<T extends { name: string }>(
+  cards: T[],
+  supermarket?: string
+): T[] {
+  if (!supermarket || supermarket === 'standard' || supermarket === 'custom') return cards
+  return [...cards].sort(
+    (a, b) =>
+      scoreLoyaltyCardForSupermarket(b.name, supermarket) -
+      scoreLoyaltyCardForSupermarket(a.name, supermarket)
+  )
+}
+
 

@@ -1,8 +1,10 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
 import type { AppState, TabId } from '../types'
-import { secureRandomIndex } from './id'
+import { generateHouseholdCode } from './id'
 import { mergeAppStates, mergedDiffersFromRemote } from './merge'
 import { migrateAppState } from './migrate'
+
+export { generateHouseholdCode }
 
 const STORAGE_STATE_KEY = 'speisekorb_state_v2'
 const STORAGE_MEMBER_KEY = 'speisekorb_current_member_v1'
@@ -234,6 +236,11 @@ export function saveLocalState(state: AppState): boolean {
             ? { ...i, photo: undefined }
             : i
         ),
+        loyaltyCards: (state.loyaltyCards ?? []).map((c) =>
+          c.photo && c.photo.startsWith('data:') && c.photo.length > 90_000
+            ? { ...c, photo: undefined }
+            : c
+        ),
       }
       localStorage.setItem(STORAGE_STATE_KEY, JSON.stringify(compact))
       return true
@@ -266,6 +273,17 @@ export function loadTheme(): 'light' | 'dark' {
   } catch {
     // ignore
   }
+  try {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+    ) {
+      return 'dark'
+    }
+  } catch {
+    // ignore
+  }
   return 'light'
 }
 
@@ -295,8 +313,9 @@ export function saveGeminiApiKey(key: string): void {
 }
 
 export function getSupabaseConfig(): SupabaseConfig | null {
-  const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
-  const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
+  const env = (import.meta as { env?: Record<string, string | undefined> }).env
+  const envUrl = env?.VITE_SUPABASE_URL
+  const envKey = env?.VITE_SUPABASE_ANON_KEY
   if (envUrl && envKey) {
     return { url: envUrl.trim(), anonKey: envKey.trim(), source: 'env' }
   }
@@ -323,20 +342,6 @@ export function saveLocalSupabaseConfig(url: string, anonKey: string): void {
 
 export function clearLocalSupabaseConfig(): void {
   localStorage.removeItem(STORAGE_SUPABASE_KEY)
-}
-
-/**
- * Generates a cryptographically random, memorable household secret code (e.g. KORB-8F3K9X).
- */
-export function generateHouseholdCode(): string {
-  const words = ['KORB', 'TISCH', 'HERD', 'TOPF', 'APFEL', 'BASIL', 'BROT', 'PASTA']
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  const word = words[secureRandomIndex(words.length)]
-  let suffix = ''
-  for (let i = 0; i < 6; i++) {
-    suffix += chars[secureRandomIndex(chars.length)]
-  }
-  return `${word}-${suffix}`
 }
 
 export function getJoinParamsFromUrl(): {
@@ -436,14 +441,31 @@ export function createTimedFetch(
   }
 }
 
+function isMissingRpcError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false
+  if (err.code === 'PGRST202' || err.code === '42883') return true
+  return /could not find the function|function .* does not exist/i.test(err.message ?? '')
+}
+
+function isJoinPlaceholderState(state: AppState): boolean {
+  return (
+    state.updatedAt === '' &&
+    state.shoppingItems.length === 0 &&
+    state.plannedMeals.length === 0
+  )
+}
+
 export class HouseholdSyncClient {
   private client: SupabaseClient | null = null
   private channel: RealtimeChannel | null = null
   private activeCode: string | null = null
-  private pushTimer: number | null = null
-  private reconnectTimer: number | null = null
+  private pushTimer: ReturnType<typeof setTimeout> | null = null
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectAttempt = 0
   private syncInFlight = false
+  private needsResync = false
+  private pushInFlight = false
+  private queuedPush: { state: AppState; actorName: string } | null = null
   private lastPushedTimestamp = ''
   private cleanupListeners: (() => void) | null = null
   private disposed = false
@@ -451,6 +473,11 @@ export class HouseholdSyncClient {
   private getLocalStateRef: (() => AppState) | null = null
   private onMergedUpdateRef: ((merged: AppState) => void) | null = null
   private onStatusRef: ((status: SyncStatus, error?: string, pending?: boolean) => void) | null = null
+  private readonly clientFactory?: (cfg: SupabaseConfig) => Promise<SupabaseClient>
+
+  constructor(clientFactory?: (cfg: SupabaseConfig) => Promise<SupabaseClient>) {
+    this.clientFactory = clientFactory
+  }
 
   private notifyStatus(status: SyncStatus, error?: string): void {
     this.onStatusRef?.(status, error, this.pendingPush)
@@ -458,7 +485,7 @@ export class HouseholdSyncClient {
 
   private clearReconnectTimer(): void {
     if (this.reconnectTimer !== null) {
-      window.clearTimeout(this.reconnectTimer)
+      globalThis.clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
     }
   }
@@ -471,7 +498,7 @@ export class HouseholdSyncClient {
 
     const delay = computeReconnectDelayMs(this.reconnectAttempt)
     this.reconnectAttempt = Math.min(this.reconnectAttempt + 1, 6)
-    this.reconnectTimer = window.setTimeout(() => {
+    this.reconnectTimer = globalThis.setTimeout(() => {
       this.reconnectTimer = null
       if (this.disposed) return
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
@@ -492,6 +519,10 @@ export class HouseholdSyncClient {
         if (this.disposed) return
         const ts = (msg?.payload as { updatedAt?: string } | undefined)?.updatedAt
         if (ts && ts === this.lastPushedTimestamp) return
+        if (this.syncInFlight) {
+          this.needsResync = true
+          return
+        }
         void this.syncNow()
       })
       .subscribe((status) => {
@@ -529,7 +560,7 @@ export class HouseholdSyncClient {
       const rpcRes = await client.rpc('get_household_by_code', { p_code: cleanCode })
       if (!rpcRes.error && Array.isArray(rpcRes.data)) {
         remoteRaw = rpcRes.data[0]?.data ?? null
-      } else {
+      } else if (isMissingRpcError(rpcRes.error)) {
         const fallback = await client
           .from('households')
           .select('data, updated_at')
@@ -540,6 +571,8 @@ export class HouseholdSyncClient {
         } else if (fallback.data?.data) {
           remoteRaw = fallback.data.data
         }
+      } else if (rpcRes.error) {
+        pullError = rpcRes.error.message
       }
     } catch (err) {
       pullError = err instanceof Error ? err.message : 'Verbindungsfehler'
@@ -563,8 +596,32 @@ export class HouseholdSyncClient {
     const localState = getLocalState()
 
     if (!remoteData) {
-      // First device creating this household in the cloud -> seed it immediately!
-      this.schedulePush(localState, 'Haushalt')
+      // First device creating this household in the cloud -> stamp & seed it immediately
+      const seeded = isJoinPlaceholderState(localState)
+        ? {
+            ...localState,
+            updatedAt: new Date().toISOString(),
+            household: {
+              ...localState.household,
+              name:
+                localState.household.name === 'Haushalt wird geladen…'
+                  ? 'Unser Haushalt'
+                  : localState.household.name,
+            },
+          }
+        : localState
+      if (seeded !== localState) {
+        onMergedUpdate(seeded)
+      }
+      this.schedulePush(seeded, 'Haushalt')
+      return true
+    }
+
+    // Fresh phone joining an existing household (?join=CODE or joinHouseholdCode):
+    // Adopt remote family state verbatim so demo defaults never overwrite the existing household!
+    if (isJoinPlaceholderState(localState) && !this.pendingPush) {
+      this.lastPushedTimestamp = remoteData.updatedAt
+      onMergedUpdate(remoteData)
       return true
     }
 
@@ -595,14 +652,11 @@ export class HouseholdSyncClient {
   }
 
   async syncNow(): Promise<boolean> {
-    if (
-      this.disposed ||
-      this.syncInFlight ||
-      !this.client ||
-      !this.activeCode ||
-      !this.getLocalStateRef ||
-      !this.onMergedUpdateRef
-    ) {
+    if (this.disposed || !this.client || !this.activeCode || !this.getLocalStateRef || !this.onMergedUpdateRef) {
+      return false
+    }
+    if (this.syncInFlight) {
+      this.needsResync = true
       return false
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -611,6 +665,7 @@ export class HouseholdSyncClient {
     }
 
     this.syncInFlight = true
+    this.needsResync = false
     this.clearReconnectTimer()
     try {
       const ok = await this.pullAndMerge(
@@ -628,6 +683,10 @@ export class HouseholdSyncClient {
       return ok
     } finally {
       this.syncInFlight = false
+      if (this.needsResync && !this.disposed) {
+        this.needsResync = false
+        void this.syncNow()
+      }
     }
   }
 
@@ -661,35 +720,42 @@ export class HouseholdSyncClient {
       typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'connecting'
     )
 
-    void import('@supabase/supabase-js')
-      .then(async ({ createClient }) => {
+    const resolveClient = this.clientFactory
+      ? this.clientFactory(cfg)
+      : import('@supabase/supabase-js').then(({ createClient }) =>
+          createClient(cfg.url, cfg.anonKey, {
+            auth: { persistSession: false },
+            global: { fetch: createTimedFetch(SYNC_FETCH_TIMEOUT_MS) },
+          })
+        )
+
+    void resolveClient
+      .then(async (client) => {
         if (this.disposed) return
-        const client = createClient(cfg.url, cfg.anonKey, {
-          auth: { persistSession: false },
-          global: { fetch: createTimedFetch(SYNC_FETCH_TIMEOUT_MS) },
-        })
         this.client = client
 
         // Attach wake/network listeners unconditionally so opening the app offline in a supermarket
         // automatically recovers & flushes offline check-offs the moment reception returns!
-        const handleWake = () => {
-          if (this.disposed || document.visibilityState === 'hidden') return
-          this.reconnectAttempt = 0
-          this.clearReconnectTimer()
-          void this.syncNow()
-        }
-        const handleOffline = () => {
-          if (this.disposed) return
-          this.clearReconnectTimer()
-          this.notifyStatus('offline')
-        }
-        window.addEventListener('online', handleWake)
-        window.addEventListener('offline', handleOffline)
-        document.addEventListener('visibilitychange', handleWake)
-        this.cleanupListeners = () => {
-          window.removeEventListener('online', handleWake)
-          window.removeEventListener('offline', handleOffline)
-          document.removeEventListener('visibilitychange', handleWake)
+        if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+          const handleWake = () => {
+            if (this.disposed || document.visibilityState === 'hidden') return
+            this.reconnectAttempt = 0
+            this.clearReconnectTimer()
+            void this.syncNow()
+          }
+          const handleOffline = () => {
+            if (this.disposed) return
+            this.clearReconnectTimer()
+            this.notifyStatus('offline')
+          }
+          window.addEventListener('online', handleWake)
+          window.addEventListener('offline', handleOffline)
+          document.addEventListener('visibilitychange', handleWake)
+          this.cleanupListeners = () => {
+            window.removeEventListener('online', handleWake)
+            window.removeEventListener('offline', handleOffline)
+            document.removeEventListener('visibilitychange', handleWake)
+          }
         }
 
         // Initial pull + convergence write-back (if offline right now, stays ready for reconnect)
@@ -713,6 +779,96 @@ export class HouseholdSyncClient {
       })
   }
 
+  private async runPushLoop(): Promise<boolean> {
+    if (this.pushInFlight || this.disposed) return false
+    this.pushInFlight = true
+    let lastSuccess = false
+
+    try {
+      while (this.queuedPush && !this.disposed) {
+        if (!this.client || !this.activeCode || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+          this.pendingPush = true
+          this.notifyStatus('offline')
+          this.scheduleReconnect()
+          lastSuccess = false
+          return false
+        }
+
+        const { state, actorName } = this.queuedPush
+        this.queuedPush = null
+        const code = this.activeCode
+        const client = this.client
+        const actor = actorName || 'Haushalt'
+        let pushFailed = false
+
+        try {
+          const rpcRes = await client.rpc('upsert_household_by_code', {
+            p_code: code,
+            p_data: state,
+            p_updated_at: state.updatedAt,
+            p_updated_by: actor,
+          })
+
+          pushFailed = Boolean(rpcRes.error)
+
+          // Only hit legacy direct table fallback when the hardened RPC is genuinely absent (PGRST202)
+          if (rpcRes.error && isMissingRpcError(rpcRes.error)) {
+            const legacyRes = await client.from('households').upsert(
+              {
+                code,
+                data: state,
+                updated_at: state.updatedAt,
+                updated_by: actor,
+              },
+              { onConflict: 'code' }
+            )
+            pushFailed = Boolean(legacyRes.error)
+          }
+        } catch {
+          pushFailed = true
+        }
+
+        if (this.disposed) return false
+
+        if (!pushFailed) {
+          this.reconnectAttempt = 0
+          this.clearReconnectTimer()
+          this.lastPushedTimestamp = state.updatedAt
+          this.ensureChannelSubscribed()
+          void this.channel?.send({
+            type: 'broadcast',
+            event: 'household_sync',
+            payload: { updatedAt: state.updatedAt, actor },
+          })
+          lastSuccess = true
+        } else {
+          // Keep latest state queued for backoff reconnect retry (never tight-loop in finally!)
+          if (!this.queuedPush) {
+            this.queuedPush = { state, actorName: actor }
+          }
+          this.pendingPush = true
+          this.notifyStatus('offline')
+          this.scheduleReconnect()
+          lastSuccess = false
+          return false
+        }
+      }
+
+      if (!this.disposed && this.pushTimer === null && !this.queuedPush) {
+        this.pendingPush = false
+        this.notifyStatus('synced')
+      }
+      return lastSuccess
+    } finally {
+      this.pushInFlight = false
+      if (lastSuccess && this.queuedPush && !this.disposed && this.pushTimer === null) {
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          void this.runPushLoop()
+        }
+      }
+    }
+  }
+
   schedulePush(
     state: AppState,
     actorName?: string,
@@ -722,7 +878,11 @@ export class HouseholdSyncClient {
     if (!this.activeCode) return
 
     this.pendingPush = true
-    if (this.pushTimer) window.clearTimeout(this.pushTimer)
+    this.queuedPush = { state, actorName: actorName ?? 'Haushalt' }
+    if (this.pushTimer !== null) {
+      globalThis.clearTimeout(this.pushTimer)
+      this.pushTimer = null
+    }
 
     if (!this.client || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       this.notifyStatus('offline')
@@ -730,82 +890,55 @@ export class HouseholdSyncClient {
       return
     }
 
-    const code = this.activeCode
-    const client = this.client
-
-    this.pushTimer = window.setTimeout(async () => {
-      if (this.disposed) return
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        this.pendingPush = true
-        this.notifyStatus('offline')
-        return
-      }
-
-      const actor = actorName ?? 'Haushalt'
-      let pushFailed = false
-
-      try {
-        // Primary path: hardened SECURITY DEFINER RPC
-        const rpcRes = await client.rpc('upsert_household_by_code', {
-          p_code: code,
-          p_data: state,
-          p_updated_at: state.updatedAt,
-          p_updated_by: actor,
-        })
-
-        pushFailed = Boolean(rpcRes.error)
-
-        // Legacy fallback if user has not re-run updated supabase/schema.sql yet
-        if (rpcRes.error) {
-          const legacyRes = await client.from('households').upsert(
-            {
-              code,
-              data: state,
-              updated_at: state.updatedAt,
-              updated_by: actor,
-            },
-            { onConflict: 'code' }
-          )
-          pushFailed = Boolean(legacyRes.error)
-        }
-      } catch {
-        pushFailed = true
-      }
-
-      if (this.disposed) return
-
-      if (!pushFailed) {
-        this.pendingPush = false
-        this.reconnectAttempt = 0
-        this.clearReconnectTimer()
-        this.lastPushedTimestamp = state.updatedAt
-        this.ensureChannelSubscribed()
-        void this.channel?.send({
-          type: 'broadcast',
-          event: 'household_sync',
-          payload: { updatedAt: state.updatedAt, actor },
-        })
-        this.notifyStatus('synced')
-      } else {
-        this.pendingPush = true
-        this.notifyStatus('offline')
-        this.scheduleReconnect()
-      }
+    this.pushTimer = globalThis.setTimeout(() => {
+      this.pushTimer = null
+      void this.runPushLoop()
     }, 320)
+  }
+
+  /**
+   * Immediately flushes the given state to Supabase (bypassing the 320ms debounce) —
+   * used before dispatching Web Push pings or restoring a backup so peers always read fresh data.
+   */
+  async flushPushNow(
+    state: AppState,
+    actorName?: string,
+    onStatus?: (status: SyncStatus, error?: string, pending?: boolean) => void
+  ): Promise<boolean> {
+    if (onStatus) this.onStatusRef = onStatus
+    if (!this.activeCode || this.disposed) return false
+
+    this.pendingPush = true
+    this.queuedPush = { state, actorName: actorName ?? 'Haushalt' }
+    if (this.pushTimer !== null) {
+      globalThis.clearTimeout(this.pushTimer)
+      this.pushTimer = null
+    }
+
+    if (!this.client || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      this.notifyStatus('offline')
+      this.scheduleReconnect()
+      return false
+    }
+
+    return this.runPushLoop()
   }
 
   disconnect(): void {
     this.disposed = true
     this.pendingPush = false
     this.syncInFlight = false
+    this.needsResync = false
+    this.pushInFlight = false
+    this.queuedPush = null
     this.reconnectAttempt = 0
     this.clearReconnectTimer()
     if (this.cleanupListeners) {
       this.cleanupListeners()
       this.cleanupListeners = null
     }
-    if (this.pushTimer) {
-      window.clearTimeout(this.pushTimer)
+    if (this.pushTimer !== null) {
+      globalThis.clearTimeout(this.pushTimer)
       this.pushTimer = null
     }
     if (this.channel && this.client) {

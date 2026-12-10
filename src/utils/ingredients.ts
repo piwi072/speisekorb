@@ -3,6 +3,7 @@ import type {
   CategoryId,
   CustomItemTemplate,
   PantryInventory,
+  PlanLayout,
   PlannedMeal,
   Recipe,
   ShoppingItem,
@@ -10,6 +11,7 @@ import type {
   Unit,
 } from '../types'
 import { inferUnknownItemDetails } from './smartItemMeta'
+import { getIsoWeekKey, getWeekKeyForOffset, resolveMealWeekKey } from './weekCalendar'
 
 export function normalizeKey(name: string): string {
   return name
@@ -239,7 +241,14 @@ export function formatAmount(amount?: number, unit?: Unit): string {
     val = Math.round(val * 10) / 10
   }
 
-  const formattedNum = Number.isInteger(val) ? String(val) : val.toFixed(1).replace('.', ',')
+  let formattedNum: string
+  if (Number.isInteger(val)) {
+    formattedNum = String(val)
+  } else if (u === 'kg' || u === 'l') {
+    formattedNum = String(Number(val.toFixed(2))).replace('.', ',')
+  } else {
+    formattedNum = val.toFixed(1).replace('.', ',')
+  }
   return u ? `${formattedNum} ${u}` : formattedNum
 }
 
@@ -262,23 +271,39 @@ function convertToPackBase(
   if (pack && (unit === pack.packUnit || unit === 'Pack.' || unit === 'Becher')) {
     return { baseAmount: amount * pack.size, baseUnit: pack.baseUnit }
   }
+  // Culinary spoon conversions when target ingredient has a weight/volume pack (e.g. Butter/Mehl/Parmesan/Milch in EL/TL)
+  if (pack && (unit === 'EL' || unit === 'TL')) {
+    if (pack.baseUnit === 'ml') {
+      return { baseAmount: amount * (unit === 'EL' ? 15 : 5), baseUnit: 'ml' }
+    }
+    if (pack.baseUnit === 'g') {
+      return { baseAmount: amount * (unit === 'EL' ? 15 : 5), baseUnit: 'g' }
+    }
+  }
   return { baseAmount: amount, baseUnit: unit }
 }
 
 /**
  * Smart v2.1 Shopping List Engine:
  * 1. Respects per-meal ownedIngredientKeys (e.g. "Reis hab ich für DIESES Gericht noch da" — without assuming endless Reis forever!).
- * 2. Combines ALL recipes + manual/basic items into ONE tile per ingredient.
+ * 2. Combines ALL recipes + manual/basic items into ONE tile per canonical ingredient (e.g. Karotten + Möhren).
  * 3. Never duplicates long-lasting spices (e.g. getrocknetes Basilikum / Oregano): if already on the list or needed by 3 recipes -> always 1 Stk!
  * 4. Applies German supermarket package sizes (e.g. 250 g + 125 g Butter = 375 g -> 2 Pack., ~125 g Rest!).
  * 5. Respects learned Gewürzregal (dryStapleKeys) and Kühlschrank (fridgeKeys).
  */
+export interface ShoppingSyncOptions {
+  planLayout?: PlanLayout
+  includeNextWeekInShopping?: boolean
+  referenceDate?: Date
+}
+
 export function buildSyncedShoppingList(
   plannedMeals: PlannedMeal[],
   recipes: Recipe[],
   pantry: PantryInventory,
   existingItems: ShoppingItem[],
-  dismissedAutoKeys: string[]
+  dismissedAutoKeys: string[],
+  options?: ShoppingSyncOptions
 ): ShoppingItem[] {
   const drySet = buildCanonicalKeySet(pantry.dryStapleKeys)
   const fridgeSet = buildCanonicalKeySet(pantry.fridgeKeys)
@@ -286,14 +311,23 @@ export function buildSyncedShoppingList(
   const recipeMap = new Map(recipes.filter((r) => !r.deletedAt).map((r) => [r.id, r]))
   const nowIso = new Date().toISOString()
 
+  const filterByCalendarWeek = options?.planLayout === 'days'
+  const refDate = options?.referenceDate ?? new Date()
+  const currentWeekKey = filterByCalendarWeek ? getIsoWeekKey(refDate) : ''
+  const nextWeekKey =
+    filterByCalendarWeek && options?.includeNextWeekInShopping
+      ? getWeekKeyForOffset(1, refDate)
+      : ''
+
   const tombstones = existingItems.filter((i) => Boolean(i.deletedAt))
   const customListItems = existingItems.filter((i) => !i.deletedAt && Boolean(i.listId))
   const liveExisting = existingItems.filter((i) => !i.deletedAt && !i.listId)
-  const existingByKey = new Map<string, ShoppingItem>()
+  const existingByCanonical = new Map<string, ShoppingItem>()
   for (const item of liveExisting) {
-    const prev = existingByKey.get(item.normalizedKey)
+    const cKey = resolveCanonicalCatalogKey(item.normalizedKey)
+    const prev = existingByCanonical.get(cKey)
     if (!prev || (prev.checked && !item.checked)) {
-      existingByKey.set(item.normalizedKey, item)
+      existingByCanonical.set(cKey, item)
     }
   }
 
@@ -316,7 +350,13 @@ export function buildSyncedShoppingList(
   >()
 
   for (const meal of plannedMeals) {
-    if (meal.deletedAt || meal.cooked || meal.isLeftover) continue
+    if (meal.deletedAt || meal.cooked) continue
+    if (filterByCalendarWeek) {
+      const mealWeek = resolveMealWeekKey(meal, currentWeekKey)
+      if (mealWeek !== currentWeekKey && (!nextWeekKey || mealWeek !== nextWeekKey)) {
+        continue
+      }
+    }
     const recipe = recipeMap.get(meal.recipeId)
     if (!recipe) continue
     const mealOwnedSet = buildCanonicalKeySet(meal.ownedIngredientKeys ?? [])
@@ -337,7 +377,7 @@ export function buildSyncedShoppingList(
       const scaledAmount = ing.amount * factor
       const converted = convertToPackBase(scaledAmount, ing.unit, meta.catalog?.pack)
 
-      const existing = recipeNeed.get(key)
+      const existing = recipeNeed.get(canonicalKey)
       if (existing && existing.baseUnit === converted.baseUnit) {
         existing.baseAmount += converted.baseAmount
         existing.sourceRecipes.add(recipe.title)
@@ -345,9 +385,9 @@ export function buildSyncedShoppingList(
       } else if (!existing) {
         const notes = new Set<string>()
         if (ing.note) notes.add(ing.note)
-        recipeNeed.set(key, {
+        recipeNeed.set(canonicalKey, {
           name: isExactCatalogMatch(ing.name, meta.catalog) && meta.catalog ? meta.catalog.name : ing.name,
-          normalizedKey: key,
+          normalizedKey: canonicalKey,
           baseAmount: converted.baseAmount,
           baseUnit: converted.baseUnit,
           category: ing.category || meta.category,
@@ -359,30 +399,39 @@ export function buildSyncedShoppingList(
           notes,
         })
       } else {
+        // Handle mixed spoon vs weight/volume units even without a pack spec (e.g. 200 g + 2 EL)
+        const spoonToG = (u: Unit, amt: number) => (u === 'EL' ? amt * 15 : u === 'TL' ? amt * 5 : null)
+        if ((existing.baseUnit === 'g' || existing.baseUnit === 'ml') && (converted.baseUnit === 'EL' || converted.baseUnit === 'TL')) {
+          existing.baseAmount += spoonToG(converted.baseUnit, converted.baseAmount) ?? 0
+        } else if ((converted.baseUnit === 'g' || converted.baseUnit === 'ml') && (existing.baseUnit === 'EL' || existing.baseUnit === 'TL')) {
+          existing.baseAmount = (spoonToG(existing.baseUnit, existing.baseAmount) ?? 0) + converted.baseAmount
+          existing.baseUnit = converted.baseUnit
+        }
         existing.sourceRecipes.add(recipe.title)
+        if (ing.note) existing.notes.add(ing.note)
       }
     }
   }
 
-  const resultByKey = new Map<string, ShoppingItem>()
+  const resultByCanonical = new Map<string, ShoppingItem>()
 
   // 2. Keep all manual / staple items first (never let an older checked item overwrite an open item!)
   for (const item of liveExisting) {
     if (item.isManual) {
-      const prev = resultByKey.get(item.normalizedKey)
+      const cKey = resolveCanonicalCatalogKey(item.normalizedKey)
+      const prev = resultByCanonical.get(cKey)
       if (!prev || (prev.checked && !item.checked)) {
-        resultByKey.set(item.normalizedKey, { ...item })
+        resultByCanonical.set(cKey, { ...item })
       }
     }
   }
 
   // 3. Merge recipe requirements (combining with any existing manual/staple item!)
-  for (const [key, need] of recipeNeed.entries()) {
-    const canonicalKey = resolveCanonicalCatalogKey(key)
-    const manualItem = resultByKey.get(key)
-    const prevAuto = existingByKey.get(key)
+  for (const [canonicalKey, need] of recipeNeed.entries()) {
+    const manualItem = resultByCanonical.get(canonicalKey)
+    const prevAuto = existingByCanonical.get(canonicalKey)
 
-    if (!manualItem && (dismissedSet.has(key) || dismissedSet.has(canonicalKey))) {
+    if (!manualItem && dismissedSet.has(canonicalKey)) {
       continue
     }
 
@@ -391,7 +440,7 @@ export function buildSyncedShoppingList(
     if (need.longLasting) {
       const recipeList = Array.from(need.sourceRecipes)
       if (manualItem) {
-        resultByKey.set(key, {
+        resultByCanonical.set(canonicalKey, {
           ...manualItem,
           amount: manualItem.amount ?? 1,
           unit: manualItem.unit ?? 'Stk',
@@ -400,10 +449,10 @@ export function buildSyncedShoppingList(
           sourceRecipes: recipeList,
         })
       } else {
-        resultByKey.set(key, {
-          id: prevAuto?.id ?? `auto-${key}`,
+        resultByCanonical.set(canonicalKey, {
+          id: prevAuto?.id ?? `auto-${canonicalKey}`,
           name: need.name,
-          normalizedKey: key,
+          normalizedKey: prevAuto?.normalizedKey ?? canonicalKey,
           amount: 1,
           unit: need.catalog?.defaultUnit ?? 'Stk',
           displayAmount: formatAmount(1, need.catalog?.defaultUnit ?? 'Stk'),
@@ -430,7 +479,7 @@ export function buildSyncedShoppingList(
     let fridgeReduced = false
 
     // If the item is currently in the Kühlschrank (e.g. Butter ist da!) and NOT manually requested:
-    if ((fridgeSet.has(key) || fridgeSet.has(canonicalKey)) && !manualItem) {
+    if (fridgeSet.has(canonicalKey) && !manualItem) {
       if (pack?.pantryCoversUpTo && need.baseUnit === pack.baseUnit) {
         if (effectiveBaseNeeded <= pack.pantryCoversUpTo) {
           continue
@@ -446,13 +495,16 @@ export function buildSyncedShoppingList(
     let includesStaple = false
     if (manualItem && !manualItem.checked) {
       includesStaple = true
-      if (pack && need.baseUnit === pack.baseUnit && manualItem.amount && manualItem.unit) {
+      if (manualItem.amount && manualItem.unit) {
         const manualConverted = convertToPackBase(manualItem.amount, manualItem.unit, pack)
-        if (manualConverted.baseUnit === pack.baseUnit) {
+        if (pack && need.baseUnit === pack.baseUnit && manualConverted.baseUnit === pack.baseUnit) {
           const recipePacks = Math.ceil(effectiveBaseNeeded / pack.size)
           const recipeSurplus = recipePacks * pack.size - effectiveBaseNeeded
           const extraNeededForStaple = Math.max(0, manualConverted.baseAmount - recipeSurplus)
           totalBase = effectiveBaseNeeded + extraNeededForStaple
+        } else if (manualConverted.baseUnit === need.baseUnit) {
+          // Non-pack items (e.g. manual 4 Stk Paprika + recipe 2 Stk Paprika -> 6 Stk, never shrink!)
+          totalBase = effectiveBaseNeeded + manualConverted.baseAmount
         }
       }
     }
@@ -500,7 +552,7 @@ export function buildSyncedShoppingList(
     const recipeList = Array.from(need.sourceRecipes)
 
     if (manualItem) {
-      resultByKey.set(key, {
+      resultByCanonical.set(canonicalKey, {
         ...manualItem,
         amount: finalAmount,
         unit: finalUnit,
@@ -509,10 +561,17 @@ export function buildSyncedShoppingList(
         sourceRecipes: recipeList,
       })
     } else {
-      resultByKey.set(key, {
-        id: prevAuto?.id ?? `auto-${key}`,
+      // If a newly planned meal increased the needed quantity beyond what was already checked off, reopen!
+      const prevWasChecked = Boolean(prevAuto?.checked)
+      const prevAmount = prevAuto?.amount ?? 0
+      const needIncreasedWhileChecked =
+        prevWasChecked && prevAuto?.unit === finalUnit && finalAmount > prevAmount
+      const nextChecked = needIncreasedWhileChecked ? false : prevWasChecked
+
+      resultByCanonical.set(canonicalKey, {
+        id: prevAuto?.id ?? `auto-${canonicalKey}`,
         name: need.name,
-        normalizedKey: key,
+        normalizedKey: prevAuto?.normalizedKey ?? canonicalKey,
         amount: finalAmount,
         unit: finalUnit,
         displayAmount,
@@ -523,18 +582,18 @@ export function buildSyncedShoppingList(
         photo: prevAuto?.photo,
         category: prevAuto?.category ?? need.category,
         store: prevAuto?.store ?? need.store,
-        checked: prevAuto?.checked ?? false,
-        checkedAt: prevAuto?.checkedAt,
+        checked: nextChecked,
+        checkedAt: nextChecked ? prevAuto?.checkedAt : undefined,
         sourceRecipes: recipeList,
         sourceType: 'recipe',
         isManual: false,
         icon: prevAuto?.icon ?? need.icon,
-        updatedAt: prevAuto?.updatedAt ?? nowIso,
+        updatedAt: needIncreasedWhileChecked ? nowIso : (prevAuto?.updatedAt ?? nowIso),
       })
     }
   }
 
-  return [...Array.from(resultByKey.values()), ...customListItems, ...tombstones]
+  return [...Array.from(resultByCanonical.values()), ...customListItems, ...tombstones]
 }
 
 export interface ShoppingItemMetaLine {

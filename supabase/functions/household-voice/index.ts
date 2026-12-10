@@ -11,7 +11,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-household-code',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 }
 
@@ -28,7 +28,8 @@ interface StoredShoppingItem {
   icon: string
   checked: boolean
   sourceType: string
-  sourceLabels: string[]
+  sourceRecipes: string[]
+  isManual: boolean
   addedBy?: string
   listId?: string
   updatedAt?: string
@@ -37,6 +38,13 @@ interface StoredShoppingItem {
 
 interface HouseholdStatePayload {
   shoppingItems?: StoredShoppingItem[]
+  dismissedAutoKeys?: string[]
+  pantry?: {
+    dryStapleKeys?: string[]
+    fridgeKeys?: string[]
+    itemTimestamps?: Record<string, string>
+    updatedAt?: string
+  }
   updatedAt?: string
   [key: string]: unknown
 }
@@ -73,7 +81,13 @@ function normalizeKey(input: string): string {
 
 function inferCategoryAndIcon(name: string): { category: string; store: string; icon: string } {
   const n = name.toLowerCase()
-  if (/milch|butter|käse|joghurt|quark|sahne|eier?|feta|frischkäse|mozzarella/.test(n)) {
+  if (/küchenrolle|küchentüch|serviett|backpapier|alufolie|frischhaltefolie/.test(n)) {
+    return { category: 'household', store: 'supermarket', icon: '🧻' }
+  }
+  if (/klopapier|toilettenpapier|spülmittel|waschmittel|zahnpasta|shampoo|duschgel|seife|müllbeutel|windel|taschentücher|\bdeo\b|sprühdeo/.test(n)) {
+    return { category: 'household', store: 'drogerie', icon: '🧴' }
+  }
+  if (/milch|butter|käse|joghurt|quark|skyr|sahne|eier?|feta|frischkäse|mozzarella/.test(n)) {
     return { category: 'dairy', store: 'supermarket', icon: '🧀' }
   }
   if (/brot|brötchen|baguette|toast|fladenbrot|croissant/.test(n)) {
@@ -87,9 +101,6 @@ function inferCategoryAndIcon(name: string): { category: string; store: string; 
   }
   if (/wasser|saft|cola|bier|wein|sprudel|limo|tee/.test(n)) {
     return { category: 'drinks', store: 'supermarket', icon: '🧃' }
-  }
-  if (/klopapier|toilettenpapier|küchenrolle|spülmittel|waschmittel|zahnpasta|shampoo|duschgel|seife|müllbeutel|windel|taschentücher/.test(n)) {
-    return { category: 'household', store: 'drogerie', icon: '🧴' }
   }
   if (/tiefkühl|tk-|pommes|eis\b/.test(n)) {
     return { category: 'frozen', store: 'supermarket', icon: '❄️' }
@@ -229,23 +240,25 @@ Deno.serve(async (req: Request) => {
     return new Response('ok', { headers: corsHeaders })
   }
 
+  let format = 'json'
   try {
+    const url = new URL(req.url)
+    format = (url.searchParams.get('format') || 'json').toLowerCase()
+
     const supabaseUrl = Deno.env.get('SUPABASE_URL')
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
     if (!supabaseUrl || !serviceRoleKey) {
       return respond(
         { ok: false, reason: 'Supabase Konfiguration fehlt.' },
         'Speisekorb Server-Konfiguration fehlt.',
-        'json',
+        format,
         500
       )
     }
 
-    const url = new URL(req.url)
-    let code = url.searchParams.get('code') || ''
+    let code = req.headers.get('x-household-code') || url.searchParams.get('code') || ''
     let action = (url.searchParams.get('action') || '').toLowerCase()
     let text = url.searchParams.get('text') || url.searchParams.get('item') || ''
-    let format = (url.searchParams.get('format') || 'json').toLowerCase()
     let actor = url.searchParams.get('actor') || 'Sprachassistent'
 
     if (req.method === 'POST') {
@@ -340,10 +353,12 @@ Deno.serve(async (req: Request) => {
 
       const now = new Date().toISOString()
       const addedNames: string[] = []
+      const addedKeys = new Set<string>()
 
       for (const entry of entries) {
         const key = normalizeKey(entry.name)
         if (!key) continue
+        addedKeys.add(key)
         const existingIdx = items.findIndex(
           (i) => i.normalizedKey === key && !i.listId && !i.deletedAt
         )
@@ -355,28 +370,33 @@ Deno.serve(async (req: Request) => {
             : ex.unit === entry.unit
               ? (Number(ex.amount) || 0) + entry.amount
               : ex.amount
+          const nextUnit = ex.checked ? entry.unit : ex.unit
           items[existingIdx] = {
             ...ex,
             checked: false,
+            isManual: true,
+            sourceRecipes: Array.isArray(ex.sourceRecipes) ? ex.sourceRecipes : [],
             amount: nextAmount,
-            unit: ex.checked ? entry.unit : ex.unit,
-            displayAmount: undefined,
+            unit: nextUnit,
+            displayAmount: `${nextAmount} ${nextUnit}`,
             updatedAt: now,
           }
         } else {
           const meta = inferCategoryAndIcon(entry.name)
           items.push({
-            id: `voice-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            id: `voice-${crypto.randomUUID()}`,
             name: entry.name,
             normalizedKey: key,
             amount: entry.amount,
             unit: entry.unit,
+            displayAmount: `${entry.amount} ${entry.unit}`,
             category: meta.category,
             store: meta.store,
             icon: meta.icon,
             checked: false,
             sourceType: 'manual',
-            sourceLabels: [actor],
+            sourceRecipes: [],
+            isManual: true,
             addedBy: actor,
             updatedAt: now,
           })
@@ -384,9 +404,30 @@ Deno.serve(async (req: Request) => {
         addedNames.push(entry.name)
       }
 
+      const nextDismissed = Array.isArray(state.dismissedAutoKeys)
+        ? state.dismissedAutoKeys.filter((k) => !addedKeys.has(k))
+        : []
+
+      const prevPantry = state.pantry
+      const nextPantry = prevPantry
+        ? {
+            ...prevPantry,
+            fridgeKeys: Array.isArray(prevPantry.fridgeKeys)
+              ? prevPantry.fridgeKeys.filter((k) => !addedKeys.has(k))
+              : [],
+            itemTimestamps: {
+              ...(prevPantry.itemTimestamps ?? {}),
+              ...Object.fromEntries(Array.from(addedKeys).map((k) => [`fridge:${k}`, now])),
+            },
+            updatedAt: now,
+          }
+        : undefined
+
       const nextState: HouseholdStatePayload = {
         ...state,
         shoppingItems: items,
+        dismissedAutoKeys: nextDismissed,
+        ...(nextPantry ? { pantry: nextPantry } : {}),
         updatedAt: now,
       }
 
@@ -451,6 +492,6 @@ Deno.serve(async (req: Request) => {
     )
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unbekannter Fehler'
-    return respond({ ok: false, reason: message }, 'Es ist ein Fehler aufgetreten.', 'json', 500)
+    return respond({ ok: false, reason: message }, 'Es ist ein Fehler aufgetreten.', format, 500)
   }
 })

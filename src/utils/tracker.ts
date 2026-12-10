@@ -1,5 +1,10 @@
 import type { BasicBoardItem, PantryInventory, PurchaseRecord, ShoppingItem } from '../types'
-import { normalizeKey } from './ingredients'
+import {
+  buildCanonicalKeySet,
+  getCatalogItemByNormKey,
+  normalizeKey,
+  resolveCanonicalCatalogKey,
+} from './ingredients'
 
 export interface ConsumptionInsight {
   normalizedKey: string
@@ -19,6 +24,24 @@ export interface ConsumptionInsight {
 
 const MS_PER_DAY = 1000 * 60 * 60 * 24
 
+function normalizePurchaseCount(rec: PurchaseRecord): number {
+  const qty = Number(rec.quantity) || 1
+  // Never sum raw gram/ml weights (e.g. 500 g Tomaten -> 500×/Woche) as purchase counts!
+  if (rec.unit === 'g' || rec.unit === 'ml') {
+    const canonical = resolveCanonicalCatalogKey(rec.normalizedKey)
+    const pack = getCatalogItemByNormKey(canonical)?.pack
+    if (pack && pack.baseUnit === rec.unit && pack.size > 0) {
+      return Math.max(1, Math.round((qty / pack.size) * 10) / 10)
+    }
+    return 1
+  }
+  // Multi-piece everyday packs like "6 Stk Brötchen" or "5 Stk Bananen" represent 1 shopping purchase, not 6 trips
+  if (rec.unit === 'Stk' && qty >= 4) {
+    return 1
+  }
+  return Math.max(1, Math.min(10, qty))
+}
+
 /**
  * Computes weekly consumption insights, explicitly isolating everyday basics
  * (Frühstück, Abendbrot, Haushalt — sourceType === 'staple') from one-off recipe buys!
@@ -34,9 +57,11 @@ export function computeConsumptionInsights(
 
   const byKey = new Map<string, PurchaseRecord[]>()
   for (const rec of filtered) {
-    const list = byKey.get(rec.normalizedKey) ?? []
+    const cKey = resolveCanonicalCatalogKey(rec.normalizedKey)
+    if (!cKey) continue
+    const list = byKey.get(cKey) ?? []
     list.push(rec)
-    byKey.set(rec.normalizedKey, list)
+    byKey.set(cKey, list)
   }
 
   const insights: ConsumptionInsight[] = []
@@ -50,6 +75,7 @@ export function computeConsumptionInsights(
     const latest = sorted[sorted.length - 1]
     const firstTime = new Date(sorted[0].purchasedAt).getTime()
     const lastTime = new Date(latest.purchasedAt).getTime()
+    if (!Number.isFinite(firstTime) || !Number.isFinite(lastTime)) continue
 
     let totalGapDays = 0
     let gapCount = 0
@@ -65,7 +91,7 @@ export function computeConsumptionInsights(
     }
 
     const spanDays = Math.max(7, (now.getTime() - firstTime) / MS_PER_DAY)
-    const totalUnits = sorted.reduce((acc, r) => acc + Math.max(1, r.quantity || 1), 0)
+    const totalUnits = sorted.reduce((acc, r) => acc + normalizePurchaseCount(r), 0)
     const perWeek = Math.round((totalUnits / (spanDays / 7)) * 10) / 10
 
     const avgIntervalDays =
@@ -111,9 +137,11 @@ export function getSmartRestockSuggestions(
   currentShoppingItems: ShoppingItem[],
   pantry: PantryInventory
 ): ConsumptionInsight[] {
-  const liveItems = currentShoppingItems.filter((i) => !i.deletedAt && !i.checked)
-  const activeByKey = new Map(liveItems.map((i) => [i.normalizedKey, i]))
-  const pantrySet = new Set([...pantry.dryStapleKeys, ...pantry.fridgeKeys])
+  const liveItems = currentShoppingItems.filter((i) => !i.deletedAt && !i.checked && !i.listId)
+  const activeByKey = new Map(
+    liveItems.map((i) => [resolveCanonicalCatalogKey(i.normalizedKey), i])
+  )
+  const pantrySet = buildCanonicalKeySet([...pantry.dryStapleKeys, ...pantry.fridgeKeys])
 
   return computeConsumptionInsights(history, { onlyStaples: true })
     .filter((insight) => {
@@ -224,30 +252,33 @@ export function getRecentlyBoughtItems(
 ): RecentBoughtItem[] {
   const { maxAgeDays = 7, cartMaxAgeDays = 2, now = new Date() } = options
   const nowMs = now.getTime()
-  const fridgeSet = new Set(pantry?.fridgeKeys ?? [])
-  const drySet = new Set(pantry?.dryStapleKeys ?? [])
+  const fridgeSet = buildCanonicalKeySet(pantry?.fridgeKeys ?? [])
+  const drySet = buildCanonicalKeySet(pantry?.dryStapleKeys ?? [])
   const tsMap = pantry?.itemTimestamps ?? {}
 
-  const openListKeys = new Set(
-    currentShoppingItems.filter((i) => !i.deletedAt && !i.checked).map((i) => i.normalizedKey)
+  const openListKeys = buildCanonicalKeySet(
+    currentShoppingItems
+      .filter((i) => !i.deletedAt && !i.checked && !i.listId)
+      .map((i) => i.normalizedKey)
   )
 
   const byKey = new Map<string, RecentBoughtItem>()
 
   const upsert = (candidate: RecentBoughtItem) => {
-    const existing = byKey.get(candidate.normalizedKey)
+    const cKey = resolveCanonicalCatalogKey(candidate.normalizedKey)
+    const existing = byKey.get(cKey)
     if (
       !existing ||
       candidate.purchasedAt > existing.purchasedAt ||
       (candidate.purchasedAt === existing.purchasedAt && candidate.source === 'cart')
     ) {
-      byKey.set(candidate.normalizedKey, candidate)
+      byKey.set(cKey, candidate)
     }
   }
 
   // 1. Freshly checked-off edible items currently in cart ("Im Wagen")
   for (const item of currentShoppingItems) {
-    if (item.deletedAt || !item.checked) continue
+    if (item.deletedAt || !item.checked || item.listId) continue
     if (NON_KITCHEN_CATEGORIES.has(item.category)) continue
     const tsIso = item.checkedAt ?? item.updatedAt
     const tsMs = new Date(tsIso).getTime()
@@ -270,7 +301,8 @@ export function getRecentlyBoughtItems(
   // 2. Recent purchases from completed trips & scanned Kassenbons
   for (const rec of history) {
     if (NON_KITCHEN_CATEGORIES.has(rec.category)) continue
-    if (openListKeys.has(rec.normalizedKey)) continue
+    const cKey = resolveCanonicalCatalogKey(rec.normalizedKey)
+    if (openListKeys.has(rec.normalizedKey) || openListKeys.has(cKey)) continue
 
     const tsMs = new Date(rec.purchasedAt).getTime()
     if (!Number.isFinite(tsMs)) continue
@@ -278,19 +310,26 @@ export function getRecentlyBoughtItems(
     if (daysAgo > maxAgeDays) continue
 
     // If the user explicitly consumed or removed this item from Kitchen AFTER buying it, respect that!
-    const inPantry = fridgeSet.has(rec.normalizedKey) || drySet.has(rec.normalizedKey)
+    const inPantry =
+      fridgeSet.has(rec.normalizedKey) ||
+      fridgeSet.has(cKey) ||
+      drySet.has(rec.normalizedKey) ||
+      drySet.has(cKey)
     if (!inPantry) {
-      const fridgeTs = tsMap[`fridge:${rec.normalizedKey}`]
-      const dryTs = tsMap[`dry:${rec.normalizedKey}`]
-      const latestPantryAction =
-        fridgeTs && dryTs ? (fridgeTs > dryTs ? fridgeTs : dryTs) : (fridgeTs ?? dryTs)
+      const tsCandidates = [
+        tsMap[`fridge:${rec.normalizedKey}`],
+        tsMap[`fridge:${cKey}`],
+        tsMap[`dry:${rec.normalizedKey}`],
+        tsMap[`dry:${cKey}`],
+      ].filter((t): t is string => Boolean(t))
+      const latestPantryAction = tsCandidates.sort().pop()
       if (latestPantryAction && latestPantryAction > rec.purchasedAt) {
         continue
       }
     }
 
     upsert({
-      normalizedKey: rec.normalizedKey,
+      normalizedKey: cKey,
       itemName: rec.itemName,
       category: rec.category,
       icon: rec.icon,
@@ -353,6 +392,9 @@ export function getWeeklyBasicsRecommendations(
   const timestamps = stapleHistory
     .map((r) => new Date(r.purchasedAt).getTime())
     .filter((t) => Number.isFinite(t))
+  if (timestamps.length === 0) {
+    return { toAdd: [], toRemove: [], hasEnoughHistory: false, trackedWeeks: 0 }
+  }
   const earliest = Math.min(...timestamps)
   const spanDays = Math.max(1, (now.getTime() - earliest) / MS_PER_DAY)
   const trackedWeeks = Math.max(1, Math.round(spanDays / 7))
@@ -363,7 +405,7 @@ export function getWeeklyBasicsRecommendations(
   const insightByKey = new Map(insights.map((i) => [i.normalizedKey, i]))
 
   const liveBasics = weeklyBasics.filter((b) => !b.deletedAt)
-  const basicKeys = new Set(liveBasics.map((b) => normalizeKey(b.name)))
+  const basicKeys = buildCanonicalKeySet(liveBasics.map((b) => normalizeKey(b.name)))
 
   // 1. Frequently bought everyday staples (every 1–2 weeks) missing from Wochen-Basics
   const toAdd: BasicAddSuggestion[] = insights
@@ -378,7 +420,7 @@ export function getWeeklyBasicsRecommendations(
     .slice(0, 6)
     .map((ins) => {
       const latestRec = stapleHistory
-        .filter((r) => r.normalizedKey === ins.normalizedKey)
+        .filter((r) => resolveCanonicalCatalogKey(r.normalizedKey) === ins.normalizedKey)
         .sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt))[0]
       return {
         normalizedKey: ins.normalizedKey,
@@ -397,11 +439,12 @@ export function getWeeklyBasicsRecommendations(
   if (hasEnoughHistory) {
     const countByKey = new Map<string, number>()
     for (const rec of stapleHistory) {
-      countByKey.set(rec.normalizedKey, (countByKey.get(rec.normalizedKey) ?? 0) + 1)
+      const cKey = resolveCanonicalCatalogKey(rec.normalizedKey)
+      countByKey.set(cKey, (countByKey.get(cKey) ?? 0) + 1)
     }
 
     for (const basic of liveBasics) {
-      const key = normalizeKey(basic.name)
+      const key = resolveCanonicalCatalogKey(normalizeKey(basic.name))
       const ins = insightByKey.get(key)
       const rawCount = countByKey.get(key) ?? 0
       const effectivePerWeek = ins

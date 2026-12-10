@@ -8,11 +8,9 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react'
-import { DishOverview } from './components/DishOverview'
 import { PlanQuickCheckModal } from './components/PlanQuickCheckModal'
 import type { SharedRecipePayload } from './components/RecipeEditorModal'
 import { ShoppingList } from './components/ShoppingList'
-import { WeekPlanner } from './components/WeekPlanner'
 import { useOverlayBackGuard } from './hooks/useEscapeClose'
 import { useSpeisekorbStore } from './store/useSpeisekorbStore'
 import type { MealSlot, PlannedMeal, Recipe, TabId } from './types'
@@ -26,6 +24,9 @@ import { getJoinParamsFromUrl, resolveInitialTab, saveActiveTab } from './utils/
 const DishDetailSheet = lazy(() =>
   import('./components/DishDetailSheet').then((m) => ({ default: m.DishDetailSheet }))
 )
+const DishOverview = lazy(() =>
+  import('./components/DishOverview').then((m) => ({ default: m.DishOverview }))
+)
 const HouseholdHub = lazy(() =>
   import('./components/HouseholdHub').then((m) => ({ default: m.HouseholdHub }))
 )
@@ -34,6 +35,16 @@ const KitchenHub = lazy(() =>
 )
 const RecipeEditorModal = lazy(() =>
   import('./components/RecipeEditorModal').then((m) => ({ default: m.RecipeEditorModal }))
+)
+const WeekPlanner = lazy(() =>
+  import('./components/WeekPlanner').then((m) => ({ default: m.WeekPlanner }))
+)
+
+const TAB_FALLBACK = (
+  <div className="lazy-loading-fallback" role="status" aria-live="polite">
+    <span className="lazy-loading-spinner" aria-hidden="true" />
+    <span>Lade Ansicht…</span>
+  </div>
 )
 
 type MainTabId = Exclude<TabId, 'household'>
@@ -90,6 +101,7 @@ export function App() {
     recipe: Recipe
     dayIndex?: number
     slot?: MealSlot
+    weekKey?: string
   } | null>(null)
   const [editorTarget, setEditorTarget] = useState<{
     open: boolean
@@ -136,10 +148,35 @@ export function App() {
       if (detail?.worker) setWaitingWorker(detail.worker)
     }
     window.addEventListener('speisekorb-sw-update', onSwUpdate)
-    return () => window.removeEventListener('speisekorb-sw-update', onSwUpdate)
+
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; url?: string } | undefined
+      if (data?.type !== 'SPEISEKORB_NAVIGATE' || typeof data.url !== 'string') return
+      try {
+        const target = new URL(data.url, window.location.href)
+        const tab = target.searchParams.get('tab') as TabId | null
+        if (tab === 'shopping' || tab === 'plan' || tab === 'dishes' || tab === 'kitchen') {
+          setOpenAdminOnHousehold(false)
+          setLastMainTab(tab)
+          saveActiveTab(tab)
+          setActiveTab(tab)
+        } else if (tab === 'household') {
+          saveActiveTab('household')
+          setActiveTab('household')
+        }
+      } catch {
+        // ignore invalid URL
+      }
+    }
+    navigator.serviceWorker?.addEventListener('message', onSwMessage)
+
+    return () => {
+      window.removeEventListener('speisekorb-sw-update', onSwUpdate)
+      navigator.serviceWorker?.removeEventListener('message', onSwMessage)
+    }
   }, [])
 
-  const openShoppingCount = store.liveShoppingItems.filter((i) => !i.checked).length
+  const openShoppingCount = store.liveShoppingItems.filter((i) => !i.checked && !i.listId).length
   const activeReminder =
     openShoppingCount > 0 ? getActiveReminderNow(store.state.reminders) : null
   const showReminderBanner = Boolean(
@@ -159,7 +196,10 @@ export function App() {
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => waitingWorker.postMessage({ type: 'SKIP_WAITING' })}
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('speisekorb-sw-apply-update'))
+                waitingWorker.postMessage({ type: 'SKIP_WAITING' })
+              }}
             >
               <RefreshCw size={13} /> Aktualisieren
             </button>
@@ -280,71 +320,78 @@ export function App() {
       {/* Main Content */}
       <main className="app-main">
         {activeTab === 'dishes' && (
-          <DishOverview
-            recipes={store.liveRecipes}
-            plannedMeals={store.livePlannedMeals}
-            pantry={store.state.pantry}
-            purchaseHistory={store.state.purchaseHistory}
-            shoppingItems={store.liveShoppingItems}
-            votes={store.state.votes}
-            members={store.state.household.members}
-            currentMemberId={store.currentMember.id}
-            budgetTier={store.state.settings.budgetTier}
-            onOpenDetail={(recipe) => {
-              const existing = store.livePlannedMeals.find(
-                (m) => m.recipeId === recipe.id && !m.cooked && !m.isLeftover
-              )
-              setDetailTarget({ recipe, meal: existing })
-            }}
-            onQuickPlan={(recipe) => setQuickCheckTarget({ recipe })}
-            onChangePlannedServings={store.changePlannedServings}
-            onRemovePlanned={store.removePlannedMeal}
-            onToggleVote={store.toggleVote}
-            onToggleFavorite={store.toggleFavorite}
-            onOpenNewRecipe={() => setEditorTarget({ open: true, recipe: null, shareDraft: null })}
-            onOpenInstagramRecipe={() =>
-              setEditorTarget({
-                open: true,
-                recipe: null,
-                shareDraft: null,
-                initialTab: 'instagram',
-              })
-            }
-          />
+          <Suspense fallback={TAB_FALLBACK}>
+            <DishOverview
+              recipes={store.liveRecipes}
+              plannedMeals={store.livePlannedMeals}
+              pantry={store.state.pantry}
+              purchaseHistory={store.state.purchaseHistory}
+              shoppingItems={store.liveShoppingItems}
+              votes={store.state.votes}
+              members={store.state.household.members}
+              currentMemberId={store.currentMember.id}
+              onOpenDetail={(recipe) => {
+                const existing = store.livePlannedMeals.find(
+                  (m) => m.recipeId === recipe.id && !m.cooked
+                )
+                setDetailTarget({ recipe, meal: existing })
+              }}
+              onQuickPlan={(recipe) => setQuickCheckTarget({ recipe })}
+              onChangePlannedServings={store.changePlannedServings}
+              onRemovePlanned={store.removePlannedMeal}
+              onToggleVote={store.toggleVote}
+              onToggleFavorite={store.toggleFavorite}
+              onOpenNewRecipe={() => setEditorTarget({ open: true, recipe: null, shareDraft: null })}
+              onQuickCreateRecipe={store.createQuickDish}
+              onOpenInstagramRecipe={() =>
+                setEditorTarget({
+                  open: true,
+                  recipe: null,
+                  shareDraft: null,
+                  initialTab: 'instagram',
+                })
+              }
+            />
+          </Suspense>
         )}
 
         {activeTab === 'plan' && (
-          <WeekPlanner
-            householdName={store.state.household.name}
-            settings={store.state.settings}
-            recipes={store.liveRecipes}
-            plannedMeals={store.livePlannedMeals}
-            weekTemplates={store.liveWeekTemplates}
-            onUpdateSettings={store.updateSettings}
-            onApplyPeopleToAll={store.applyPeopleToAll}
-            onOpenDishDetail={(recipe, meal) => setDetailTarget({ recipe, meal })}
-            onOpenCookMode={(recipe, meal) =>
-              setDetailTarget({ recipe, meal, initialViewMode: 'cook' })
-            }
-            onSelectRecipeForCheck={(recipe, dayIndex, slot) =>
-              setQuickCheckTarget({ recipe, dayIndex, slot })
-            }
-            onToggleMealCooked={store.toggleMealCooked}
-            onToggleFavorite={store.toggleFavorite}
-            onUpdateFamilyNote={store.updateRecipeFamilyNote}
-            onChangeMealServings={store.changePlannedServings}
-            onRemoveMeal={store.removePlannedMeal}
-            onAutoFillWeek={store.autoFillWeek}
-            onClearWeek={store.clearWeek}
-            onSaveWeekTemplate={store.saveWeekTemplate}
-            onLoadWeekTemplate={store.loadWeekTemplate}
-            onDeleteWeekTemplate={store.deleteWeekTemplate}
-            onNotifyToast={(msg) => store.showToast(msg)}
-          />
+          <Suspense fallback={TAB_FALLBACK}>
+            <WeekPlanner
+              householdName={store.state.household.name}
+              settings={store.state.settings}
+              recipes={store.liveRecipes}
+              plannedMeals={store.livePlannedMeals}
+              votes={store.state.votes}
+              weekTemplates={store.liveWeekTemplates}
+              onUpdateSettings={store.updateSettings}
+              onApplyPeopleToAll={store.applyPeopleToAll}
+              onOpenDishDetail={(recipe, meal) => setDetailTarget({ recipe, meal })}
+              onOpenCookMode={(recipe, meal) =>
+                setDetailTarget({ recipe, meal, initialViewMode: 'cook' })
+              }
+              onSelectRecipeForCheck={(recipe, dayIndex, slot, weekKey) =>
+                setQuickCheckTarget({ recipe, dayIndex, slot, weekKey })
+              }
+              onQuickPlanNewDish={store.quickPlanNewDish}
+              onMoveMeal={store.movePlannedMeal}
+              onToggleMealCooked={store.toggleMealCooked}
+              onToggleFavorite={store.toggleFavorite}
+              onUpdateFamilyNote={store.updateRecipeFamilyNote}
+              onChangeMealServings={store.changePlannedServings}
+              onRemoveMeal={store.removePlannedMeal}
+              onAutoFillWeek={store.autoFillWeek}
+              onClearWeek={store.clearWeek}
+              onSaveWeekTemplate={store.saveWeekTemplate}
+              onLoadWeekTemplate={store.loadWeekTemplate}
+              onDeleteWeekTemplate={store.deleteWeekTemplate}
+              onNotifyToast={(msg) => store.showToast(msg)}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'kitchen' && (
-          <Suspense fallback={null}>
+          <Suspense fallback={TAB_FALLBACK}>
             <KitchenHub
               pantry={store.state.pantry}
               recipes={store.liveRecipes}
@@ -355,6 +402,7 @@ export function App() {
               onToggleDryStaple={store.toggleDryStaple}
               onToggleFridgeItem={store.toggleFridgeItem}
               onAddPantryItemsBulk={store.addPantryItemsBulk}
+              onMarkEmptyAndBuy={store.markEmptyAndBuy}
               onAddMissingToShopping={(names) => store.addShoppingItemsBulk(names, 'recipe')}
               onOpenRecipeDetail={(recipe) => setDetailTarget({ recipe })}
               onOpenCookMode={(recipe) => setDetailTarget({ recipe, initialViewMode: 'cook' })}
@@ -372,6 +420,7 @@ export function App() {
             customLists={store.liveCustomLists}
             loyaltyCards={store.liveLoyaltyCards}
             latestPing={store.state.household.latestPing ?? null}
+            householdCode={store.state.household.code}
             supermarket={store.state.settings.supermarket}
             customAisleOrder={store.state.settings.customAisleOrder}
             weeklyBasics={store.liveWeeklyBasics}
@@ -416,12 +465,13 @@ export function App() {
             onSendHouseholdPing={store.sendHouseholdPing}
             onApplyReceiptScan={store.applyReceiptScan}
             onToggleShoppingNow={store.toggleShoppingNow}
+            onOpenGeminiSetup={openGeminiSetup}
             onNotifyToast={(msg) => store.showToast(msg)}
           />
         )}
 
         {activeTab === 'household' && (
-          <Suspense fallback={null}>
+          <Suspense fallback={TAB_FALLBACK}>
             <HouseholdHub
               state={store.state}
               currentMemberId={store.currentMember.id}
@@ -500,7 +550,10 @@ export function App() {
             store.livePlannedMeals.filter((m) => !m.cooked).length %
               Math.max(1, store.state.settings.daysCount)
           }
+          defaultWeekKey={quickCheckTarget.weekKey}
           defaultSlot={quickCheckTarget.slot}
+          planLayout={store.state.settings.planLayout}
+          daysCount={store.state.settings.daysCount}
           mealMode={store.state.settings.mealMode}
           pantry={store.state.pantry}
           openShoppingItems={store.liveShoppingItems}
@@ -525,11 +578,23 @@ export function App() {
             pantry={store.state.pantry}
             openShoppingItems={store.liveShoppingItems}
             onClose={() => setDetailTarget(null)}
-            onSavePlan={store.savePlanFromDetail}
+            onSavePlan={(payload) => {
+              if (!store.liveRecipes.some((r) => r.id === detailTarget.recipe.id)) {
+                store.saveRecipe(detailTarget.recipe, { silent: true })
+              }
+              store.savePlanFromDetail(payload)
+            }}
             onRemovePlan={store.removePlannedMeal}
             onToggleMealCooked={store.toggleMealCooked}
+            onMarkRecipeCooked={store.markRecipeCooked}
             onToggleDryStaple={store.toggleDryStaple}
-            onToggleFavorite={store.toggleFavorite}
+            onToggleFavorite={(recipeId) => {
+              if (!store.liveRecipes.some((r) => r.id === recipeId)) {
+                store.saveRecipe({ ...detailTarget.recipe, favorite: true }, { silent: true })
+                return
+              }
+              store.toggleFavorite(recipeId)
+            }}
             onUpdateFamilyNote={store.updateRecipeFamilyNote}
             onEditRecipe={(r) => {
               setDetailTarget(null)
@@ -552,6 +617,10 @@ export function App() {
             initialTab={editorTarget.initialTab}
             householdCode={store.state.household.code}
             geminiApiKey={store.effectiveGeminiKey}
+            onOpenGeminiSetup={() => {
+              setEditorTarget({ open: false, recipe: null, shareDraft: null })
+              openGeminiSetup()
+            }}
             onClose={() => setEditorTarget({ open: false, recipe: null, shareDraft: null })}
             onSave={store.saveRecipe}
           />
