@@ -602,7 +602,7 @@ export function LoyaltyWalletModal({
   const maybeUploadCardPhoto = async (rawPhoto?: string): Promise<string | undefined> => {
     if (!rawPhoto) return undefined
     if (!rawPhoto.startsWith('data:')) return rawPhoto
-    return uploadHouseholdPhotoIfPossible(rawPhoto, householdCode, 'card')
+    return uploadHouseholdPhotoIfPossible(rawPhoto, householdCode ?? '', 'card')
   }
 
   const handleSubmitCard = async (e: React.FormEvent) => {

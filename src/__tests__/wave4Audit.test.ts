@@ -392,7 +392,10 @@ describe('Welle 4 — Sync Engine, Quota Resilience, Theme & WebP Migration', ()
           store: 'supermarket',
           icon: '🥛',
           checked: false,
-          source: 'manual',
+          sourceRecipes: [],
+          sourceType: 'manual',
+          isManual: true,
+          updatedAt: '2026-10-01T00:00:00.000Z',
           photo: hugeDataUrl,
         },
       ]
@@ -403,8 +406,8 @@ describe('Welle 4 — Sync Engine, Quota Resilience, Theme & WebP Migration', ()
 
       const parsed = JSON.parse(savedPayload) as AppState
       expect(parsed.loyaltyCards).toHaveLength(1)
-      expect(parsed.loyaltyCards[0].cardNumber).toBe('12345678')
-      expect(parsed.loyaltyCards[0].photo).toBeUndefined()
+      expect(parsed.loyaltyCards?.[0].cardNumber).toBe('12345678')
+      expect(parsed.loyaltyCards?.[0].photo).toBeUndefined()
       expect(parsed.shoppingItems[0].photo).toBeUndefined()
     } finally {
       if (prev === undefined) {

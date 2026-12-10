@@ -56,6 +56,7 @@ describe('Welle 3 — Real ISO Week Calendar, Rescheduling & Cleanup', () => {
           servings: 4,
           addedBy: 'Tester',
           cooked: false,
+          updatedAt: '2026-05-06T00:00:00.000Z',
         },
         {
           id: 'meal-next',
@@ -66,6 +67,7 @@ describe('Welle 3 — Real ISO Week Calendar, Rescheduling & Cleanup', () => {
           servings: 4,
           addedBy: 'Tester',
           cooked: false,
+          updatedAt: '2026-05-06T00:00:00.000Z',
         },
         {
           id: 'meal-far',
@@ -76,6 +78,7 @@ describe('Welle 3 — Real ISO Week Calendar, Rescheduling & Cleanup', () => {
           servings: 4,
           addedBy: 'Tester',
           cooked: false,
+          updatedAt: '2026-05-06T00:00:00.000Z',
         },
       ],
       shoppingItems: [],
@@ -205,6 +208,7 @@ describe('Welle 3 — Real ISO Week Calendar, Rescheduling & Cleanup', () => {
           servings: 4,
           addedBy: 'Tester',
           cooked: false,
+          updatedAt: '2026-05-06T00:00:00.000Z',
         },
       ],
       shoppingItems: [],
@@ -275,6 +279,7 @@ describe('Welle 3 — Real ISO Week Calendar, Rescheduling & Cleanup', () => {
           servings: 4,
           addedBy: 'A',
           cooked: false,
+          updatedAt: '2026-05-06T00:00:00.000Z',
         },
         {
           id: 'w2',
@@ -285,6 +290,7 @@ describe('Welle 3 — Real ISO Week Calendar, Rescheduling & Cleanup', () => {
           servings: 4,
           addedBy: 'A',
           cooked: false,
+          updatedAt: '2026-05-06T00:00:00.000Z',
         },
       ],
       STARTER_RECIPES,

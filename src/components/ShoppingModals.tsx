@@ -105,7 +105,7 @@ export function EditShoppingItemModal({
     setUploadingPhoto(true)
     try {
       const compressed = await compressImageFile(file, 520, 0.72)
-      const storedUrl = await uploadHouseholdPhotoIfPossible(compressed, householdCode, 'item')
+      const storedUrl = await uploadHouseholdPhotoIfPossible(compressed, householdCode ?? '', 'item')
       onChange({ ...item, photo: storedUrl })
     } catch {
       // ignore

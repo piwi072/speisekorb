@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   CloudOff,
   CreditCard,
-  List,
   Mic,
   MicOff,
   MoreHorizontal,
